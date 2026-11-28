@@ -56,23 +56,14 @@ sha256_of() {
   die "shasum or sha256sum is required"
 }
 
-is_lower_sha256() {
+is_lower_hex() {
   value=$1
-  [ "${#value}" -eq 64 ] || return 1
-  case "$value" in
-    ''|*[!0123456789abcdef]*) return 1 ;;
-  esac
-  return 0
+  [ "${#value}" -eq "$2" ] || return 1
+  case "$value" in ''|*[!0123456789abcdef]*) return 1 ;; esac
 }
 
-is_nonce() {
-  value=$1
-  [ "${#value}" -eq 32 ] || return 1
-  case "$value" in
-    ''|*[!0123456789abcdef]*) return 1 ;;
-  esac
-  return 0
-}
+is_lower_sha256() { is_lower_hex "$1" 64; }
+is_nonce() { is_lower_hex "$1" 32; }
 
 validate_version() {
   value=$1
@@ -102,7 +93,7 @@ validate_release_metadata() {
 validate_manifest() {
   manifest_path=$1
 
-  awk \
+  manifest_digests=$(awk \
     -v macos="$ARCHIVE_MACOS_NAME" \
     -v linux="$ARCHIVE_LINUX_NAME" '
       NF != 2 { bad = 1; next }
@@ -112,11 +103,13 @@ validate_manifest() {
       { bad = 1 }
       END {
         if (bad || macos_count != 1 || linux_count != 1) exit 1
+        print macos_digest, linux_digest
       }
-    ' "$manifest_path" || die "manifest must contain exactly one lower-hex SHA-256 row for each required archive"
+    ' "$manifest_path") || die "manifest must contain exactly one lower-hex SHA-256 row for each required archive"
 
-  MANIFEST_MACOS_SHA256=$(awk -v macos="$ARCHIVE_MACOS_NAME" '$2 == macos { print $1 }' "$manifest_path")
-  MANIFEST_LINUX_SHA256=$(awk -v linux="$ARCHIVE_LINUX_NAME" '$2 == linux { print $1 }' "$manifest_path")
+  set -- $manifest_digests
+  MANIFEST_MACOS_SHA256=$1
+  MANIFEST_LINUX_SHA256=$2
 }
 
 select_release_set() {
@@ -261,10 +254,8 @@ get_current_object() {
   aws s3api get-object --bucket "$get_bucket" --key "$get_key" "$get_path" >/dev/null
 }
 
-make_ledger() {
-  ledger_path=$1
-  cat > "$ledger_path" <<EOF
-version=$VERSION
+print_release_fields() {
+  cat <<EOF
 archive_macos_name=$ARCHIVE_MACOS_NAME
 archive_macos_sha256=$ARCHIVE_MACOS_SHA256
 archive_linux_name=$ARCHIVE_LINUX_NAME
@@ -274,20 +265,18 @@ manifest_sha256=$MANIFEST_SHA256
 EOF
 }
 
+make_ledger() {
+  {
+    printf 'version=%s\n' "$VERSION"
+    print_release_fields
+  } > "$1"
+}
+
 make_lock_body() {
-  lock_path=$1
-  lock_phase=$2
-  cat > "$lock_path" <<EOF
-version=$VERSION
-nonce=$OWNER_NONCE
-phase=$lock_phase
-archive_macos_name=$ARCHIVE_MACOS_NAME
-archive_macos_sha256=$ARCHIVE_MACOS_SHA256
-archive_linux_name=$ARCHIVE_LINUX_NAME
-archive_linux_sha256=$ARCHIVE_LINUX_SHA256
-manifest_name=$MANIFEST_NAME
-manifest_sha256=$MANIFEST_SHA256
-EOF
+  {
+    printf 'version=%s\nnonce=%s\nphase=%s\n' "$VERSION" "$OWNER_NONCE" "$2"
+    print_release_fields
+  } > "$1"
 }
 
 new_nonce() {
@@ -302,22 +291,12 @@ write_receipt() {
   [ -d "$receipt_dir" ] || die "receipt parent directory not found: $receipt_dir"
   receipt_tmp=$(umask 077; mktemp "$receipt_path.tmp.XXXXXX") || die "failed to allocate receipt temporary file"
   umask 077
-  cat > "$receipt_tmp" <<EOF
-bucket=$SITE_BUCKET
-distribution=$DISTRIBUTION_ID
-version=$VERSION
-archive_macos_name=$ARCHIVE_MACOS_NAME
-archive_macos_sha256=$ARCHIVE_MACOS_SHA256
-archive_linux_name=$ARCHIVE_LINUX_NAME
-archive_linux_sha256=$ARCHIVE_LINUX_SHA256
-manifest_name=$MANIFEST_NAME
-manifest_sha256=$MANIFEST_SHA256
-nonce=$OWNER_NONCE
-lock_key=$LOCK_KEY
-lock_etag=$LOCK_ETAG
-lock_version=$LOCK_VERSION
-phase=$PUBLICATION_PHASE
-EOF
+  {
+    printf 'bucket=%s\ndistribution=%s\nversion=%s\n' "$SITE_BUCKET" "$DISTRIBUTION_ID" "$VERSION"
+    print_release_fields
+    printf 'nonce=%s\nlock_key=%s\nlock_etag=%s\nlock_version=%s\nphase=%s\n' \
+      "$OWNER_NONCE" "$LOCK_KEY" "$LOCK_ETAG" "$LOCK_VERSION" "$PUBLICATION_PHASE"
+  } > "$receipt_tmp"
   chmod 600 "$receipt_tmp"
   mv -f "$receipt_tmp" "$receipt_path"
 }
@@ -329,9 +308,6 @@ load_receipt() {
   REC_BUCKET= REC_DISTRIBUTION= REC_VERSION= REC_ARCHIVE_MACOS_NAME= REC_ARCHIVE_MACOS_SHA256=
   REC_ARCHIVE_LINUX_NAME= REC_ARCHIVE_LINUX_SHA256= REC_MANIFEST_NAME= REC_MANIFEST_SHA256=
   REC_NONCE= REC_LOCK_KEY= REC_LOCK_ETAG= REC_LOCK_VERSION= REC_PHASE=
-  REC_BUCKET_SEEN=0 REC_DISTRIBUTION_SEEN=0 REC_VERSION_SEEN=0 REC_ARCHIVE_MACOS_NAME_SEEN=0 REC_ARCHIVE_MACOS_SHA256_SEEN=0
-  REC_ARCHIVE_LINUX_NAME_SEEN=0 REC_ARCHIVE_LINUX_SHA256_SEEN=0 REC_MANIFEST_NAME_SEEN=0 REC_MANIFEST_SHA256_SEEN=0
-  REC_NONCE_SEEN=0 REC_LOCK_KEY_SEEN=0 REC_LOCK_ETAG_SEEN=0 REC_LOCK_VERSION_SEEN=0 REC_PHASE_SEEN=0
 
   while IFS= read -r receipt_line || [ -n "$receipt_line" ]; do
     case "$receipt_line" in *=*) ;; *) die "malformed publication receipt" ;; esac
@@ -340,30 +316,30 @@ load_receipt() {
     [ -n "$receipt_value" ] || die "empty publication receipt field: $receipt_key"
     case "$receipt_value" in *' '*|*'\t'*|*=*) die "unsafe publication receipt value: $receipt_key" ;; esac
     case "$receipt_key" in
-      bucket) [ "$REC_BUCKET_SEEN" -eq 0 ] || die "duplicate receipt field: bucket"; REC_BUCKET=$receipt_value; REC_BUCKET_SEEN=1 ;;
-      distribution) [ "$REC_DISTRIBUTION_SEEN" -eq 0 ] || die "duplicate receipt field: distribution"; REC_DISTRIBUTION=$receipt_value; REC_DISTRIBUTION_SEEN=1 ;;
-      version) [ "$REC_VERSION_SEEN" -eq 0 ] || die "duplicate receipt field: version"; REC_VERSION=$receipt_value; REC_VERSION_SEEN=1 ;;
-      archive_macos_name) [ "$REC_ARCHIVE_MACOS_NAME_SEEN" -eq 0 ] || die "duplicate receipt field: archive_macos_name"; REC_ARCHIVE_MACOS_NAME=$receipt_value; REC_ARCHIVE_MACOS_NAME_SEEN=1 ;;
-      archive_macos_sha256) [ "$REC_ARCHIVE_MACOS_SHA256_SEEN" -eq 0 ] || die "duplicate receipt field: archive_macos_sha256"; REC_ARCHIVE_MACOS_SHA256=$receipt_value; REC_ARCHIVE_MACOS_SHA256_SEEN=1 ;;
-      archive_linux_name) [ "$REC_ARCHIVE_LINUX_NAME_SEEN" -eq 0 ] || die "duplicate receipt field: archive_linux_name"; REC_ARCHIVE_LINUX_NAME=$receipt_value; REC_ARCHIVE_LINUX_NAME_SEEN=1 ;;
-      archive_linux_sha256) [ "$REC_ARCHIVE_LINUX_SHA256_SEEN" -eq 0 ] || die "duplicate receipt field: archive_linux_sha256"; REC_ARCHIVE_LINUX_SHA256=$receipt_value; REC_ARCHIVE_LINUX_SHA256_SEEN=1 ;;
-      manifest_name) [ "$REC_MANIFEST_NAME_SEEN" -eq 0 ] || die "duplicate receipt field: manifest_name"; REC_MANIFEST_NAME=$receipt_value; REC_MANIFEST_NAME_SEEN=1 ;;
-      manifest_sha256) [ "$REC_MANIFEST_SHA256_SEEN" -eq 0 ] || die "duplicate receipt field: manifest_sha256"; REC_MANIFEST_SHA256=$receipt_value; REC_MANIFEST_SHA256_SEEN=1 ;;
-      nonce) [ "$REC_NONCE_SEEN" -eq 0 ] || die "duplicate receipt field: nonce"; REC_NONCE=$receipt_value; REC_NONCE_SEEN=1 ;;
-      lock_key) [ "$REC_LOCK_KEY_SEEN" -eq 0 ] || die "duplicate receipt field: lock_key"; REC_LOCK_KEY=$receipt_value; REC_LOCK_KEY_SEEN=1 ;;
-      lock_etag) [ "$REC_LOCK_ETAG_SEEN" -eq 0 ] || die "duplicate receipt field: lock_etag"; REC_LOCK_ETAG=$receipt_value; REC_LOCK_ETAG_SEEN=1 ;;
-      lock_version) [ "$REC_LOCK_VERSION_SEEN" -eq 0 ] || die "duplicate receipt field: lock_version"; REC_LOCK_VERSION=$receipt_value; REC_LOCK_VERSION_SEEN=1 ;;
-      phase) [ "$REC_PHASE_SEEN" -eq 0 ] || die "duplicate receipt field: phase"; REC_PHASE=$receipt_value; REC_PHASE_SEEN=1 ;;
+      bucket) [ -z "$REC_BUCKET" ] || die "duplicate receipt field: bucket"; REC_BUCKET=$receipt_value ;;
+      distribution) [ -z "$REC_DISTRIBUTION" ] || die "duplicate receipt field: distribution"; REC_DISTRIBUTION=$receipt_value ;;
+      version) [ -z "$REC_VERSION" ] || die "duplicate receipt field: version"; REC_VERSION=$receipt_value ;;
+      archive_macos_name) [ -z "$REC_ARCHIVE_MACOS_NAME" ] || die "duplicate receipt field: archive_macos_name"; REC_ARCHIVE_MACOS_NAME=$receipt_value ;;
+      archive_macos_sha256) [ -z "$REC_ARCHIVE_MACOS_SHA256" ] || die "duplicate receipt field: archive_macos_sha256"; REC_ARCHIVE_MACOS_SHA256=$receipt_value ;;
+      archive_linux_name) [ -z "$REC_ARCHIVE_LINUX_NAME" ] || die "duplicate receipt field: archive_linux_name"; REC_ARCHIVE_LINUX_NAME=$receipt_value ;;
+      archive_linux_sha256) [ -z "$REC_ARCHIVE_LINUX_SHA256" ] || die "duplicate receipt field: archive_linux_sha256"; REC_ARCHIVE_LINUX_SHA256=$receipt_value ;;
+      manifest_name) [ -z "$REC_MANIFEST_NAME" ] || die "duplicate receipt field: manifest_name"; REC_MANIFEST_NAME=$receipt_value ;;
+      manifest_sha256) [ -z "$REC_MANIFEST_SHA256" ] || die "duplicate receipt field: manifest_sha256"; REC_MANIFEST_SHA256=$receipt_value ;;
+      nonce) [ -z "$REC_NONCE" ] || die "duplicate receipt field: nonce"; REC_NONCE=$receipt_value ;;
+      lock_key) [ -z "$REC_LOCK_KEY" ] || die "duplicate receipt field: lock_key"; REC_LOCK_KEY=$receipt_value ;;
+      lock_etag) [ -z "$REC_LOCK_ETAG" ] || die "duplicate receipt field: lock_etag"; REC_LOCK_ETAG=$receipt_value ;;
+      lock_version) [ -z "$REC_LOCK_VERSION" ] || die "duplicate receipt field: lock_version"; REC_LOCK_VERSION=$receipt_value ;;
+      phase) [ -z "$REC_PHASE" ] || die "duplicate receipt field: phase"; REC_PHASE=$receipt_value ;;
       *) die "unknown publication receipt field: $receipt_key" ;;
     esac
   done < "$receipt_path"
 
-  [ "$REC_BUCKET_SEEN" -eq 1 ] && [ "$REC_DISTRIBUTION_SEEN" -eq 1 ] && [ "$REC_VERSION_SEEN" -eq 1 ] && \
-    [ "$REC_ARCHIVE_MACOS_NAME_SEEN" -eq 1 ] && [ "$REC_ARCHIVE_MACOS_SHA256_SEEN" -eq 1 ] && \
-    [ "$REC_ARCHIVE_LINUX_NAME_SEEN" -eq 1 ] && [ "$REC_ARCHIVE_LINUX_SHA256_SEEN" -eq 1 ] && \
-    [ "$REC_MANIFEST_NAME_SEEN" -eq 1 ] && [ "$REC_MANIFEST_SHA256_SEEN" -eq 1 ] && \
-    [ "$REC_NONCE_SEEN" -eq 1 ] && [ "$REC_LOCK_KEY_SEEN" -eq 1 ] && [ "$REC_LOCK_ETAG_SEEN" -eq 1 ] && \
-    [ "$REC_LOCK_VERSION_SEEN" -eq 1 ] && [ "$REC_PHASE_SEEN" -eq 1 ] || die "incomplete publication receipt"
+  [ -n "$REC_BUCKET" ] && [ -n "$REC_DISTRIBUTION" ] && [ -n "$REC_VERSION" ] && \
+    [ -n "$REC_ARCHIVE_MACOS_NAME" ] && [ -n "$REC_ARCHIVE_MACOS_SHA256" ] && \
+    [ -n "$REC_ARCHIVE_LINUX_NAME" ] && [ -n "$REC_ARCHIVE_LINUX_SHA256" ] && \
+    [ -n "$REC_MANIFEST_NAME" ] && [ -n "$REC_MANIFEST_SHA256" ] && \
+    [ -n "$REC_NONCE" ] && [ -n "$REC_LOCK_KEY" ] && [ -n "$REC_LOCK_ETAG" ] && \
+    [ -n "$REC_LOCK_VERSION" ] && [ -n "$REC_PHASE" ] || die "incomplete publication receipt"
 
   OWNER_NONCE=$REC_NONCE
   VERSION=$REC_VERSION
@@ -383,8 +359,6 @@ load_lock_body() {
   lock_path=$1
   LOCK_VERSION_FIELD= LOCK_NONCE= LOCK_PHASE= LOCK_ARCHIVE_MACOS_NAME= LOCK_ARCHIVE_MACOS_SHA256=
   LOCK_ARCHIVE_LINUX_NAME= LOCK_ARCHIVE_LINUX_SHA256= LOCK_MANIFEST_NAME= LOCK_MANIFEST_SHA256=
-  LOCK_VERSION_FIELD_SEEN=0 LOCK_NONCE_SEEN=0 LOCK_PHASE_SEEN=0 LOCK_ARCHIVE_MACOS_NAME_SEEN=0 LOCK_ARCHIVE_MACOS_SHA256_SEEN=0
-  LOCK_ARCHIVE_LINUX_NAME_SEEN=0 LOCK_ARCHIVE_LINUX_SHA256_SEEN=0 LOCK_MANIFEST_NAME_SEEN=0 LOCK_MANIFEST_SHA256_SEEN=0
 
   while IFS= read -r lock_line || [ -n "$lock_line" ]; do
     case "$lock_line" in *=*) ;; *) die "malformed publication lock" ;; esac
@@ -393,46 +367,34 @@ load_lock_body() {
     [ -n "$lock_value" ] || die "empty publication lock field: $lock_field"
     case "$lock_value" in *' '*|*'\t'*|*=*) die "unsafe publication lock value: $lock_field" ;; esac
     case "$lock_field" in
-      version) [ "$LOCK_VERSION_FIELD_SEEN" -eq 0 ] || die "duplicate lock field: version"; LOCK_VERSION_FIELD=$lock_value; LOCK_VERSION_FIELD_SEEN=1 ;;
-      nonce) [ "$LOCK_NONCE_SEEN" -eq 0 ] || die "duplicate lock field: nonce"; LOCK_NONCE=$lock_value; LOCK_NONCE_SEEN=1 ;;
-      phase) [ "$LOCK_PHASE_SEEN" -eq 0 ] || die "duplicate lock field: phase"; LOCK_PHASE=$lock_value; LOCK_PHASE_SEEN=1 ;;
-      archive_macos_name) [ "$LOCK_ARCHIVE_MACOS_NAME_SEEN" -eq 0 ] || die "duplicate lock field: archive_macos_name"; LOCK_ARCHIVE_MACOS_NAME=$lock_value; LOCK_ARCHIVE_MACOS_NAME_SEEN=1 ;;
-      archive_macos_sha256) [ "$LOCK_ARCHIVE_MACOS_SHA256_SEEN" -eq 0 ] || die "duplicate lock field: archive_macos_sha256"; LOCK_ARCHIVE_MACOS_SHA256=$lock_value; LOCK_ARCHIVE_MACOS_SHA256_SEEN=1 ;;
-      archive_linux_name) [ "$LOCK_ARCHIVE_LINUX_NAME_SEEN" -eq 0 ] || die "duplicate lock field: archive_linux_name"; LOCK_ARCHIVE_LINUX_NAME=$lock_value; LOCK_ARCHIVE_LINUX_NAME_SEEN=1 ;;
-      archive_linux_sha256) [ "$LOCK_ARCHIVE_LINUX_SHA256_SEEN" -eq 0 ] || die "duplicate lock field: archive_linux_sha256"; LOCK_ARCHIVE_LINUX_SHA256=$lock_value; LOCK_ARCHIVE_LINUX_SHA256_SEEN=1 ;;
-      manifest_name) [ "$LOCK_MANIFEST_NAME_SEEN" -eq 0 ] || die "duplicate lock field: manifest_name"; LOCK_MANIFEST_NAME=$lock_value; LOCK_MANIFEST_NAME_SEEN=1 ;;
-      manifest_sha256) [ "$LOCK_MANIFEST_SHA256_SEEN" -eq 0 ] || die "duplicate lock field: manifest_sha256"; LOCK_MANIFEST_SHA256=$lock_value; LOCK_MANIFEST_SHA256_SEEN=1 ;;
+      version) [ -z "$LOCK_VERSION_FIELD" ] || die "duplicate lock field: version"; LOCK_VERSION_FIELD=$lock_value ;;
+      nonce) [ -z "$LOCK_NONCE" ] || die "duplicate lock field: nonce"; LOCK_NONCE=$lock_value ;;
+      phase) [ -z "$LOCK_PHASE" ] || die "duplicate lock field: phase"; LOCK_PHASE=$lock_value ;;
+      archive_macos_name) [ -z "$LOCK_ARCHIVE_MACOS_NAME" ] || die "duplicate lock field: archive_macos_name"; LOCK_ARCHIVE_MACOS_NAME=$lock_value ;;
+      archive_macos_sha256) [ -z "$LOCK_ARCHIVE_MACOS_SHA256" ] || die "duplicate lock field: archive_macos_sha256"; LOCK_ARCHIVE_MACOS_SHA256=$lock_value ;;
+      archive_linux_name) [ -z "$LOCK_ARCHIVE_LINUX_NAME" ] || die "duplicate lock field: archive_linux_name"; LOCK_ARCHIVE_LINUX_NAME=$lock_value ;;
+      archive_linux_sha256) [ -z "$LOCK_ARCHIVE_LINUX_SHA256" ] || die "duplicate lock field: archive_linux_sha256"; LOCK_ARCHIVE_LINUX_SHA256=$lock_value ;;
+      manifest_name) [ -z "$LOCK_MANIFEST_NAME" ] || die "duplicate lock field: manifest_name"; LOCK_MANIFEST_NAME=$lock_value ;;
+      manifest_sha256) [ -z "$LOCK_MANIFEST_SHA256" ] || die "duplicate lock field: manifest_sha256"; LOCK_MANIFEST_SHA256=$lock_value ;;
       *) die "unknown publication lock field: $lock_field" ;;
     esac
   done < "$lock_path"
 
-  [ "$LOCK_VERSION_FIELD_SEEN" -eq 1 ] && [ "$LOCK_NONCE_SEEN" -eq 1 ] && [ "$LOCK_PHASE_SEEN" -eq 1 ] && \
-    [ "$LOCK_ARCHIVE_MACOS_NAME_SEEN" -eq 1 ] && [ "$LOCK_ARCHIVE_MACOS_SHA256_SEEN" -eq 1 ] && \
-    [ "$LOCK_ARCHIVE_LINUX_NAME_SEEN" -eq 1 ] && [ "$LOCK_ARCHIVE_LINUX_SHA256_SEEN" -eq 1 ] && \
-    [ "$LOCK_MANIFEST_NAME_SEEN" -eq 1 ] && [ "$LOCK_MANIFEST_SHA256_SEEN" -eq 1 ] || die "incomplete publication lock"
+  [ -n "$LOCK_VERSION_FIELD" ] && [ -n "$LOCK_NONCE" ] && [ -n "$LOCK_PHASE" ] && \
+    [ -n "$LOCK_ARCHIVE_MACOS_NAME" ] && [ -n "$LOCK_ARCHIVE_MACOS_SHA256" ] && \
+    [ -n "$LOCK_ARCHIVE_LINUX_NAME" ] && [ -n "$LOCK_ARCHIVE_LINUX_SHA256" ] && \
+    [ -n "$LOCK_MANIFEST_NAME" ] && [ -n "$LOCK_MANIFEST_SHA256" ] || die "incomplete publication lock"
 
-  saved_version=$VERSION
-  saved_macos_name=$ARCHIVE_MACOS_NAME
-  saved_macos_sha=$ARCHIVE_MACOS_SHA256
-  saved_linux_name=$ARCHIVE_LINUX_NAME
-  saved_linux_sha=$ARCHIVE_LINUX_SHA256
-  saved_manifest_name=$MANIFEST_NAME
-  saved_manifest_sha=$MANIFEST_SHA256
-  VERSION=$LOCK_VERSION_FIELD
-  ARCHIVE_MACOS_NAME=$LOCK_ARCHIVE_MACOS_NAME
-  ARCHIVE_MACOS_SHA256=$LOCK_ARCHIVE_MACOS_SHA256
-  ARCHIVE_LINUX_NAME=$LOCK_ARCHIVE_LINUX_NAME
-  ARCHIVE_LINUX_SHA256=$LOCK_ARCHIVE_LINUX_SHA256
-  MANIFEST_NAME=$LOCK_MANIFEST_NAME
-  MANIFEST_SHA256=$LOCK_MANIFEST_SHA256
-  validate_release_metadata
-  VERSION=$saved_version
-  ARCHIVE_MACOS_NAME=$saved_macos_name
-  ARCHIVE_MACOS_SHA256=$saved_macos_sha
-  ARCHIVE_LINUX_NAME=$saved_linux_name
-  ARCHIVE_LINUX_SHA256=$saved_linux_sha
-  MANIFEST_NAME=$saved_manifest_name
-  MANIFEST_SHA256=$saved_manifest_sha
+  (
+    VERSION=$LOCK_VERSION_FIELD
+    ARCHIVE_MACOS_NAME=$LOCK_ARCHIVE_MACOS_NAME
+    ARCHIVE_MACOS_SHA256=$LOCK_ARCHIVE_MACOS_SHA256
+    ARCHIVE_LINUX_NAME=$LOCK_ARCHIVE_LINUX_NAME
+    ARCHIVE_LINUX_SHA256=$LOCK_ARCHIVE_LINUX_SHA256
+    MANIFEST_NAME=$LOCK_MANIFEST_NAME
+    MANIFEST_SHA256=$LOCK_MANIFEST_SHA256
+    validate_release_metadata
+  )
   is_nonce "$LOCK_NONCE" || die "invalid lock nonce"
   case "$LOCK_PHASE" in ACQUIRED|PREPARED|WEBSITE_SWITCHED) ;; *) die "invalid lock phase" ;; esac
 }
@@ -531,19 +493,16 @@ ensure_remote_object() {
   fi
 
   if [ "$checksum_mode" = manifest ]; then
-    aws s3api put-object \
-      --bucket "$SITE_BUCKET" \
-      --key "$remote_key" \
-      --body "$local_path" \
-      --if-none-match '*' \
-      --checksum-algorithm SHA256 >/dev/null
+    set -- --checksum-algorithm SHA256
   else
-    aws s3api put-object \
-      --bucket "$SITE_BUCKET" \
-      --key "$remote_key" \
-      --body "$local_path" \
-      --if-none-match '*' >/dev/null
+    set --
   fi
+  aws s3api put-object \
+    --bucket "$SITE_BUCKET" \
+    --key "$remote_key" \
+    --body "$local_path" \
+    --if-none-match '*' \
+    "$@" >/dev/null
   verify_remote_object "$remote_key" "$expected_sha"
 }
 
@@ -555,14 +514,6 @@ transition_lock() {
 
   SITE_BUCKET=$REC_BUCKET
   DISTRIBUTION_ID=$REC_DISTRIBUTION
-  OWNER_NONCE=$REC_NONCE
-  VERSION=$REC_VERSION
-  ARCHIVE_MACOS_NAME=$REC_ARCHIVE_MACOS_NAME
-  ARCHIVE_MACOS_SHA256=$REC_ARCHIVE_MACOS_SHA256
-  ARCHIVE_LINUX_NAME=$REC_ARCHIVE_LINUX_NAME
-  ARCHIVE_LINUX_SHA256=$REC_ARCHIVE_LINUX_SHA256
-  MANIFEST_NAME=$REC_MANIFEST_NAME
-  MANIFEST_SHA256=$REC_MANIFEST_SHA256
   lock_next=$(mktemp "${TMPDIR:-/tmp}/trueflow-publication-next.XXXXXX") || die "failed to allocate lock file"
   make_lock_body "$lock_next" "$to_phase"
   aws s3api put-object \
