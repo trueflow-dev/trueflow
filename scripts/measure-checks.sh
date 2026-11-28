@@ -106,29 +106,8 @@ stage_command() {
     nix-check)
       printf '%s\n' 'nix build --no-link .#default'
       ;;
-    nix-check-native)
-      printf '%s\n' 'nix build --no-link .#native'
-      ;;
-    nix-check-default)
-      printf '%s\n' 'nix build --no-link .#default'
-      ;;
-    nix-check-static)
-      printf '%s\n' 'nix build --no-link .#static'
-      ;;
-    nix-check-release)
-      printf '%s\n' 'nix build --no-link .#release'
-      ;;
-    nix-check-native-with-tests)
-      printf '%s\n' 'nix build --no-link .#native-with-tests'
-      ;;
-    nix-check-default-with-tests)
-      printf '%s\n' 'nix build --no-link .#default-with-tests'
-      ;;
-    nix-check-static-with-tests)
-      printf '%s\n' 'nix build --no-link .#static-with-tests'
-      ;;
-    nix-check-release-with-tests)
-      printf '%s\n' 'nix build --no-link .#release-with-tests'
+    nix-check-native|nix-check-default|nix-check-static|nix-check-release|nix-check-native-with-tests|nix-check-default-with-tests|nix-check-static-with-tests|nix-check-release-with-tests)
+      printf 'nix build --no-link .#%s\n' "${1#nix-check-}"
       ;;
     *)
       echo "unknown stage: $1" >&2
@@ -213,10 +192,8 @@ while [ "$#" -gt 0 ]; do
       ;;
     --)
       shift
-      while [ "$#" -gt 0 ]; do
-        custom_stages+=("$1")
-        shift
-      done
+      custom_stages+=("$@")
+      break
       ;;
     *)
       custom_stages+=("$1")
@@ -285,7 +262,6 @@ printf 'stage\tstatus\tduration_seconds\tstart_utc\tend_utc\tcommand\n' > "$summ
 recorded_stages=()
 recorded_statuses=()
 recorded_durations=()
-recorded_commands=()
 
 failed=0
 total_duration=0
@@ -316,7 +292,6 @@ for stage in "${stages[@]}"; do
   recorded_stages+=("$stage")
   recorded_statuses+=("$status")
   recorded_durations+=("$duration")
-  recorded_commands+=("$command_text")
 
   printf '%s\t%s\t%s\t%s\t%s\t%s\n' \
     "$stage" "$status" "$duration" "$start_utc" "$end_utc" "$command_text" \
@@ -332,10 +307,8 @@ done
   printf -- '- git state: `%s`\n' "$dirty_state"
   printf -- '- total duration: `%s`\n' "$(format_duration "$total_duration")"
   printf -- '- output dir: `%s`\n\n' "$run_dir"
-  printf '| Stage | Exit | Duration |
-'
-  printf '|---|---:|---:|
-'
+  printf '| Stage | Exit | Duration |\n'
+  printf '|---|---:|---:|\n'
   for i in "${!recorded_stages[@]}"; do
     printf '| `%s` | `%s` | `%s` |\n' \
       "${recorded_stages[$i]}" \
