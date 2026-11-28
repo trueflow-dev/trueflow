@@ -131,28 +131,26 @@ impl FeedbackScenario {
     ) -> Result<Record> {
         let block = self.review_block_info(path)?;
         let cli_verdict = overrides.verdict.unwrap_or(verdict);
+        let start_line = block.start_line.to_string();
         let mut args = vec![
-            "mark".to_string(),
-            "--fingerprint".to_string(),
-            block.hash,
-            "--verdict".to_string(),
-            cli_verdict.to_string(),
-            "--path".to_string(),
-            path.to_string(),
-            "--line".to_string(),
-            block.start_line.to_string(),
-            "--quiet".to_string(),
+            "mark",
+            "--fingerprint",
+            &block.hash,
+            "--verdict",
+            cli_verdict,
+            "--path",
+            path,
+            "--line",
+            &start_line,
+            "--quiet",
         ];
         if let Some(check) = overrides.check {
-            args.push("--check".to_string());
-            args.push(check.to_string());
+            args.extend(["--check", check]);
         }
         if let Some(note) = overrides.note {
-            args.push("--note".to_string());
-            args.push(note.to_string());
+            args.extend(["--note", note]);
         }
-        let arg_refs = args.iter().map(String::as_str).collect::<Vec<_>>();
-        self.repo.run(&arg_refs)?;
+        self.repo.run(&args)?;
 
         let mut records = self.reviews()?;
         let record = records
@@ -226,29 +224,18 @@ fn parse_feedback_json_request(extra_args: &[&str]) -> Result<FeedbackJsonReques
     let mut since = None;
     let mut targets = Vec::new();
     let mut include_approved = false;
-    let mut index = 0;
-    while index < extra_args.len() {
-        match extra_args[index] {
+    let mut iter = extra_args.iter().copied();
+    while let Some(arg) = iter.next() {
+        match arg {
             "--since" => {
-                let value = extra_args
-                    .get(index + 1)
-                    .copied()
-                    .context("--since requires a value")?;
+                let value = iter.next().context("--since requires a value")?;
                 since = Some(FeedbackSinceExpr::new(value)?);
-                index += 2;
             }
             "--target" => {
-                let value = extra_args
-                    .get(index + 1)
-                    .copied()
-                    .context("--target requires a value")?;
+                let value = iter.next().context("--target requires a value")?;
                 targets.push(ReviewTarget::from_cli(value)?);
-                index += 2;
             }
-            "--include-approved" => {
-                include_approved = true;
-                index += 1;
-            }
+            "--include-approved" => include_approved = true,
             other => return Err(anyhow!("unsupported in-process feedback arg: {other}")),
         }
     }
