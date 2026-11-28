@@ -48,19 +48,14 @@ sha256_of() {
   die "shasum or sha256sum is required"
 }
 
-is_lower_sha256() {
+is_lower_hex() {
   value=$1
-  [ "${#value}" -eq 64 ] || return 1
+  [ "${#value}" -eq "$2" ] || return 1
   case "$value" in ''|*[!0123456789abcdef]*) return 1 ;; esac
-  return 0
 }
 
-is_nonce() {
-  value=$1
-  [ "${#value}" -eq 32 ] || return 1
-  case "$value" in ''|*[!0123456789abcdef]*) return 1 ;; esac
-  return 0
-}
+is_lower_sha256() { is_lower_hex "$1" 64; }
+is_nonce() { is_lower_hex "$1" 32; }
 
 validate_version() {
   value=$1
@@ -184,8 +179,6 @@ read_ledger() {
   ledger_path=$1
   LEDGER_VERSION= LEDGER_ARCHIVE_MACOS_NAME= LEDGER_ARCHIVE_MACOS_SHA256=
   LEDGER_ARCHIVE_LINUX_NAME= LEDGER_ARCHIVE_LINUX_SHA256= LEDGER_MANIFEST_NAME= LEDGER_MANIFEST_SHA256=
-  LEDGER_VERSION_SEEN=0 LEDGER_ARCHIVE_MACOS_NAME_SEEN=0 LEDGER_ARCHIVE_MACOS_SHA256_SEEN=0
-  LEDGER_ARCHIVE_LINUX_NAME_SEEN=0 LEDGER_ARCHIVE_LINUX_SHA256_SEEN=0 LEDGER_MANIFEST_NAME_SEEN=0 LEDGER_MANIFEST_SHA256_SEEN=0
   while IFS= read -r ledger_line || [ -n "$ledger_line" ]; do
     case "$ledger_line" in *=*) ;; *) die "malformed immutable release ledger" ;; esac
     ledger_key=${ledger_line%%=*}
@@ -193,19 +186,19 @@ read_ledger() {
     [ -n "$ledger_value" ] || die "empty immutable release ledger field"
     case "$ledger_value" in *' '*|*'\t'*|*=*) die "unsafe immutable release ledger value" ;; esac
     case "$ledger_key" in
-      version) [ "$LEDGER_VERSION_SEEN" -eq 0 ] || die "duplicate immutable release ledger version"; LEDGER_VERSION=$ledger_value; LEDGER_VERSION_SEEN=1 ;;
-      archive_macos_name) [ "$LEDGER_ARCHIVE_MACOS_NAME_SEEN" -eq 0 ] || die "duplicate immutable release ledger macOS name"; LEDGER_ARCHIVE_MACOS_NAME=$ledger_value; LEDGER_ARCHIVE_MACOS_NAME_SEEN=1 ;;
-      archive_macos_sha256) [ "$LEDGER_ARCHIVE_MACOS_SHA256_SEEN" -eq 0 ] || die "duplicate immutable release ledger macOS digest"; LEDGER_ARCHIVE_MACOS_SHA256=$ledger_value; LEDGER_ARCHIVE_MACOS_SHA256_SEEN=1 ;;
-      archive_linux_name) [ "$LEDGER_ARCHIVE_LINUX_NAME_SEEN" -eq 0 ] || die "duplicate immutable release ledger Linux name"; LEDGER_ARCHIVE_LINUX_NAME=$ledger_value; LEDGER_ARCHIVE_LINUX_NAME_SEEN=1 ;;
-      archive_linux_sha256) [ "$LEDGER_ARCHIVE_LINUX_SHA256_SEEN" -eq 0 ] || die "duplicate immutable release ledger Linux digest"; LEDGER_ARCHIVE_LINUX_SHA256=$ledger_value; LEDGER_ARCHIVE_LINUX_SHA256_SEEN=1 ;;
-      manifest_name) [ "$LEDGER_MANIFEST_NAME_SEEN" -eq 0 ] || die "duplicate immutable release ledger manifest name"; LEDGER_MANIFEST_NAME=$ledger_value; LEDGER_MANIFEST_NAME_SEEN=1 ;;
-      manifest_sha256) [ "$LEDGER_MANIFEST_SHA256_SEEN" -eq 0 ] || die "duplicate immutable release ledger manifest digest"; LEDGER_MANIFEST_SHA256=$ledger_value; LEDGER_MANIFEST_SHA256_SEEN=1 ;;
+      version) [ -z "$LEDGER_VERSION" ] || die "duplicate immutable release ledger version"; LEDGER_VERSION=$ledger_value ;;
+      archive_macos_name) [ -z "$LEDGER_ARCHIVE_MACOS_NAME" ] || die "duplicate immutable release ledger macOS name"; LEDGER_ARCHIVE_MACOS_NAME=$ledger_value ;;
+      archive_macos_sha256) [ -z "$LEDGER_ARCHIVE_MACOS_SHA256" ] || die "duplicate immutable release ledger macOS digest"; LEDGER_ARCHIVE_MACOS_SHA256=$ledger_value ;;
+      archive_linux_name) [ -z "$LEDGER_ARCHIVE_LINUX_NAME" ] || die "duplicate immutable release ledger Linux name"; LEDGER_ARCHIVE_LINUX_NAME=$ledger_value ;;
+      archive_linux_sha256) [ -z "$LEDGER_ARCHIVE_LINUX_SHA256" ] || die "duplicate immutable release ledger Linux digest"; LEDGER_ARCHIVE_LINUX_SHA256=$ledger_value ;;
+      manifest_name) [ -z "$LEDGER_MANIFEST_NAME" ] || die "duplicate immutable release ledger manifest name"; LEDGER_MANIFEST_NAME=$ledger_value ;;
+      manifest_sha256) [ -z "$LEDGER_MANIFEST_SHA256" ] || die "duplicate immutable release ledger manifest digest"; LEDGER_MANIFEST_SHA256=$ledger_value ;;
       *) die "unknown immutable release ledger field: $ledger_key" ;;
     esac
   done < "$ledger_path"
-  [ "$LEDGER_VERSION_SEEN" -eq 1 ] && [ "$LEDGER_ARCHIVE_MACOS_NAME_SEEN" -eq 1 ] && [ "$LEDGER_ARCHIVE_MACOS_SHA256_SEEN" -eq 1 ] && \
-    [ "$LEDGER_ARCHIVE_LINUX_NAME_SEEN" -eq 1 ] && [ "$LEDGER_ARCHIVE_LINUX_SHA256_SEEN" -eq 1 ] && \
-    [ "$LEDGER_MANIFEST_NAME_SEEN" -eq 1 ] && [ "$LEDGER_MANIFEST_SHA256_SEEN" -eq 1 ] || die "incomplete immutable release ledger"
+  [ -n "$LEDGER_VERSION" ] && [ -n "$LEDGER_ARCHIVE_MACOS_NAME" ] && [ -n "$LEDGER_ARCHIVE_MACOS_SHA256" ] && \
+    [ -n "$LEDGER_ARCHIVE_LINUX_NAME" ] && [ -n "$LEDGER_ARCHIVE_LINUX_SHA256" ] && \
+    [ -n "$LEDGER_MANIFEST_NAME" ] && [ -n "$LEDGER_MANIFEST_SHA256" ] || die "incomplete immutable release ledger"
   [ "$LEDGER_VERSION" = "$WEBSITE_VERSION" ] || die "immutable ledger version does not match website"
   [ "$LEDGER_ARCHIVE_MACOS_NAME" = "trueflow-${WEBSITE_VERSION}-aarch64-apple-darwin.tar.gz" ] || die "immutable ledger macOS name does not match website"
   [ "$LEDGER_ARCHIVE_LINUX_NAME" = "trueflow-${WEBSITE_VERSION}-x86_64-unknown-linux-musl.tar.gz" ] || die "immutable ledger Linux name does not match website"
