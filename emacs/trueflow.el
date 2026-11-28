@@ -230,21 +230,18 @@ when they contain a path separator. Bare command names are resolved via
          (start (1+ (or (alist-get 'start_line block) 0)))
          (end (or (alist-get 'end_line block) start))
          (line-label (format "L%d-L%d" start end))
-         (name (cond
-                ((string-equal kind "function")
-                 (or (trueflow--match-first "\\_<fn\\_>\\s-+\\([[:word:]_]+\\)" content)
-                     (trueflow--match-first "\\_<def\\_>\\s-+\\([[:word:]_]+\\)" content)
-                     (trueflow--match-first "\\_<function\\_>\\s-+\\([[:word:]_$]+\\)" content)))
-                ((string-equal kind "class")
-                 (or (trueflow--match-first "\\_<class\\_>\\s-+\\([[:word:]_]+\\)" content)
-                     (trueflow--match-first "\\_<struct\\_>\\s-+\\([[:word:]_]+\\)" content)))
-                ((string-equal kind "struct")
-                 (trueflow--match-first "\\_<struct\\_>\\s-+\\([[:word:]_]+\\)" content))
-                ((string-equal kind "enum")
-                 (trueflow--match-first "\\_<enum\\_>\\s-+\\([[:word:]_]+\\)" content))
-                ((string-equal kind "CodeParagraph") line-label)
-                ((string-equal kind "code") line-label)
-                ((string-equal kind "TextBlock") line-label))))
+         (name (pcase kind
+                 ("function"
+                  (or (trueflow--match-first "\\_<fn\\_>\\s-+\\([[:word:]_]+\\)" content)
+                      (trueflow--match-first "\\_<def\\_>\\s-+\\([[:word:]_]+\\)" content)
+                      (trueflow--match-first "\\_<function\\_>\\s-+\\([[:word:]_$]+\\)" content)))
+                 ("class"
+                  (or (trueflow--match-first "\\_<class\\_>\\s-+\\([[:word:]_]+\\)" content)
+                      (trueflow--match-first "\\_<struct\\_>\\s-+\\([[:word:]_]+\\)" content)))
+                 ("struct"
+                  (trueflow--match-first "\\_<struct\\_>\\s-+\\([[:word:]_]+\\)" content))
+                 ("enum"
+                  (trueflow--match-first "\\_<enum\\_>\\s-+\\([[:word:]_]+\\)" content)))))
     (or name line-label)))
 
 (defun trueflow--subblock-labels (block subblocks)
@@ -372,15 +369,6 @@ deletion by the worktree changes on top of HEAD."
     (when note
       (setq args (append args (list "--note" note))))
     (trueflow--run-command args)))
-
-(defun trueflow--section-children (section)
-  "Return children of SECTION, robustly handling Magit versions."
-  (cond
-   ((fboundp 'magit-section-children)
-    (magit-section-children section))
-   ((fboundp 'oref)
-    (oref section children))
-   (t (error "Cannot determine section children accessor"))))
 
 (defun trueflow--section-value (section)
   "Return value of SECTION."
@@ -512,6 +500,20 @@ deletion by the worktree changes on top of HEAD."
       (trueflow-focus-reject)
     (trueflow--mark-at-point "rejected" nil)))
 
+(defun trueflow--open-comment-buffer (block status-buf &optional after-commit)
+  "Open the comment buffer for BLOCK associated with STATUS-BUF.
+When AFTER-COMMIT is non-nil, run it after committing instead of refreshing STATUS-BUF."
+  (let ((status-dir (trueflow--status-directory status-buf))
+        (buf (get-buffer-create "*trueflow-comment*")))
+    (pop-to-buffer buf '((display-buffer-below-selected) (window-height . 10)))
+    (trueflow-comment-mode)
+    (setq-local default-directory status-dir)
+    (erase-buffer)
+    (setq-local trueflow-comment-target-block block)
+    (setq-local trueflow-comment-status-buffer status-buf)
+    (setq-local trueflow-comment-after-commit-function after-commit)
+    (insert "# Write your comment below. Press C-c C-c to finish, C-c C-k to cancel.\n\n")))
+
 (defun trueflow-comment-at-point ()
   "Comment on the block at point."
   (interactive)
@@ -520,18 +522,7 @@ deletion by the worktree changes on top of HEAD."
     (let ((section (magit-current-section)))
       (unless (cl-typep section 'trueflow-block)
         (user-error "Not on a block"))
-      (let* ((block (trueflow--section-value section))
-             (status-buf (current-buffer))
-             (status-dir (trueflow--status-directory status-buf))
-             (buf (get-buffer-create "*trueflow-comment*")))
-        (pop-to-buffer buf '((display-buffer-below-selected) (window-height . 10)))
-        (trueflow-comment-mode)
-        (setq-local default-directory status-dir)
-        (erase-buffer)
-        (setq-local trueflow-comment-target-block block)
-        (setq-local trueflow-comment-status-buffer status-buf)
-        (setq-local trueflow-comment-after-commit-function nil)
-        (insert "# Write your comment below. Press C-c C-c to finish, C-c C-k to cancel.\n\n")))))
+      (trueflow--open-comment-buffer (trueflow--section-value section) (current-buffer)))))
 
 (defun trueflow--mark-at-point (verdict note)
   "Mark block at point with VERDICT and NOTE."
@@ -632,22 +623,15 @@ next refreshed item is shown instead of skipping ahead."
   (let ((old-index trueflow-review-index))
     (setq trueflow-review-items
           (trueflow--review-items-from-scan-data trueflow-last-scan-data))
-    (cond
-     ((null trueflow-review-items)
-      (setq trueflow-review-index 0))
-     (current-hash
-      (let ((current-position
-             (cl-position-if
-              (lambda (block)
-                (equal (alist-get 'hash block) current-hash))
-              trueflow-review-items)))
-        (setq trueflow-review-index
-              (if current-position
-                  current-position
-                (min old-index (1- (length trueflow-review-items)))))))
-     (t
-      (setq trueflow-review-index
-            (min old-index (1- (length trueflow-review-items))))))))
+    (setq trueflow-review-index
+          (if (null trueflow-review-items)
+              0
+            (or (and current-hash
+                     (cl-position-if
+                      (lambda (block)
+                        (equal (alist-get 'hash block) current-hash))
+                      trueflow-review-items))
+                (min old-index (1- (length trueflow-review-items))))))))
 
 (defun trueflow-review-start ()
   "Start a review session from the status buffer."
@@ -801,22 +785,12 @@ re-render its split view."
            (block (if on-subblock
                       (trueflow--section-value section)
                     trueflow-focus-current-block))
-           (status-buf trueflow-focus-status-buffer)
-           (status-dir (trueflow--status-directory status-buf))
-           (buf (get-buffer-create "*trueflow-comment*")))
-      (pop-to-buffer buf '((display-buffer-below-selected) (window-height . 10)))
-      (trueflow-comment-mode)
-      (setq-local default-directory status-dir)
-      (erase-buffer)
-      (setq-local trueflow-comment-target-block block)
-      (setq-local trueflow-comment-status-buffer status-buf)
-      (setq-local trueflow-comment-after-commit-function
-                  (if on-subblock
-                      (lambda ()
-                        (trueflow--refresh-focus-subblock status-buf parent-hash))
-                    (lambda ()
-                      (trueflow--refresh-focus-session status-buf parent-hash))))
-      (insert "# Write your comment below. Press C-c C-c to finish, C-c C-k to cancel.\n\n"))))
+           (status-buf trueflow-focus-status-buffer))
+      (trueflow--open-comment-buffer
+       block status-buf
+       (if on-subblock
+           (lambda () (trueflow--refresh-focus-subblock status-buf parent-hash))
+         (lambda () (trueflow--refresh-focus-session status-buf parent-hash)))))))
 
 (defun trueflow-focus-skip ()
   (interactive)
