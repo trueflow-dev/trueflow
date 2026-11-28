@@ -1,16 +1,18 @@
 #!/bin/sh
 set -eu
 
+die() {
+  printf 'error: %s\n' "$1" >&2
+  exit 1
+}
+
 if [ $# -ne 1 ]; then
   printf 'usage: %s ARTIFACT_TARBALL\n' "$0" >&2
   exit 1
 fi
 
 ARTIFACT_TARBALL=$1
-[ -f "$ARTIFACT_TARBALL" ] || {
-  printf 'error: artifact not found: %s\n' "$ARTIFACT_TARBALL" >&2
-  exit 1
-}
+[ -f "$ARTIFACT_TARBALL" ] || die "artifact not found: $ARTIFACT_TARBALL"
 
 have_command() {
   command -v "$1" >/dev/null 2>&1
@@ -36,18 +38,9 @@ BINARY_PATH="$PACKAGE_DIR/trueflow"
 README_PATH="$PACKAGE_DIR/README.md"
 LICENSE_PATH="$PACKAGE_DIR/LICENSE"
 
-[ -f "$BINARY_PATH" ] || {
-  printf 'error: packaged binary missing at %s\n' "$BINARY_PATH" >&2
-  exit 1
-}
-[ -f "$README_PATH" ] || {
-  printf 'error: packaged README missing at %s\n' "$README_PATH" >&2
-  exit 1
-}
-[ -f "$LICENSE_PATH" ] || {
-  printf 'error: packaged LICENSE missing at %s\n' "$LICENSE_PATH" >&2
-  exit 1
-}
+[ -f "$BINARY_PATH" ] || die "packaged binary missing at $BINARY_PATH"
+[ -f "$README_PATH" ] || die "packaged README missing at $README_PATH"
+[ -f "$LICENSE_PATH" ] || die "packaged LICENSE missing at $LICENSE_PATH"
 
 printf '==> checking trueflow --version\n'
 HOME="$HOME_DIR" "$BINARY_PATH" --version >/dev/null
@@ -70,9 +63,6 @@ printf '==> checking trueflow review --all --json\n'
   HOME="$HOME_DIR" "$BINARY_PATH" review --all --json > "$OUTPUT_JSON"
 )
 
-grep -q '"blocks"' "$OUTPUT_JSON" || {
-  printf 'error: review output did not contain block data\n' >&2
-  exit 1
-}
+grep -q '"blocks"' "$OUTPUT_JSON" || die "review output did not contain block data"
 
 printf '==> smoke test passed for %s\n' "$ARTIFACT_TARBALL"
