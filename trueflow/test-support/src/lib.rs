@@ -182,7 +182,7 @@ impl ReviewBenchRepo {
         Ok(Self { path })
     }
 
-    pub fn full_review_summary(&self) -> Result<trueflow::commands::review::ReviewSummary> {
+    pub fn full_review_summary(&self) -> Result<ReviewSummary> {
         run_full_review(&self.path)
     }
 
@@ -292,14 +292,7 @@ fn build_cmd(dir: &Path, env_dir: &Path, args: &[&str]) -> Result<Command> {
 }
 
 fn run_cmd(dir: &Path, env_dir: &Path, args: &[&str]) -> Result<String> {
-    let output = build_cmd(dir, env_dir, args)?.output()?;
-    if !output.status.success() {
-        anyhow::bail!(
-            "trueflow failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-    Ok(String::from_utf8(output.stdout)?)
+    run_cmd_with_env(dir, env_dir, args, &[])
 }
 
 fn run_cmd_with_env(
@@ -323,7 +316,7 @@ fn run_cmd_with_env(
     Ok(String::from_utf8(output.stdout)?)
 }
 
-pub fn run_git(dir: &Path, args: &[&str]) -> Result<()> {
+fn run_git_checked(dir: &Path, args: &[&str]) -> Result<Vec<u8>> {
     let output = Command::new("git").args(args).current_dir(dir).output()?;
     if !output.status.success() {
         anyhow::bail!(
@@ -333,20 +326,15 @@ pub fn run_git(dir: &Path, args: &[&str]) -> Result<()> {
             String::from_utf8_lossy(&output.stderr)
         );
     }
-    Ok(())
+    Ok(output.stdout)
+}
+
+pub fn run_git(dir: &Path, args: &[&str]) -> Result<()> {
+    run_git_checked(dir, args).map(|_| ())
 }
 
 pub fn run_git_output(dir: &Path, args: &[&str]) -> Result<String> {
-    let output = Command::new("git").args(args).current_dir(dir).output()?;
-    if !output.status.success() {
-        anyhow::bail!(
-            "git {:?} failed: {}{}",
-            args,
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-    Ok(String::from_utf8(output.stdout)?)
+    Ok(String::from_utf8(run_git_checked(dir, args)?)?)
 }
 
 /// Parse CLI JSON output into a serde_json::Value.
@@ -391,17 +379,23 @@ pub fn block_kinds_without_gaps(blocks: &[Value]) -> Vec<&str> {
         .collect()
 }
 
+fn first_file(output: &str) -> Result<Value> {
+    json_array(output)?
+        .into_iter()
+        .next()
+        .context("Expected file in output")
+}
+
 /// Return the first file's blocks from scan/review JSON output.
 ///
 /// Input contract: JSON array or scan-result object with at least one file entry
 /// containing a `blocks` array.
 pub fn first_file_blocks(output: &str) -> Result<Vec<Value>> {
-    let files = json_array(output)?;
-    let file = files.first().context("Expected file in output")?;
-    Ok(file["blocks"]
+    let file = first_file(output)?;
+    file["blocks"]
         .as_array()
-        .context("Blocks should be array")?
-        .clone())
+        .cloned()
+        .context("Blocks should be array")
 }
 
 /// Return the `tree_hash` from the first file entry in scan JSON output.
@@ -409,12 +403,11 @@ pub fn first_file_blocks(output: &str) -> Result<Vec<Value>> {
 /// Input contract: JSON array or scan-result object with at least one file entry
 /// containing `tree_hash`.
 pub fn first_file_tree_hash(output: &str) -> Result<String> {
-    let files = json_array(output)?;
-    let file = files.first().context("Expected file in output")?;
-    let hash = file["tree_hash"]
+    let file = first_file(output)?;
+    file["tree_hash"]
         .as_str()
-        .context("tree_hash should be string")?;
-    Ok(hash.to_string())
+        .map(str::to_string)
+        .context("tree_hash should be string")
 }
 
 /// Return the first block hash from the first file entry in scan/review JSON output.
@@ -422,15 +415,11 @@ pub fn first_file_tree_hash(output: &str) -> Result<String> {
 /// Input contract: JSON array or scan-result object with at least one file entry
 /// containing a non-empty `blocks` array.
 pub fn first_block_hash(output: &str) -> Result<String> {
-    let files = json_array(output)?;
-    let file = files.first().context("Expected file in output")?;
-    let blocks = file["blocks"]
-        .as_array()
-        .context("Blocks should be array")?;
-    let hash = blocks.first().context("Expected block in output")?["hash"]
+    let blocks = first_file_blocks(output)?;
+    blocks.first().context("Expected block in output")?["hash"]
         .as_str()
-        .context("Hash should be string")?;
-    Ok(hash.to_string())
+        .map(str::to_string)
+        .context("Hash should be string")
 }
 
 /// Return the first block hash and its file path from scan/review JSON output.
@@ -438,8 +427,7 @@ pub fn first_block_hash(output: &str) -> Result<String> {
 /// Input contract: JSON array or scan-result object with at least one file entry
 /// containing a non-empty `blocks` array.
 pub fn first_block_info(output: &str) -> Result<(String, String)> {
-    let files = json_array(output)?;
-    let file = files.first().context("Expected file in output")?;
+    let file = first_file(output)?;
     let path = file["path"].as_str().context("Path should be string")?;
     let blocks = file["blocks"]
         .as_array()
@@ -457,21 +445,13 @@ pub fn find_tree_hash(root: &Value, path: &str) -> Result<String> {
 }
 
 fn find_tree_hash_inner(node: &Value, path: &str) -> Option<String> {
-    let node_path = node.get("path")?.as_str()?;
-    if node_path == path {
-        return node
-            .get("hash")
-            .and_then(|value| value.as_str())
-            .map(|value| value.to_string());
+    if node.get("path")?.as_str()? == path {
+        return node.get("hash")?.as_str().map(str::to_string);
     }
-
-    let children = node.get("children")?.as_array()?;
-    for child in children {
-        if let Some(hash) = find_tree_hash_inner(child, path) {
-            return Some(hash);
-        }
-    }
-    None
+    node.get("children")?
+        .as_array()?
+        .iter()
+        .find_map(|child| find_tree_hash_inner(child, path))
 }
 
 pub fn read_review_records(path: &Path) -> Result<Vec<Record>> {
@@ -518,72 +498,59 @@ pub fn build_review_record(target_key: &str, overrides: ReviewRecordOverrides<'_
         .id
         .map(str::to_string)
         .unwrap_or_else(|| Uuid::new_v4().to_string());
-    let check = overrides.check.unwrap_or("review");
-    let verdict = overrides.verdict.unwrap_or("approved");
-    let email = overrides.email.unwrap_or("a@example.com");
-    let repo_revision = overrides.repo_revision.unwrap_or("deadbeef");
-    let block_state = overrides.block_state.unwrap_or("committed");
-    let target_kind = overrides.target_kind.unwrap_or("block");
-    let timestamp = overrides.timestamp.unwrap_or(0);
-    let path_hint = overrides.path_hint;
-    let line_hint = overrides.line_hint;
-    let note = overrides.note;
-    let comment_scope = overrides.comment_scope;
-    let comment_context = overrides.comment_context;
-    let attestations = overrides.attestations.unwrap_or(Value::Null);
 
     serde_json::json!({
         "id": id,
         "version": trueflow::store::CURRENT_VERSION,
-        "target": { "kind": target_kind, "hash": target_key },
-        "check": check,
-        "verdict": verdict,
-        "identity": { "type": "email", "email": email },
-        "repo_ref": { "type": "vcs", "system": "git", "revision": repo_revision },
-        "block_state": block_state,
-        "timestamp": timestamp,
-        "path_hint": path_hint,
-        "line_hint": line_hint,
-        "note": note,
-        "comment_scope": comment_scope.map(|(start_line, end_line)| serde_json::json!({
+        "target": { "kind": overrides.target_kind.unwrap_or("block"), "hash": target_key },
+        "check": overrides.check.unwrap_or("review"),
+        "verdict": overrides.verdict.unwrap_or("approved"),
+        "identity": { "type": "email", "email": overrides.email.unwrap_or("a@example.com") },
+        "repo_ref": { "type": "vcs", "system": "git", "revision": overrides.repo_revision.unwrap_or("deadbeef") },
+        "block_state": overrides.block_state.unwrap_or("committed"),
+        "timestamp": overrides.timestamp.unwrap_or(0),
+        "path_hint": overrides.path_hint,
+        "line_hint": overrides.line_hint,
+        "note": overrides.note,
+        "comment_scope": overrides.comment_scope.map(|(start_line, end_line)| serde_json::json!({
             "start_line": start_line,
             "end_line": end_line,
         })),
-        "comment_context": comment_context,
+        "comment_context": overrides.comment_context,
         "tags": null,
-        "attestations": attestations
+        "attestations": overrides.attestations.unwrap_or(Value::Null)
     })
 }
 
-pub fn write_reviews_jsonl(dir: &Path, records: &[Value]) -> Result<()> {
+fn write_jsonl<T>(
+    dir: &Path,
+    records: &[T],
+    write_record: impl Fn(&mut BufWriter<fs::File>, &T) -> serde_json::Result<()>,
+) -> Result<()> {
     fs::create_dir_all(dir)?;
     let file = fs::File::create(dir.join("reviews.jsonl"))?;
     let mut writer = BufWriter::new(file);
     for record in records {
-        serde_json::to_writer(&mut writer, record)?;
+        write_record(&mut writer, record)?;
         writer.write_all(b"\n")?;
     }
     Ok(())
+}
+
+pub fn write_reviews_jsonl(dir: &Path, records: &[Value]) -> Result<()> {
+    write_jsonl(dir, records, |writer, record| {
+        serde_json::to_writer(writer, record)
+    })
 }
 
 pub fn write_review_records(dir: &Path, records: &[Record]) -> Result<()> {
-    fs::create_dir_all(dir)?;
-    let file = fs::File::create(dir.join("reviews.jsonl"))?;
-    let mut writer = BufWriter::new(file);
-    for record in records {
-        serde_json::to_writer(&mut writer, record)?;
-        writer.write_all(b"\n")?;
-    }
-    Ok(())
+    write_jsonl(dir, records, |writer, record| {
+        serde_json::to_writer(writer, record)
+    })
 }
 
-pub fn run_full_review(path: &Path) -> Result<trueflow::commands::review::ReviewSummary> {
-    run_review_summary(
-        path,
-        trueflow::commands::review::ReviewRequest::AllFiles,
-        &[],
-        &[],
-    )
+pub fn run_full_review(path: &Path) -> Result<ReviewSummary> {
+    run_review_summary(path, ReviewRequest::AllFiles, &[], &[])
 }
 
 pub fn run_review_summary(
