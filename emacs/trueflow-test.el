@@ -48,6 +48,27 @@
   "Return review items annotated like `trueflow-review-start'."
   (mapcar #'trueflow-test--block hashes))
 
+(defun trueflow-test--kill-buffers (&rest buffers)
+  "Kill each live buffer or buffer name in BUFFERS."
+  (dolist (buf buffers)
+    (let ((live (and buf (get-buffer buf))))
+      (when live
+        (kill-buffer live)))))
+
+(defun trueflow-test--mark-at-point-args (block)
+  "Run `trueflow-approve-at-point' on BLOCK and return the recorded CLI args."
+  (let (mark-args)
+    (cl-letf (((symbol-function 'magit-current-section)
+               (lambda () (make-instance 'trueflow-block)))
+              ((symbol-function 'trueflow--section-value) (lambda (_) block))
+              ((symbol-function 'trueflow-refresh) #'ignore)
+              ((symbol-function 'trueflow--run-command)
+               (lambda (args)
+                 (setq mark-args args)
+                 "")))
+      (trueflow-approve-at-point))
+    mark-args))
+
 (defun trueflow-test--exercise-focus-action (action-fn)
   "Run ACTION-FN and return (MARK-ARGS OPENED REVIEW-INDEX REVIEW-HASHES)."
   (let* ((initial-hashes '("a" "b" "c"))
@@ -234,10 +255,7 @@
             (should (equal (mapcar (lambda (block) (alist-get 'hash block))
                                    trueflow-review-items)
                            '("b" "c")))))
-      (when (buffer-live-p comment-buf)
-        (kill-buffer comment-buf))
-      (kill-buffer status-buf)
-      (kill-buffer focus-buf))))
+      (trueflow-test--kill-buffers comment-buf status-buf focus-buf))))
 
 (ert-deftest trueflow-mark-at-point-passes-path-and-line ()
   "Status-buffer marks should identify the reviewed occurrence."
@@ -246,18 +264,8 @@
                  (start_line . 7)
                  (end_line . 7)
                  (kind . "function")
-                 (file . "src/a.rs")))
-        mark-args)
-    (cl-letf (((symbol-function 'magit-current-section)
-               (lambda () (make-instance 'trueflow-block)))
-              ((symbol-function 'trueflow--section-value) (lambda (_) block))
-              ((symbol-function 'trueflow-refresh) #'ignore)
-              ((symbol-function 'trueflow--run-command)
-               (lambda (args)
-                 (setq mark-args args)
-                 "")))
-      (trueflow-approve-at-point))
-    (should (equal mark-args
+                 (file . "src/a.rs"))))
+    (should (equal (trueflow-test--mark-at-point-args block)
                    '("mark" "--fingerprint" "h" "--verdict" "approved"
                      "--path" "src/a.rs" "--line" "7")))))
 
@@ -269,18 +277,8 @@
                  (end_line . 7)
                  (kind . "function")
                  (change . "deleted")
-                 (file . "src/a.rs")))
-        mark-args)
-    (cl-letf (((symbol-function 'magit-current-section)
-               (lambda () (make-instance 'trueflow-block)))
-              ((symbol-function 'trueflow--section-value) (lambda (_) block))
-              ((symbol-function 'trueflow-refresh) #'ignore)
-              ((symbol-function 'trueflow--run-command)
-               (lambda (args)
-                 (setq mark-args args)
-                 "")))
-      (trueflow-approve-at-point))
-    (should (equal mark-args
+                 (file . "src/a.rs"))))
+    (should (equal (trueflow-test--mark-at-point-args block)
                    '("mark" "--fingerprint" "h" "--verdict" "approved"
                      "--path" "src/a.rs" "--line" "7" "--deleted-in" "HEAD")))))
 
@@ -322,9 +320,7 @@
           (with-current-buffer "*trueflow-focus*"
             (should (eq trueflow-focus-status-buffer status-buf))
             (should (string-match-p "child_body" (buffer-string)))))
-      (when (get-buffer "*trueflow-focus*")
-        (kill-buffer "*trueflow-focus*"))
-      (kill-buffer status-buf))))
+      (trueflow-test--kill-buffers "*trueflow-focus*" status-buf))))
 
 (ert-deftest trueflow-focus-subblock-verdicts-refresh-status-not-focus ()
   "Marking a sub-block in the split view refreshes the status buffer.
@@ -370,9 +366,7 @@ The focus buffer keeps showing the split parent instead of a status view."
                 (should (eq major-mode 'trueflow-focus-mode))
                 (should (equal (alist-get 'hash trueflow-focus-current-block) "parent"))
                 (should (string-match-p "child_body" (buffer-string)))))
-          (when (get-buffer "*trueflow-focus*")
-            (kill-buffer "*trueflow-focus*"))
-          (kill-buffer status-buf))))))
+          (trueflow-test--kill-buffers "*trueflow-focus*" status-buf))))))
 
 (ert-deftest trueflow-comment-commit-runs-after-commit-callback ()
   "Committing a comment should mark it and refresh the focus session."
@@ -411,10 +405,7 @@ The focus buffer keeps showing the split parent instead of a status view."
                          '("mark" "--fingerprint" "a" "--verdict" "comment"
                            "--path" "src/lib.rs" "--line" "3" "--note" "looks off")))
           (should (equal opened '("b" 1 2))))
-      (when (get-buffer "*trueflow-comment*")
-        (kill-buffer "*trueflow-comment*"))
-      (kill-buffer status-buf)
-      (kill-buffer focus-buf))))
+      (trueflow-test--kill-buffers "*trueflow-comment*" status-buf focus-buf))))
 
 (ert-deftest trueflow-run-command-reports-stderr-without-writing-repo-files ()
   "Failed commands should surface stderr and never write logs into the repo."
@@ -495,11 +486,7 @@ The focus buffer keeps showing the split parent instead of a status view."
             (should (equal (buffer-local-value 'default-directory (get-buffer "*trueflow-comment*"))
                            "/repo-two/")))
           (should (equal seen-dirs '("/repo-two/"))))
-      (when (get-buffer "*trueflow-focus*")
-        (kill-buffer "*trueflow-focus*"))
-      (when (get-buffer "*trueflow-comment*")
-        (kill-buffer "*trueflow-comment*"))
-      (kill-buffer status-buf))))
+      (trueflow-test--kill-buffers "*trueflow-focus*" "*trueflow-comment*" status-buf))))
 
 (ert-deftest trueflow-focus-comment-targets-subblock-at-point-and-preserves-split-view ()
   "Commenting on a sub-block in split focus view marks the sub-block and keeps split view."
@@ -543,11 +530,7 @@ The focus buffer keeps showing the split parent instead of a status view."
             (should (eq major-mode 'trueflow-focus-mode))
             (should (equal (alist-get 'hash trueflow-focus-current-block) "parent"))
             (should (string-match-p "child_body" (buffer-string)))))
-      (when (get-buffer "*trueflow-comment*")
-        (kill-buffer "*trueflow-comment*"))
-      (when (get-buffer "*trueflow-focus*")
-        (kill-buffer "*trueflow-focus*"))
-      (kill-buffer status-buf))))
+      (trueflow-test--kill-buffers "*trueflow-comment*" "*trueflow-focus*" status-buf))))
 
 (ert-deftest trueflow-edit-and-dispatch-commands-work-in-focus-and-status-views ()
   "Visiting files and transient dispatch commands work in `trueflow-focus-mode'."
