@@ -734,7 +734,7 @@ impl Projector<'_> {
     }
 
     fn components(&self, item: Node<'_>, parts: &[Part]) -> Result<Vec<SourceComponent>> {
-        let attributes = attribute_ranges(item);
+        let attributes = attribute_ranges(item, parts);
         materialize_components(self.source, parts, &attributes, &self.comments)
     }
 
@@ -769,9 +769,7 @@ impl Projector<'_> {
     }
 
     fn parts_have_errors(&self, item: Node<'_>, parts: &[Part]) -> bool {
-        parts
-            .iter()
-            .any(|part| has_syntax_error_in_range(item, &part.range))
+        has_syntax_error_in_parts(item, parts)
     }
 }
 
@@ -1522,23 +1520,30 @@ fn materialize_components(
     Ok(components)
 }
 
-fn attribute_ranges(item: Node<'_>) -> Vec<Range<usize>> {
+fn attribute_ranges(item: Node<'_>, parts: &[Part]) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
-    collect_attribute_ranges(item, &mut ranges);
+    collect_attribute_ranges(item, parts, &mut ranges);
     ranges
 }
 
-fn collect_attribute_ranges(node: Node<'_>, ranges: &mut Vec<Range<usize>>) {
+fn collect_attribute_ranges(node: Node<'_>, parts: &[Part], ranges: &mut Vec<Range<usize>>) {
+    let node_range = node.byte_range();
+    if !parts
+        .iter()
+        .any(|part| node_range.start < part.range.end && node_range.end > part.range.start)
+    {
+        return;
+    }
     if matches!(
         node.kind(),
         "attribute_declaration" | "attribute_specifier" | "ms_declspec_modifier"
     ) {
-        ranges.push(node.byte_range());
+        ranges.push(node_range);
         return;
     }
     let mut cursor = node.walk();
     for child in node.named_children(&mut cursor) {
-        collect_attribute_ranges(child, ranges);
+        collect_attribute_ranges(child, parts, ranges);
     }
 }
 
@@ -1612,16 +1617,23 @@ fn whitespace_suffix_start(source: &str, lower: usize, end: usize) -> usize {
     start
 }
 
-fn has_syntax_error_in_range(node: Node<'_>, range: &Range<usize>) -> bool {
-    if (node.is_error() || node.is_missing())
-        && node.start_byte() < range.end
-        && node.end_byte() >= range.start
+fn has_syntax_error_in_parts(node: Node<'_>, parts: &[Part]) -> bool {
+    if !node.has_error() {
+        return false;
+    }
+    let node_range = node.byte_range();
+    if !parts
+        .iter()
+        .any(|part| node_range.start < part.range.end && node_range.end >= part.range.start)
     {
+        return false;
+    }
+    if node.is_error() || node.is_missing() {
         return true;
     }
     let mut cursor = node.walk();
     node.children(&mut cursor)
-        .any(|child| has_syntax_error_in_range(child, range))
+        .any(|child| has_syntax_error_in_parts(child, parts))
 }
 
 fn collect_type_use_sites(
@@ -1654,6 +1666,11 @@ fn collect_type_identifiers(
     sites: &mut Vec<TypeUseSite>,
 ) -> Result<()> {
     let range = node.byte_range();
+    if !components.iter().any(|component| {
+        range.start < component.source_range.end && range.end > component.source_range.start
+    }) {
+        return Ok(());
+    }
     if node.kind() == "type_identifier"
         && range != *declaration_name
         && !is_template_parameter_name(node)

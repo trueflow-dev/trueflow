@@ -1046,14 +1046,19 @@ fn has_syntax_error_outside_exclusions(
     range: &Range<usize>,
     exclusions: &[Range<usize>],
 ) -> bool {
+    if !node.has_error() {
+        return false;
+    }
     let node_range = node.byte_range();
-    if (node.is_error() || node.is_missing())
-        && node_range.start < range.end
-        && node_range.end >= range.start
-        && !exclusions
+    if node_range.start >= range.end
+        || node_range.end < range.start
+        || exclusions
             .iter()
             .any(|exclusion| exclusion.start <= node_range.start && exclusion.end >= node_range.end)
     {
+        return false;
+    }
+    if node.is_error() || node.is_missing() {
         return true;
     }
     let mut cursor = node.walk();

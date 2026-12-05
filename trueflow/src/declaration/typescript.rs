@@ -1213,11 +1213,17 @@ fn node_text<'a>(node: Node<'_>, source: &'a str) -> Option<&'a str> {
 }
 
 fn has_syntax_error_in_ranges(node: Node<'_>, ranges: &[Range<usize>]) -> bool {
-    if (node.is_error() || node.is_missing())
-        && ranges
-            .iter()
-            .any(|range| node.start_byte() < range.end && node.end_byte() >= range.start)
+    if !node.has_error() {
+        return false;
+    }
+    let node_range = node.byte_range();
+    if !ranges
+        .iter()
+        .any(|range| node_range.start < range.end && node_range.end >= range.start)
     {
+        return false;
+    }
+    if node.is_error() || node.is_missing() {
         return true;
     }
     let mut cursor = node.walk();
@@ -1233,7 +1239,7 @@ fn collect_type_use_sites(
     declaration_kind: DeclarationKind,
 ) -> Result<Vec<TypeUseSite>> {
     let mut ignored_names = vec![declaration_name.clone()];
-    collect_type_parameter_names(syntax, &mut ignored_names);
+    collect_type_parameter_names(syntax, components, &mut ignored_names);
     let mut sites = Vec::new();
     collect_type_identifiers(
         syntax,
@@ -1249,7 +1255,17 @@ fn collect_type_use_sites(
     Ok(sites)
 }
 
-fn collect_type_parameter_names(node: Node<'_>, names: &mut Vec<Range<usize>>) {
+fn collect_type_parameter_names(
+    node: Node<'_>,
+    components: &[SourceComponent],
+    names: &mut Vec<Range<usize>>,
+) {
+    let range = node.byte_range();
+    if !components.iter().any(|component| {
+        range.start < component.source_range.end && range.end > component.source_range.start
+    }) {
+        return;
+    }
     if node.kind() == "type_parameter"
         && let Some(name) = node.child_by_field_name("name")
     {
@@ -1257,7 +1273,7 @@ fn collect_type_parameter_names(node: Node<'_>, names: &mut Vec<Range<usize>>) {
     }
     let mut cursor = node.walk();
     for child in node.named_children(&mut cursor) {
-        collect_type_parameter_names(child, names);
+        collect_type_parameter_names(child, components, names);
     }
 }
 
@@ -1271,6 +1287,11 @@ fn collect_type_identifiers(
     sites: &mut Vec<TypeUseSite>,
 ) -> Result<()> {
     let range = node.byte_range();
+    if !components.iter().any(|component| {
+        range.start < component.source_range.end && range.end > component.source_range.start
+    }) {
+        return Ok(());
+    }
     if node.kind() == "type_identifier"
         && !ignored_names.contains(&range)
         && components

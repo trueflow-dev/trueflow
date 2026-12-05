@@ -813,3 +813,30 @@ fn cpp_method_documentation_stays_with_the_method_not_the_class_shape() -> Resul
 
     Ok(())
 }
+
+#[test]
+fn large_cpp_class_projects_without_quadratic_error_walk() -> Result<()> {
+    let mut source = String::from("class BigRecord {\npublic:\n");
+    for idx in 0..400 {
+        source.push_str(&format!("    int field_{idx:03};\n"));
+    }
+    source.push_str("    int compute(int x) {\n");
+    for idx in 0..400 {
+        source.push_str(&format!("        x += field_{idx:03};\n"));
+    }
+    source.push_str("        return x;\n    }\n};\n");
+
+    let start = std::time::Instant::now();
+    let facts = project("src/big_record.cpp", Language::Cpp, &source)?;
+    let elapsed = start.elapsed();
+
+    assert!(
+        elapsed < std::time::Duration::from_millis(250),
+        "projecting a 400-field C++ class took {elapsed:?}, expected < 250ms"
+    );
+    let record = declaration_named(&facts, "BigRecord", DeclarationKind::Class)?;
+    assert!(record.projection_text.contains("int field_399;"));
+    assert!(!record.projection_text.contains("x += field_000;"));
+    let _ = declaration_named(&facts, "compute", DeclarationKind::Method)?;
+    Ok(())
+}

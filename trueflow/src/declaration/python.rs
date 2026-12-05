@@ -1246,10 +1246,10 @@ fn terminal_identifier(node: Node<'_>) -> Option<Node<'_>> {
         .last()
 }
 fn has_syntax_error_in_range(node: Node<'_>, range: &Range<usize>) -> bool {
-    if (node.is_error() || node.is_missing())
-        && node.start_byte() < range.end
-        && node.end_byte() >= range.start
-    {
+    if !node.has_error() || node.start_byte() >= range.end || node.end_byte() < range.start {
+        return false;
+    }
+    if node.is_error() || node.is_missing() {
         return true;
     }
     let mut cursor = node.walk();

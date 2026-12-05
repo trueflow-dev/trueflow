@@ -680,13 +680,20 @@ fn collect_attribute_semantics(
     includes: &[Range<usize>],
     semantics: &mut Vec<SemanticRange>,
 ) {
+    let node_range = node.byte_range();
+    if !includes
+        .iter()
+        .any(|included| node_range.start < included.end && node_range.end > included.start)
+    {
+        return;
+    }
     if matches!(node.kind(), "attribute_item" | "inner_attribute_item")
         && includes
             .iter()
-            .any(|included| included.start <= node.start_byte() && included.end >= node.end_byte())
+            .any(|included| included.start <= node_range.start && included.end >= node_range.end)
     {
         semantics.push(SemanticRange {
-            range: node.byte_range(),
+            range: node_range,
             role: if is_doc_attribute(node, source) {
                 SourceComponentRole::Documentation
             } else {
@@ -910,21 +917,22 @@ fn rust_visibility(item: Node<'_>, source: &str, implicit_visibility: bool) -> R
 }
 
 fn has_syntax_error_in_ranges(node: Node<'_>, ranges: &[Range<usize>]) -> bool {
-    ranges
+    if !node.has_error() {
+        return false;
+    }
+    let node_range = node.byte_range();
+    if !ranges
         .iter()
-        .any(|range| has_syntax_error_in_range(node, range))
-}
-
-fn has_syntax_error_in_range(node: Node<'_>, range: &Range<usize>) -> bool {
-    if (node.is_error() || node.is_missing())
-        && node.start_byte() < range.end
-        && node.end_byte() >= range.start
+        .any(|range| node_range.start < range.end && node_range.end >= range.start)
     {
+        return false;
+    }
+    if node.is_error() || node.is_missing() {
         return true;
     }
     let mut cursor = node.walk();
     node.children(&mut cursor)
-        .any(|child| has_syntax_error_in_range(child, range))
+        .any(|child| has_syntax_error_in_ranges(child, ranges))
 }
 
 fn impl_target_name(item: Node<'_>, source: &str) -> Option<String> {
@@ -973,6 +981,11 @@ fn collect_type_identifiers(
     sites: &mut Vec<TypeUseSite>,
 ) -> Result<()> {
     let range = node.byte_range();
+    if !components.iter().any(|component| {
+        range.start < component.source_range.end && range.end > component.source_range.start
+    }) {
+        return Ok(());
+    }
     if node.kind() == "type_identifier"
         && range != *declaration_name
         && !is_declared_type_parameter(node)
