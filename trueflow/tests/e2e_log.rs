@@ -35,6 +35,10 @@ fn log_empty_repo_reports_no_records_without_creating_store_dir() -> Result<()> 
         "unexpected text output: {text_out}"
     );
     assert!(
+        !repo.path.join(".trueflow/cache/trueflow.db").exists(),
+        "read-only `trueflow log` must not create .trueflow/cache/trueflow.db"
+    );
+    assert!(
         !repo.path.join(".trueflow/reviews.jsonl").exists(),
         "read-only `trueflow log` must not create .trueflow/reviews.jsonl"
     );
@@ -60,16 +64,15 @@ fn log_defaults_to_latest_16_in_reverse_chronological_append_order_and_supports_
     let blocks = scanned[0]["blocks"].as_array().context("blocks array")?;
     assert_eq!(blocks.len(), 20);
 
-    // Append 20 records with controlled monotonically non-decreasing timestamps (including ties)
-    // directly into `.trueflow/reviews.jsonl` so tie-breaking by append index is deterministic.
+    // Seed 20 records with controlled monotonically non-decreasing timestamps (including ties)
+    // through the repo store so tie-breaking by append index is deterministic.
     let head = git_rev_parse_head(&repo)?;
-    std::fs::create_dir_all(repo.path.join(".trueflow"))?;
-    let mut jsonl = String::new();
+    let mut records = Vec::with_capacity(blocks.len());
     for (idx, block) in blocks.iter().enumerate() {
         let hash = block["hash"].as_str().context("block hash")?;
         let start_line = block["start_line"].as_u64().context("start_line")?;
         let timestamp = 1_700_000_000_i64 + i64::try_from(idx / 2)?;
-        let record = serde_json::json!({
+        records.push(serde_json::json!({
             "id": format!("rec-{idx:02}"),
             "version": 5,
             "target": { "kind": "block", "hash": hash },
@@ -85,11 +88,9 @@ fn log_defaults_to_latest_16_in_reverse_chronological_append_order_and_supports_
             "comment_scope": null,
             "comment_context": null,
             "tags": null
-        });
-        jsonl.push_str(&serde_json::to_string(&record)?);
-        jsonl.push('\n');
+        }));
     }
-    std::fs::write(repo.path.join(".trueflow/reviews.jsonl"), jsonl)?;
+    write_repo_review_values(&repo.path, &records)?;
 
     // Default `--limit` is 16: records 19 down to 4 in exact reverse append order.
     let default_json = json_array(&repo.run(&["log", "--json"])?)?;

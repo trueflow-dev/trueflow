@@ -41,6 +41,7 @@ fn focus_resolves_grounded_plans_and_rejects_invented_or_stale_evidence() -> Res
     repo.write("plan.json", &proposed.to_string())?;
     let valid = parse_json(&repo.run(&["focus", "--plan", "plan.json", "--json"])?)?;
     assert_eq!(valid["steps"][0]["target"], candidate["target"]);
+    assert!(!repo.path.join(".trueflow/cache/trueflow.db").exists());
     assert!(!repo.path.join(".trueflow/reviews.jsonl").exists());
     proposed["steps"][0]["evidence"] = json!(["invented"]);
     repo.write("plan.json", &proposed.to_string())?;

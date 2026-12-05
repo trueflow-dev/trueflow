@@ -17,7 +17,7 @@ use trueflow::store::{
 use trueflow::vcs;
 
 use trueflow_test_support::vt100_backend::VT100Backend;
-use trueflow_test_support::{TestRepo, read_review_records};
+use trueflow_test_support::{TestRepo, read_repo_review_records};
 
 fn press_text(app: &mut ScriptedTui<VT100Backend>, text: &str) -> Result<()> {
     for ch in text.chars() {
@@ -994,7 +994,7 @@ fn multiline_note_submit_persists_to_review_store_and_feedback_output() -> Resul
         "expected successful submit to close the editor"
     );
 
-    let records = read_review_records(&repo.path.join(".trueflow").join("reviews.jsonl"))?;
+    let records = read_repo_review_records(&repo.path)?;
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].verdict.as_str(), "comment");
     assert_eq!(records[0].note.as_deref(), Some("alpha\nbeta"));
@@ -1054,7 +1054,7 @@ fn paged_note_submit_preserves_scroll_position() -> Result<()> {
         "expected submit to preserve scrolled viewport instead of jumping to the top:\n{screen}"
     );
 
-    let records = read_review_records(&repo.path.join(".trueflow").join("reviews.jsonl"))?;
+    let records = read_repo_review_records(&repo.path)?;
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].note.as_deref(), Some("sticky scroll"));
 
@@ -1095,7 +1095,7 @@ fn paged_note_submit_persists_comment_scope_and_scoped_feedback_context() -> Res
     press_text(&mut app, "scoped note")?;
     app.send_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))?;
 
-    let records = read_review_records(&repo.path.join(".trueflow").join("reviews.jsonl"))?;
+    let records = read_repo_review_records(&repo.path)?;
     assert_eq!(records.len(), 1);
     let record = &records[0];
     let scope = record
@@ -1216,7 +1216,7 @@ fn multiline_note_submit_preserves_exact_whitespace() -> Result<()> {
         "expected successful submit to close the editor"
     );
 
-    let records = read_review_records(&repo.path.join(".trueflow").join("reviews.jsonl"))?;
+    let records = read_repo_review_records(&repo.path)?;
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].verdict.as_str(), "comment");
     assert_eq!(records[0].note.as_deref(), Some("  alpha\nbeta  "));

@@ -15,7 +15,7 @@ fn test_verify_unsigned_records() -> Result<()> {
         },
     );
 
-    write_reviews_jsonl(&repo.path.join(".trueflow"), &[record])?;
+    write_repo_review_values(&repo.path, &[record])?;
 
     let output = repo.run_raw(&["verify", "--all"])?;
     assert!(output.status.success());
@@ -41,7 +41,7 @@ fn test_verify_rejects_missing_record_id() -> Result<()> {
             ..Default::default()
         },
     );
-    write_reviews_jsonl(&repo.path.join(".trueflow"), &[record])?;
+    write_repo_review_values(&repo.path, &[record])?;
 
     let output = repo.run_raw(&["verify", "--id", "missing"])?;
 
@@ -74,7 +74,7 @@ fn test_verify_invalid_attestation() -> Result<()> {
         },
     );
 
-    write_reviews_jsonl(&repo.path.join(".trueflow"), &[record])?;
+    write_repo_review_values(&repo.path, &[record])?;
 
     let output = repo.run_raw(&["verify", "--all"])?;
     assert!(!output.status.success());

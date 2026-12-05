@@ -561,7 +561,13 @@ fn diff_target_with_any_declaration_signal_fails_closed_during_history_load() ->
 
     for (case, field, signal) in signals {
         let root = temp_test_dir("diff_target_declaration_signal");
-        let store = FileStore::for_root(&root)?;
+        let store = FileStore::for_root_with_settings(
+            &root,
+            &trueflow::store::ResolvedStoreSettings {
+                backend: trueflow::store::StoreBackendKind::Jsonl,
+                path: None,
+            },
+        )?;
         let mut raw = serde_json::to_value(legacy_record(5)?)?;
         raw["target"] = json!({ "kind": "diff", "hash": PROJECTION_HASH });
         raw[field] = signal;
@@ -586,17 +592,77 @@ fn diff_target_with_any_declaration_signal_fails_closed_during_history_load() ->
 #[test]
 fn load_fails_closed_when_history_contains_a_malformed_declaration_record() -> Result<()> {
     let root = temp_test_dir("declaration_record_invalid_load");
-    let store = FileStore::for_root(&root)?;
+    let jsonl_store = FileStore::for_root_with_settings(
+        &root,
+        &trueflow::store::ResolvedStoreSettings {
+            backend: trueflow::store::StoreBackendKind::Jsonl,
+            path: None,
+        },
+    )?;
     let mut malformed = serde_json::to_value(declaration_record()?)?;
     malformed["declaration_locator"]["projection_hash"] = json!(OTHER_PROJECTION_HASH);
     fs::write(
-        store.db_path(),
+        jsonl_store.db_path(),
         format!("{}\n", serde_json::to_string(&malformed)?),
     )?;
 
     assert!(
-        store.read_history().is_err(),
-        "load must not skip a malformed signed declaration record and continue with partial history"
+        jsonl_store.read_history().is_err(),
+        "JSONL load must not skip a malformed signed declaration record and continue with partial history"
+    );
+
+    // Also verify TursoDB fails closed if a stored declaration row is tampered with mismatched projection_hash.
+    let turso_root = temp_test_dir("declaration_record_invalid_load_turso");
+    let turso_store = FileStore::for_root(&turso_root)?;
+    let valid = declaration_record()?;
+    turso_store.append(&valid)?;
+    let tampered_locator = serde_json::to_string(&malformed["declaration_locator"])?;
+    let db_path = turso_store
+        .db_path()
+        .to_str()
+        .context("utf-8 db path")?
+        .to_string();
+    {
+        use std::future::Future;
+        use std::sync::Arc;
+        use std::task::{Context as TaskContext, Poll, Wake, Waker};
+        struct ThreadWaker(std::thread::Thread);
+        impl Wake for ThreadWaker {
+            fn wake(self: Arc<Self>) {
+                self.0.unpark();
+            }
+            fn wake_by_ref(self: &Arc<Self>) {
+                self.0.unpark();
+            }
+        }
+        let waker = Waker::from(Arc::new(ThreadWaker(std::thread::current())));
+        let mut cx = TaskContext::from_waker(&waker);
+        let fut = async move {
+            let db = turso::Builder::new_local(&db_path).build().await?;
+            let conn = db.connect()?;
+            conn.execute(
+                "UPDATE review_records SET declaration_locator_json = ?1",
+                vec![turso::Value::Text(tampered_locator)],
+            )
+            .await?;
+            drop(conn);
+            drop(db);
+            Ok::<(), anyhow::Error>(())
+        };
+        let mut fut = std::pin::pin!(fut);
+        loop {
+            match fut.as_mut().poll(&mut cx) {
+                Poll::Ready(result) => {
+                    result?;
+                    break;
+                }
+                Poll::Pending => std::thread::park(),
+            }
+        }
+    }
+    assert!(
+        turso_store.read_history().is_err(),
+        "TursoDB load must fail closed when a stored declaration record fails validation"
     );
     Ok(())
 }

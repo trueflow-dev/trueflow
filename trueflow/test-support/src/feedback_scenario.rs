@@ -1,6 +1,6 @@
 use crate::{
-    ReviewRecordOverrides, TestRepo, json_array, read_review_records, run_git_output,
-    write_review_records,
+    ReviewRecordOverrides, TestRepo, json_array, read_repo_review_records, run_git_output,
+    write_repo_review_records,
 };
 use anyhow::{Context, Result, anyhow};
 use trueflow::block::Block;
@@ -45,11 +45,11 @@ impl FeedbackScenario {
     }
 
     pub fn reviews(&self) -> Result<Vec<Record>> {
-        read_review_records(&self.reviews_path())
+        read_repo_review_records(&self.repo.path)
     }
 
     pub fn write_reviews(&self, records: &[Record]) -> Result<()> {
-        write_review_records(&self.trueflow_dir(), records)
+        write_repo_review_records(&self.repo.path, records)
     }
 
     pub fn feedback_json(&self, extra_args: &[&str]) -> Result<Vec<serde_json::Value>> {
@@ -198,14 +198,6 @@ impl FeedbackScenario {
         let start_line = u32::try_from(start_line)
             .with_context(|| format!("start_line {start_line} should fit into u32 for mark CLI"))?;
         Ok(ReviewBlockInfo { hash, start_line })
-    }
-
-    fn trueflow_dir(&self) -> std::path::PathBuf {
-        self.repo.path.join(".trueflow")
-    }
-
-    fn reviews_path(&self) -> std::path::PathBuf {
-        self.trueflow_dir().join("reviews.jsonl")
     }
 }
 

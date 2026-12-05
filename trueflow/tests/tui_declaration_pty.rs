@@ -398,25 +398,8 @@ esac
     Ok(())
 }
 
-fn review_records_or_empty(path: &Path) -> Result<Vec<Record>> {
-    if path.exists() {
-        review_records(path)
-    } else {
-        Ok(Vec::new())
-    }
-}
-
-fn review_records(path: &Path) -> Result<Vec<Record>> {
-    let source = fs::read_to_string(path)
-        .with_context(|| format!("failed to read review records from {}", path.display()))?;
-    source
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .map(|line| {
-            serde_json::from_str::<Record>(line)
-                .context("review store contained invalid JSON or record shape")
-        })
-        .collect()
+fn review_records(repo_root: &Path) -> Result<Vec<Record>> {
+    trueflow_test_support::read_repo_review_records(repo_root)
 }
 
 fn control_sequence_count(bytes: &[u8], sequence: &[u8]) -> usize {
@@ -489,14 +472,13 @@ fn approve_appends_one_valid_v5_declaration_record_then_advances() -> Result<()>
         "/// First operation.\npub fn alpha(value: u8) -> u8 { value }\n\n/// Second operation.\npub fn beta(value: u8) -> u8 { value }\n",
         "/// First operation.\npub fn alpha(value: u16) -> u16 { value }\n\n/// Second operation.\npub fn beta(value: u32) -> u32 { value }\n",
     )?;
-    let records_path = repo.path.join(".trueflow/reviews.jsonl");
     let mut session = PtySession::spawn(&repo)?;
 
     session.wait_for_screen("to render alpha before approval", |screen| {
         screen.contains("Declaration Review") && screen.contains("pub fn alpha(value: u16) -> u16")
     })?;
     assert!(
-        !records_path.exists(),
+        review_records(&repo.path)?.is_empty(),
         "launching declaration review must not persist an approval"
     );
 
@@ -506,7 +488,7 @@ fn approve_appends_one_valid_v5_declaration_record_then_advances() -> Result<()>
             && !screen.contains("pub fn alpha(value: u16) -> u16")
     })?;
 
-    let records = review_records(&records_path)?;
+    let records = review_records(&repo.path)?;
     ensure!(
         records.len() == 1,
         "one approval must append exactly one record, got {records:#?}"
@@ -566,7 +548,6 @@ fn modified_approve_keys_do_not_approve_persist_or_advance() -> Result<()> {
     }
 
     let repo = modified_key_repo("tui_declaration_pty_modified_approve")?;
-    let records_path = repo.path.join(".trueflow/reviews.jsonl");
     let mut session = PtySession::spawn(&repo)?;
     session.wait_for_screen("to render alpha before modified approval keys", |screen| {
         screen.contains("pub fn alpha(value: u16) -> u16")
@@ -593,7 +574,7 @@ fn modified_approve_keys_do_not_approve_persist_or_advance() -> Result<()> {
     })?;
     session.send(b"q")?;
     session.wait_for_success()?;
-    let records = review_records_or_empty(&records_path)?;
+    let records = review_records(&repo.path)?;
     ensure!(
         records.is_empty(),
         "modified approval keys must not persist review records, got {records:#?}"

@@ -466,6 +466,29 @@ pub fn read_review_records(path: &Path) -> Result<Vec<Record>> {
         .collect())
 }
 
+pub fn read_repo_review_records(repo_root: &Path) -> Result<Vec<Record>> {
+    use trueflow::store::{FileStore, ReviewStore};
+
+    FileStore::open_readonly_for_root(repo_root)?.read_history()
+}
+
+pub fn write_repo_review_records(repo_root: &Path, records: &[Record]) -> Result<()> {
+    let store = trueflow::store::FileStore::for_root(repo_root)?;
+    store.rewrite_history_with(|_| Ok((Some(records.to_vec()), ())))
+}
+
+pub fn write_repo_review_values(repo_root: &Path, records: &[Value]) -> Result<()> {
+    let parsed = records
+        .iter()
+        .enumerate()
+        .map(|(idx, value)| {
+            serde_json::from_value::<Record>(value.clone())
+                .with_context(|| format!("test review record at index {idx} failed to deserialize"))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    write_repo_review_records(repo_root, &parsed)
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct ReviewRecordOverrides<'a> {
     pub id: Option<&'a str>,

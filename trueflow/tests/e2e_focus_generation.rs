@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
-use trueflow_test_support::{TestRepo, json as parse_json};
+use trueflow_test_support::{TestRepo, json as parse_json, read_repo_review_records};
 
 const SOURCE: &str = "pub fn debit(balance: &mut u64, amount: u64) { *balance -= amount; }\n\npub fn credit(balance: &mut u64, amount: u64) { *balance += amount; }\n";
 
@@ -190,13 +190,11 @@ impl Drop for Generation {
     }
 }
 
-fn records(repo: &TestRepo) -> Result<Vec<u8>> {
-    let path = repo.path.join(".trueflow/reviews.jsonl");
-    Ok(if path.exists() {
-        fs::read(path)?
-    } else {
-        Vec::new()
-    })
+fn records(repo: &TestRepo) -> Result<Vec<Value>> {
+    read_repo_review_records(&repo.path)?
+        .into_iter()
+        .map(|record| serde_json::to_value(record).map_err(Into::into))
+        .collect()
 }
 
 fn save_response(repo: &TestRepo, response: &str) -> Result<()> {

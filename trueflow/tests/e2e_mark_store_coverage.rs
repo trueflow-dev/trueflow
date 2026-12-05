@@ -35,8 +35,7 @@ fn test_mark_uncommitted_state() -> Result<()> {
     ])?;
 
     // 5. Check DB
-    let db_path = repo.path.join(".trueflow").join("reviews.jsonl");
-    let records = read_review_records(&db_path)?;
+    let records = read_repo_review_records(&repo.path)?;
     assert_eq!(records.len(), 1);
 
     assert_eq!(records[0].block_state, BlockState::Uncommitted);
@@ -66,8 +65,7 @@ fn mark_staged_only_change_is_uncommitted() -> Result<()> {
         "--quiet",
     ])?;
 
-    let db_path = repo.path.join(".trueflow").join("reviews.jsonl");
-    let records = read_review_records(&db_path)?;
+    let records = read_repo_review_records(&repo.path)?;
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].block_state, BlockState::Uncommitted);
 
@@ -99,8 +97,7 @@ fn test_mark_committed_state_normalizes_subdir_relative_path_hint() -> Result<()
         &package_dir,
     )?;
 
-    let db_path = repo.path.join(".trueflow").join("reviews.jsonl");
-    let records = read_review_records(&db_path)?;
+    let records = read_repo_review_records(&repo.path)?;
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].block_state, BlockState::Committed);
     assert_eq!(
@@ -149,8 +146,7 @@ fn test_mark_unknown_state_no_path() -> Result<()> {
         "--quiet",
     ])?;
 
-    let db_path = repo.path.join(".trueflow").join("reviews.jsonl");
-    let records = read_review_records(&db_path)?;
+    let records = read_repo_review_records(&repo.path)?;
     assert_eq!(records.len(), 1);
 
     assert_eq!(records[0].block_state, BlockState::Unknown);
@@ -179,6 +175,7 @@ fn test_mark_rejects_empty_or_reversed_comment_scope() -> Result<()> {
         );
     }
 
+    assert!(!repo.path.join(".trueflow/cache/trueflow.db").exists());
     assert!(!repo.path.join(".trueflow/reviews.jsonl").exists());
     Ok(())
 }
@@ -201,6 +198,7 @@ fn test_mark_comment_requires_visible_note_text() -> Result<()> {
         );
     }
 
+    assert!(!repo.path.join(".trueflow/cache/trueflow.db").exists());
     assert!(!repo.path.join(".trueflow/reviews.jsonl").exists());
     Ok(())
 }
@@ -228,8 +226,7 @@ fn test_mark_diff_block_hash_records_block_target() -> Result<()> {
         "--quiet",
     ])?;
 
-    let db_path = repo.path.join(".trueflow").join("reviews.jsonl");
-    let records = read_review_records(&db_path)?;
+    let records = read_repo_review_records(&repo.path)?;
     assert_eq!(records.len(), 1);
     match &records[0].target {
         ReviewTargetRef::Block { hash } => assert_eq!(hash.as_str(), fingerprint),
@@ -266,7 +263,7 @@ fn mark_infers_directory_target_with_configured_scan_options() -> Result<()> {
         "--quiet",
     ])?;
 
-    let records = read_review_records(&repo.path.join(".trueflow/reviews.jsonl"))?;
+    let records = read_repo_review_records(&repo.path)?;
     assert_eq!(records.len(), 1);
     match &records[0].target {
         ReviewTargetRef::Tree { hash } => assert_eq!(hash.as_str(), dir_hash),
@@ -287,6 +284,7 @@ fn mark_rejects_fingerprint_that_does_not_match_its_directory_path() -> Result<(
         error.contains("does not match directory `src`"),
         "expected directory mismatch error, got: {error}"
     );
+    assert!(read_repo_review_records(&repo.path)?.is_empty());
     assert!(!repo.path.join(".trueflow/reviews.jsonl").exists());
     Ok(())
 }
@@ -389,10 +387,14 @@ fn test_store_subdirectory_discovery() -> Result<()> {
     )?;
 
     // Check DB at ROOT
-    let db_path = repo.path.join(".trueflow").join("reviews.jsonl");
-    assert!(db_path.exists(), "DB should be at repo root");
+    let db_path = repo
+        .path
+        .join(".trueflow")
+        .join("cache")
+        .join("trueflow.db");
+    assert!(db_path.is_file(), "DB should be at repo root cache folder");
 
-    let records = read_review_records(&db_path)?;
+    let records = read_repo_review_records(&repo.path)?;
     assert_eq!(records.len(), 1);
     assert_eq!(record_target_key(&records[0]), hash);
 
@@ -471,13 +473,13 @@ fn test_store_parent_discovery_no_git() -> Result<()> {
     }
 
     // Verify DB at root
-    let db_path = trueflow_dir.join("reviews.jsonl");
+    let db_path = trueflow_dir.join("cache").join("trueflow.db");
     assert!(
-        db_path.exists(),
-        "DB should be found/created in parent .trueflow"
+        db_path.is_file(),
+        "DB should be found/created in parent .trueflow/cache/trueflow.db"
     );
 
-    let records = read_review_records(&db_path)?;
+    let records = read_repo_review_records(&root)?;
     assert_eq!(records.len(), 1);
 
     Ok(())
@@ -510,14 +512,13 @@ fn store_discovery_outside_git_ignores_home_cache_dir() -> Result<()> {
     );
 
     let project_store = project.join(".trueflow");
-    assert_eq!(
-        read_review_records(&project_store.join("reviews.jsonl"))?.len(),
-        1
-    );
+    assert!(project_store.join("cache").join("trueflow.db").is_file());
+    assert_eq!(read_repo_review_records(&project)?.len(), 1);
     assert!(project_store.join("logs").is_dir());
     let home_store = home.join(".trueflow");
     assert!(
-        !home_store.join("reviews.jsonl").exists(),
+        !home_store.join("cache").join("trueflow.db").exists()
+            && !home_store.join("reviews.jsonl").exists(),
         "the global cache directory must not collect project reviews"
     );
     assert!(!home_store.join("logs").exists());
@@ -546,7 +547,7 @@ fn test_commands_write_logs_under_trueflow_directory() -> Result<()> {
 }
 
 #[test]
-fn default_scan_cache_writes_outside_home_dot_trueflow_and_evicts_excess_entries() -> Result<()> {
+fn default_scan_cache_uses_turso_db_and_jsonl_uses_os_cache_dir_with_eviction() -> Result<()> {
     let home = temp_test_dir("scan_cache_isolated_home");
     let xdg_cache = home.join("xdg-cache");
     fs::create_dir_all(&xdg_cache)?;
@@ -557,7 +558,8 @@ fn default_scan_cache_writes_outside_home_dot_trueflow_and_evicts_excess_entries
     run_git(&proj, &["init", "-q"])?;
 
     let bin = env!("CARGO_BIN_EXE_trueflow");
-    let output = Command::new(bin)
+    // 1. Default TursoDB backend stores scan cache in repo-local `.trueflow/cache/trueflow.db`.
+    let turso_cold = Command::new(bin)
         .args(["scan", "--json"])
         .env("HOME", &home)
         .env("XDG_CACHE_HOME", &xdg_cache)
@@ -565,14 +567,73 @@ fn default_scan_cache_writes_outside_home_dot_trueflow_and_evicts_excess_entries
         .current_dir(&proj)
         .output()?;
     assert!(
+        turso_cold.status.success(),
+        "trueflow scan (turso cold) failed: {}",
+        String::from_utf8_lossy(&turso_cold.stderr)
+    );
+    let cold_json = json(&String::from_utf8(turso_cold.stdout)?)?;
+    assert_eq!(cold_json["cache"]["read"].as_str(), Some("miss"));
+    assert_eq!(cold_json["cache"]["write"].as_str(), Some("wrote"));
+    assert!(
+        proj.join(".trueflow/cache/trueflow.db").is_file(),
+        "default TursoDB scan cache must live in .trueflow/cache/trueflow.db"
+    );
+    assert!(
+        !home.join(".trueflow").exists(),
+        "default scan cache must not create ~/.trueflow"
+    );
+
+    let turso_warm = Command::new(bin)
+        .args(["scan", "--json"])
+        .env("HOME", &home)
+        .env("XDG_CACHE_HOME", &xdg_cache)
+        .env_remove("TRUEFLOW_CACHE_DIR")
+        .current_dir(&proj)
+        .output()?;
+    assert!(
+        turso_warm.status.success(),
+        "trueflow scan (turso warm) failed: {}",
+        String::from_utf8_lossy(&turso_warm.stderr)
+    );
+    let warm_json = json(&String::from_utf8(turso_warm.stdout)?)?;
+    assert_eq!(warm_json["cache"]["read"].as_str(), Some("hit"));
+    assert_eq!(warm_json["cache"]["write"].as_str(), Some("skipped"));
+
+    // 2. Under TursoDB, TRUEFLOW_CACHE_DIR redirects scan cache into `<dir>/scan-cache.db`.
+    let turso_override_cache = temp_test_dir("scan_cache_turso_override");
+    let turso_override = Command::new(bin)
+        .args(["scan", "--json"])
+        .env("HOME", &home)
+        .env("TRUEFLOW_CACHE_DIR", &turso_override_cache)
+        .current_dir(&proj)
+        .output()?;
+    assert!(
+        turso_override.status.success(),
+        "trueflow scan (turso override) failed: {}",
+        String::from_utf8_lossy(&turso_override.stderr)
+    );
+    assert!(
+        turso_override_cache.join("scan-cache.db").is_file(),
+        "TRUEFLOW_CACHE_DIR under TursoDB must create scan-cache.db"
+    );
+
+    // 3. Legacy JSONL backend preserves OS cache directory and bounded JSON eviction.
+    let output = Command::new(bin)
+        .args(["--store-backend", "jsonl", "scan", "--json"])
+        .env("HOME", &home)
+        .env("XDG_CACHE_HOME", &xdg_cache)
+        .env_remove("TRUEFLOW_CACHE_DIR")
+        .current_dir(&proj)
+        .output()?;
+    assert!(
         output.status.success(),
-        "trueflow scan failed: {}",
+        "trueflow scan (jsonl) failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
 
     assert!(
         !home.join(".trueflow").exists(),
-        "default scan cache must not create ~/.trueflow"
+        "jsonl scan cache must not create ~/.trueflow"
     );
 
     let expected_cache_dir = if cfg!(target_os = "macos") {
@@ -609,7 +670,7 @@ fn default_scan_cache_writes_outside_home_dot_trueflow_and_evicts_excess_entries
     run_git(&proj2, &["init", "-q"])?;
 
     let output2 = Command::new(bin)
-        .args(["scan", "--json"])
+        .args(["--store-backend", "jsonl", "scan", "--json"])
         .env("HOME", &home)
         .env("TRUEFLOW_CACHE_DIR", &bounded_cache)
         .current_dir(&proj2)
@@ -636,6 +697,7 @@ fn default_scan_cache_writes_outside_home_dot_trueflow_and_evicts_excess_entries
 
     let _ = fs::remove_dir_all(&home);
     let _ = fs::remove_dir_all(&proj);
+    let _ = fs::remove_dir_all(&turso_override_cache);
     let _ = fs::remove_dir_all(&bounded_cache);
     let _ = fs::remove_dir_all(&proj2);
     Ok(())
@@ -669,12 +731,11 @@ fn store_discovery_outside_git_ignores_cache_only_ancestor_dir() -> Result<()> {
         String::from_utf8_lossy(&output.stderr)
     );
 
-    assert_eq!(
-        read_review_records(&project.join(".trueflow").join("reviews.jsonl"))?.len(),
-        1
-    );
+    assert!(project.join(".trueflow/cache/trueflow.db").is_file());
+    assert_eq!(read_repo_review_records(&project)?.len(), 1);
     assert!(
-        !outer.join(".trueflow").join("reviews.jsonl").exists(),
+        !outer.join(".trueflow/cache/trueflow.db").exists()
+            && !outer.join(".trueflow/reviews.jsonl").exists(),
         "cache-only .trueflow ancestor must not be adopted as a project review store"
     );
 

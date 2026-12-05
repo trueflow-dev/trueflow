@@ -431,7 +431,6 @@ fn test_review_latest_timestamp_wins() -> Result<()> {
     // GIVEN: two review records for the same block with different timestamps
     let hash = first_scan_block_hash_in_process(&repo)?;
 
-    let trueflow_dir = repo.path.join(".trueflow");
     let approved = build_review_record(
         &hash,
         ReviewRecordOverrides {
@@ -448,7 +447,7 @@ fn test_review_latest_timestamp_wins() -> Result<()> {
             ..Default::default()
         },
     );
-    write_reviews_jsonl(&trueflow_dir, &[approved, rejected])?;
+    write_repo_review_values(&repo.path, &[approved, rejected])?;
 
     // WHEN: we re-run review
     let summary = review_all(&repo)?;
@@ -466,7 +465,6 @@ fn test_feedback_latest_timestamp_wins() -> Result<()> {
 
     let hash = first_scan_block_hash_in_process(&repo)?;
 
-    let trueflow_dir = repo.path.join(".trueflow");
     let newer_approved = build_review_record(
         &hash,
         ReviewRecordOverrides {
@@ -486,7 +484,7 @@ fn test_feedback_latest_timestamp_wins() -> Result<()> {
         },
     );
     // Intentionally write the older record last to verify timestamp, not file order, decides.
-    write_reviews_jsonl(&trueflow_dir, &[newer_approved, older_rejected])?;
+    write_repo_review_values(&repo.path, &[newer_approved, older_rejected])?;
 
     let output = repo.run(&["feedback", "--format", "json", "--include-approved"])?;
     let entries = json_array(&output)?;
@@ -507,7 +505,6 @@ fn test_feedback_since_unix_timestamp_filters_history() -> Result<()> {
 
     let hash = first_scan_block_hash_in_process(&repo)?;
 
-    let trueflow_dir = repo.path.join(".trueflow");
     let old_review = build_review_record(
         &hash,
         ReviewRecordOverrides {
@@ -524,7 +521,7 @@ fn test_feedback_since_unix_timestamp_filters_history() -> Result<()> {
             ..Default::default()
         },
     );
-    write_reviews_jsonl(&trueflow_dir, &[old_review, new_review])?;
+    write_repo_review_values(&repo.path, &[old_review, new_review])?;
 
     let output = repo.run(&["feedback", "--format", "json", "--since", "1500"])?;
     let entries = json_array(&output)?;
@@ -546,7 +543,6 @@ fn test_feedback_since_last_uses_cursor_file() -> Result<()> {
 
     let hash = first_scan_block_hash_in_process(&repo)?;
 
-    let trueflow_dir = repo.path.join(".trueflow");
     let first_review = build_review_record(
         &hash,
         ReviewRecordOverrides {
@@ -555,7 +551,7 @@ fn test_feedback_since_last_uses_cursor_file() -> Result<()> {
             ..Default::default()
         },
     );
-    write_reviews_jsonl(&trueflow_dir, std::slice::from_ref(&first_review))?;
+    write_repo_review_values(&repo.path, std::slice::from_ref(&first_review))?;
 
     let first_output = repo.run(&["feedback", "--format", "json", "--since", "last"])?;
     let first_entries = json_array(&first_output)?;
@@ -569,7 +565,7 @@ fn test_feedback_since_last_uses_cursor_file() -> Result<()> {
             ..Default::default()
         },
     );
-    write_reviews_jsonl(&trueflow_dir, &[first_review, second_review])?;
+    write_repo_review_values(&repo.path, &[first_review, second_review])?;
 
     let second_output = repo.run(&["feedback", "--format", "json", "--since", "last"])?;
     let second_entries = json_array(&second_output)?;
@@ -625,7 +621,7 @@ fn test_feedback_since_last_cursor_keeps_older_filtered_gap() -> Result<()> {
             ..Default::default()
         },
     );
-    write_reviews_jsonl(&repo.path.join(".trueflow"), &[a_review, b_review])?;
+    write_repo_review_values(&repo.path, &[a_review, b_review])?;
 
     let first_output = repo.run(&[
         "feedback",
@@ -690,7 +686,7 @@ fn test_feedback_since_last_cursor_keeps_same_second_filtered_id() -> Result<()>
             ..Default::default()
         },
     );
-    write_reviews_jsonl(&repo.path.join(".trueflow"), &[a_review, b_review])?;
+    write_repo_review_values(&repo.path, &[a_review, b_review])?;
 
     let first_output = repo.run(&[
         "feedback",
@@ -772,10 +768,7 @@ fn test_feedback_since_last_cursor_drains_alternating_target_gaps() -> Result<()
             ..Default::default()
         },
     );
-    write_reviews_jsonl(
-        &repo.path.join(".trueflow"),
-        &[a_review, b_review, c_review],
-    )?;
+    write_repo_review_values(&repo.path, &[a_review, b_review, c_review])?;
 
     let a_output = repo.run(&[
         "feedback",
@@ -849,7 +842,7 @@ fn test_feedback_since_last_cursor_serializes_concurrent_commands() -> Result<()
             ..Default::default()
         },
     );
-    write_reviews_jsonl(&repo.path.join(".trueflow"), &[record])?;
+    write_repo_review_values(&repo.path, &[record])?;
 
     let barrier = std::sync::Barrier::new(3);
     let (first_output, second_output) = std::thread::scope(|scope| -> Result<(String, String)> {
@@ -877,8 +870,14 @@ fn test_feedback_since_last_cursor_serializes_concurrent_commands() -> Result<()
     exported_ids.sort();
     assert_eq!(exported_ids, vec!["concurrent-review"]);
 
-    let cursor = fs::read_to_string(repo.path.join(".trueflow/feedback.cursor"))?;
-    let _: Value = serde_json::from_str(&cursor).context("cursor must remain valid JSON")?;
+    let store = trueflow::store::FileStore::open_readonly_for_root(&repo.path)?;
+    let cursor = trueflow::feedback_export::read_feedback_cursor_for_store(&store)?
+        .context("expected persisted feedback cursor after concurrent export")?;
+    assert_eq!(cursor.checkpoint.record_count, 1);
+    assert!(
+        !repo.path.join(".trueflow/feedback.cursor").exists(),
+        "default TursoDB backend must not write .trueflow/feedback.cursor sidecar"
+    );
 
     let final_output = repo.run(&["feedback", "--format", "json", "--since", "last"])?;
     assert_eq!(
@@ -897,7 +896,6 @@ fn test_feedback_uses_config_default_since_when_omitted() -> Result<()> {
 
     let hash = first_scan_block_hash_in_process(&repo)?;
 
-    let trueflow_dir = repo.path.join(".trueflow");
     let first_review = build_review_record(
         &hash,
         ReviewRecordOverrides {
@@ -906,7 +904,7 @@ fn test_feedback_uses_config_default_since_when_omitted() -> Result<()> {
             ..Default::default()
         },
     );
-    write_reviews_jsonl(&trueflow_dir, std::slice::from_ref(&first_review))?;
+    write_repo_review_values(&repo.path, std::slice::from_ref(&first_review))?;
 
     let first_output = repo.run(&["feedback", "--format", "json"])?;
     let first_entries = json_array(&first_output)?;
@@ -920,7 +918,7 @@ fn test_feedback_uses_config_default_since_when_omitted() -> Result<()> {
             ..Default::default()
         },
     );
-    write_reviews_jsonl(&trueflow_dir, &[first_review, second_review])?;
+    write_repo_review_values(&repo.path, &[first_review, second_review])?;
 
     let second_output = repo.run(&["feedback", "--format", "json"])?;
     let second_entries = json_array(&second_output)?;
@@ -1764,10 +1762,7 @@ fn test_block_rejection_overrides_file_approval_in_review() -> Result<()> {
             ..Default::default()
         },
     );
-    write_reviews_jsonl(
-        &repo.path.join(".trueflow"),
-        &[approved_file, rejected_block],
-    )?;
+    write_repo_review_values(&repo.path, &[approved_file, rejected_block])?;
 
     let summary = review_all(&repo)?;
     let blocks = summary
@@ -1824,10 +1819,7 @@ fn newer_file_approval_covers_older_block_comment_or_rejection_in_review() -> Re
                 ..Default::default()
             },
         );
-        write_reviews_jsonl(
-            &repo.path.join(".trueflow"),
-            &[older_block_verdict, newer_file_approval],
-        )?;
+        write_repo_review_values(&repo.path, &[older_block_verdict, newer_file_approval])?;
 
         let summary = review_all(&repo)?;
         assert!(
@@ -1890,7 +1882,7 @@ fn newer_approvals_of_expanded_children_cover_older_parent_comment_in_review() -
             },
         ));
     }
-    write_reviews_jsonl(&repo.path.join(".trueflow"), &records)?;
+    write_repo_review_values(&repo.path, &records)?;
 
     let summary = review_all(&repo)?;
     assert!(
@@ -1924,7 +1916,7 @@ fn test_exclude_gap_case_insensitive_for_subblocks() -> Result<()> {
             build_review_record(sub_block.hash.as_str(), ReviewRecordOverrides::default())
         })
         .collect::<Vec<_>>();
-    write_reviews_jsonl(&repo.path.join(".trueflow"), &records)?;
+    write_repo_review_values(&repo.path, &records)?;
 
     let summary = repo.review_summary(ReviewRequest::AllFiles, &[], &[BlockKind::Gap])?;
     assert!(summary.files.is_empty());
@@ -1972,15 +1964,14 @@ fn test_approving_every_review_unit_covers_a_long_function() -> Result<()> {
             ))
         })
         .collect::<Result<Vec<_>>>()?;
-    let trueflow_dir = repo.path.join(".trueflow");
 
-    write_reviews_jsonl(&trueflow_dir, &approvals[1..])?;
+    write_repo_review_values(&repo.path, &approvals[1..])?;
     assert!(
         !review_all(&repo)?.files.is_empty(),
         "an unapproved review unit must keep the function listed"
     );
 
-    write_reviews_jsonl(&trueflow_dir, &approvals)?;
+    write_repo_review_values(&repo.path, &approvals)?;
     let summary = review_all(&repo)?;
     assert!(
         summary.files.is_empty(),
@@ -2458,7 +2449,7 @@ fn test_main_review_respects_file_coverage_from_subdir() -> Result<()> {
             ..Default::default()
         },
     );
-    write_reviews_jsonl(&repo.path.join(".trueflow"), &[approved_file])?;
+    write_repo_review_values(&repo.path, &[approved_file])?;
 
     let root_summary = review_main(&repo)?;
     assert!(
@@ -2495,7 +2486,7 @@ fn test_feedback_xml_escapes_cdata_end() -> Result<()> {
             ..Default::default()
         },
     );
-    write_reviews_jsonl(&repo.path.join(".trueflow"), &[record])?;
+    write_repo_review_values(&repo.path, &[record])?;
 
     let output = repo.run(&["feedback", "--format", "xml"])?;
     assert!(output.contains("<trueflow_feedback>"));
@@ -2521,7 +2512,7 @@ fn test_feedback_xml_replaces_xml_forbidden_control_characters() -> Result<()> {
             ..Default::default()
         },
     );
-    write_reviews_jsonl(&repo.path.join(".trueflow"), &[record])?;
+    write_repo_review_values(&repo.path, &[record])?;
 
     let output = repo.run(&["feedback", "--format", "xml"])?;
     let forbidden = output

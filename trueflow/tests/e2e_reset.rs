@@ -189,7 +189,15 @@ fn reset_reconciles_feedback_cursor_so_subsequent_feedback_since_last_succeeds()
     let first_export = repo.run(&["feedback", "--since", "last", "--format", "json"])?;
     let first_items = json_array(&first_export)?;
     assert_eq!(first_items.len(), 1);
-    assert!(repo.path.join(".trueflow/feedback.cursor").exists());
+    let store = trueflow::store::FileStore::open_readonly_for_root(&repo.path)?;
+    assert!(
+        trueflow::feedback_export::read_feedback_cursor_for_store(&store)?.is_some(),
+        "expected persisted feedback cursor in TursoDB store"
+    );
+    assert!(
+        !repo.path.join(".trueflow/feedback.cursor").exists(),
+        "default TursoDB backend must not write .trueflow/feedback.cursor sidecar"
+    );
 
     // Advance to Commit 2, record a comment by Bob and a comment by Alice, export only `--only struct`
     // (delivering 0 comments, leaving both in `pending_record_ids` inside the advanced cursor checkpoint!),

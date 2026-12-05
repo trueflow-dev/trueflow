@@ -1897,6 +1897,13 @@ impl FileStore {
         Self::for_root_with_settings(root_path, &settings)
     }
 
+    pub fn open_readonly_for_root(root_path: impl Into<PathBuf>) -> Result<Self> {
+        let root_path = root_path.into();
+        let config = crate::config::load_from_root(&root_path).unwrap_or_default();
+        let settings = ResolvedStoreSettings::resolve(&StoreOverrides::default(), &config.store)?;
+        Self::open_readonly_for_root_with_settings(root_path, &settings)
+    }
+
     pub fn for_root_with_overrides(
         root_path: impl Into<PathBuf>,
         overrides: &StoreOverrides,

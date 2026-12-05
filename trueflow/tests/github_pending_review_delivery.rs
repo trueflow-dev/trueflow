@@ -270,14 +270,10 @@ impl PendingReviewFixture {
     }
 
     fn ledger(&self) -> Result<Value> {
-        let path = self
-            .scenario
-            .repo()
-            .path
-            .join(".trueflow/github_delivery.json");
-        let raw = fs::read_to_string(&path)
-            .with_context(|| format!("failed to read delivery ledger {}", path.display()))?;
-        serde_json::from_str(&raw).context("delivery ledger must remain valid JSON")
+        let store = trueflow::store::FileStore::open_readonly_for_root(&self.scenario.repo().path)?;
+        let ledger = trueflow::github_delivery::GitHubDeliveryLedgerStore::for_store(&store)
+            .read_snapshot()?;
+        serde_json::to_value(ledger).context("delivery ledger must serialize to JSON")
     }
 
     fn base_sha(&self) -> Result<String> {
@@ -850,13 +846,16 @@ fn seed_pending_review_ledger(scenario: &FeedbackScenario, head_sha: &str) -> Re
         }],
         "terminal_reviews": [],
     });
-    let ledger_path = scenario.repo().path.join(".trueflow/github_delivery.json");
-    fs::write(&ledger_path, serde_json::to_vec_pretty(&ledger)?).with_context(|| {
-        format!(
-            "failed to seed pending delivery ledger {}",
-            ledger_path.display()
-        )
-    })?;
+    let parsed_ledger: trueflow::github_delivery::GitHubDeliveryLedger =
+        serde_json::from_value(ledger).context("seed ledger fixture must be valid")?;
+    let store = trueflow::store::FileStore::for_root(&scenario.repo().path)?;
+    let mut session = trueflow::github_delivery::GitHubDeliveryLedgerStore::for_store(&store)
+        .lock()
+        .context("failed to lock delivery ledger for seeding")?;
+    *session.ledger_mut() = parsed_ledger;
+    session
+        .save()
+        .context("failed to persist seeded delivery ledger")?;
     // Keep this string materialized above so the fixture's remote snapshot and its durable
     // receipt use the exact same marker grammar.
     let _ = review_body;

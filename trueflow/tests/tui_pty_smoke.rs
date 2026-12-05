@@ -9,7 +9,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 use vt100::Parser;
 
-use trueflow_test_support::{TestRepo, read_review_records, run_git_output};
+use trueflow_test_support::{TestRepo, read_repo_review_records, run_git_output};
 
 const TUI_KEYBOARD_ENHANCEMENT_PROBE_ENV: &str = "TRUEFLOW_TUI_KEYBOARD_ENHANCEMENT_PROBE";
 const TUI_KEYBOARD_ENHANCEMENT_PROBE_SKIP_VALUE: &str = "skip";
@@ -659,7 +659,7 @@ fn pty_smoke_ctrl_j_submits_multiline_note() -> Result<()> {
         bail!("reader thread panicked");
     }
 
-    let records = read_review_records(&repo.path.join(".trueflow").join("reviews.jsonl"))?;
+    let records = read_repo_review_records(&repo.path)?;
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].note.as_deref(), Some("a\nb"));
 
@@ -902,8 +902,7 @@ fn pty_focus_preserves_selected_order_evidence_approvals_and_resume_scope() -> R
         "to advance approval to the second selected target",
         |screen| screen.contains("pub fn b_second") && !screen.contains("pub fn z_first"),
     )?;
-    let record_path = repo.path.join(".trueflow/reviews.jsonl");
-    let records = read_review_records(&record_path)?;
+    let records = read_repo_review_records(&repo.path)?;
     assert_eq!(
         records.len(),
         1,
@@ -913,7 +912,7 @@ fn pty_focus_preserves_selected_order_evidence_approvals_and_resume_scope() -> R
         trueflow_test_support::record_target_key(&records[0]),
         first_fingerprint
     );
-    let approved_records = fs::read(&record_path)?;
+    let approved_records = serde_json::to_value(&records)?;
 
     session.send(b"l")?;
     session.wait_screen("to skip to the third selected target", |screen| {
@@ -922,7 +921,7 @@ fn pty_focus_preserves_selected_order_evidence_approvals_and_resume_scope() -> R
     session.send(b" d")?; // Space skips the last card; d finishes its recap.
     session.finish()?;
     assert_eq!(
-        fs::read(&record_path)?,
+        serde_json::to_value(read_repo_review_records(&repo.path)?)?,
         approved_records,
         "skip and finish must not approve remaining cards"
     );
@@ -966,7 +965,7 @@ fn pty_focus_preserves_selected_order_evidence_approvals_and_resume_scope() -> R
     resumed.send(b"q")?;
     resumed.finish()?;
     assert_eq!(
-        fs::read(&record_path)?,
+        serde_json::to_value(read_repo_review_records(&repo.path)?)?,
         approved_records,
         "reopening and exiting must not manufacture approvals"
     );
@@ -1051,7 +1050,7 @@ fn pty_focused_pass_reviews_a_budgeted_subset_then_continues_the_full_review() -
     session.send(b"q")?;
     session.finish()?;
 
-    let records = read_review_records(&repo.path.join(".trueflow/reviews.jsonl"))?;
+    let records = read_repo_review_records(&repo.path)?;
     assert_eq!(
         records.len(),
         1,
@@ -1097,7 +1096,7 @@ fn pty_focused_pass_recap_starts_the_next_pass_over_the_remainder() -> Result<()
     session.send(b"q")?;
     session.finish()?;
 
-    let records = read_review_records(&repo.path.join(".trueflow/reviews.jsonl"))?;
+    let records = read_repo_review_records(&repo.path)?;
     assert_eq!(records.len(), 2, "only the two approved cards are recorded");
     Ok(())
 }
