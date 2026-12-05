@@ -1477,17 +1477,30 @@ pub fn recent_commits_in_repo(repo: &gix::Repository, limit: usize) -> RecentCom
     }
 }
 
+#[derive(Debug, Clone)]
+enum ShallowBoundaries {
+    Loaded(HashSet<gix::ObjectId>),
+    Unloaded,
+}
+
 /// Resumable walk of HEAD's first-parent chain, newest first.
 #[derive(Debug, Clone)]
 pub struct FirstParentHistory {
     next: Option<gix::ObjectId>,
+    shallow_boundaries: ShallowBoundaries,
 }
 
 impl FirstParentHistory {
     /// Starts at HEAD; an unborn or unreadable HEAD yields an empty history.
     pub fn from_head(repo: &gix::Repository) -> Self {
+        let shallow_boundaries = match repo.shallow_commits() {
+            Ok(Some(boundaries)) => ShallowBoundaries::Loaded(boundaries.iter().copied().collect()),
+            Ok(None) => ShallowBoundaries::Loaded(HashSet::new()),
+            Err(_) => ShallowBoundaries::Unloaded,
+        };
         Self {
             next: repo.head_commit().ok().map(|commit| commit.id),
+            shallow_boundaries,
         }
     }
 
@@ -1509,7 +1522,16 @@ impl FirstParentHistory {
             id: CommitId::new(id.to_string())?,
             summary,
         };
-        self.next = first_parent_id(repo, &commit)?;
+        self.next = match &self.shallow_boundaries {
+            ShallowBoundaries::Loaded(boundaries) => {
+                if boundaries.contains(&commit.id) {
+                    None
+                } else {
+                    commit.parent_ids().next().map(gix::Id::detach)
+                }
+            }
+            ShallowBoundaries::Unloaded => first_parent_id(repo, &commit)?,
+        };
         Ok(Some(info))
     }
 }

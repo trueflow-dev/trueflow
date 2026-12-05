@@ -19,7 +19,7 @@ const MAX_INVENTORY_BYTES: usize = 32 * 1024 * 1024;
 const MAX_SOURCE_BYTES: usize = 32 * 1024;
 const MAX_EXCERPT_BYTES: usize = 1600;
 const MAX_HISTORY_COMMITS: usize = 8;
-const MAX_LEGACY_PLAN_HISTORY_COMMITS: usize = 256;
+const MAX_REFERENCED_COMMIT_LOOKBACK: usize = 2048;
 const MAX_HISTORY_BLOB_BYTES: u64 = 128 * 1024;
 const MAX_PATCH_BYTES: usize = 2048;
 const MAX_REVIEW_NOTES: usize = 8;
@@ -482,17 +482,6 @@ fn capture_with_referenced(
                     || referenced_evidence_ids.contains(obs_evidence.id.as_str())
                 {
                     evidence.push(obs_evidence);
-                } else if let Some(commit_id) = &observation.commit_id {
-                    let legacy = FocusEvidence::new(
-                        &target,
-                        observation.kind,
-                        observation.detail.clone(),
-                        observation.provenance.clone(),
-                    )?;
-                    if referenced_evidence_ids.contains(legacy.id.as_str()) {
-                        let _ = commit_id;
-                        evidence.push(legacy);
-                    }
                 }
             }
         }
@@ -868,13 +857,6 @@ fn parse_referenced_commit_id(evidence_id: &str) -> Option<CommitId> {
     CommitId::new(commit_hex).ok()
 }
 
-fn has_legacy_hash_only_evidence_id(referenced_evidence_ids: &HashSet<&str>) -> bool {
-    referenced_evidence_ids.iter().any(|id| {
-        id.strip_prefix("ev-")
-            .is_some_and(|hex| hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
-    })
-}
-
 fn history(
     repo: Option<&gix::Repository>,
     paths: &BTreeSet<RepoPath>,
@@ -958,23 +940,19 @@ fn history(
                     for commit in commits {
                         wanted_commits.remove(&commit.id);
                     }
-                    let scan_legacy = has_legacy_hash_only_evidence_id(referenced_evidence_ids);
-                    if !wanted_commits.is_empty() || scan_legacy {
+                    if !wanted_commits.is_empty() {
                         let mut walker = vcs::FirstParentHistory::from_head(repo);
                         for _ in 0..commits.len() {
                             let _ = walker.next_commit(repo);
                         }
-                        let mut extra_index = 0usize;
-                        while !wanted_commits.is_empty()
-                            || (scan_legacy && extra_index < MAX_LEGACY_PLAN_HISTORY_COMMITS)
+                        let mut scanned = 0usize;
+                        while !wanted_commits.is_empty() && scanned < MAX_REFERENCED_COMMIT_LOOKBACK
                         {
                             let Ok(Some(older)) = walker.next_commit(repo) else {
                                 break;
                             };
-                            let should_inspect = wanted_commits.remove(&older.id)
-                                || (scan_legacy && extra_index < MAX_LEGACY_PLAN_HISTORY_COMMITS);
-                            extra_index += 1;
-                            if !should_inspect {
+                            scanned += 1;
+                            if !wanted_commits.remove(&older.id) {
                                 continue;
                             }
                             let _ = append_commit_history(
@@ -1589,5 +1567,65 @@ mod tests {
                     .any(|e| e.kind == EvidenceKind::SourceClassification
                         && e.detail.contains("vendor")))
         );
+    }
+
+    #[test]
+    fn non_commit_evidence_ids_do_not_trigger_extended_commit_history_scan() {
+        let root = temp_git_repo("focus-evidence-no-legacy-scan");
+        std::fs::write(root.join("auth.rs"), "pub fn authorize() {}\n").unwrap();
+        run_git(&root, &["add", "."]);
+        run_git(&root, &["commit", "-qm", "touch auth"]);
+        let auth_commit = String::from_utf8(
+            std::process::Command::new("git")
+                .args(["rev-parse", "HEAD"])
+                .current_dir(&root)
+                .output()
+                .unwrap()
+                .stdout,
+        )
+        .unwrap()
+        .trim()
+        .to_string();
+
+        for idx in 0..12 {
+            std::fs::write(root.join("notes.txt"), format!("note {idx}\n")).unwrap();
+            run_git(&root, &["add", "."]);
+            run_git(&root, &["commit", "-qm", &format!("unrelated {idx}")]);
+        }
+
+        let repo = gix::open(&root).unwrap();
+        let auth_path = RepoPath::new("auth.rs").unwrap();
+        let paths = BTreeSet::from([auth_path.clone()]);
+        let non_commit_id = format!("ev-{}", "a".repeat(64));
+        let referenced = HashSet::from([non_commit_id.as_str()]);
+        let mut diagnostics = Vec::new();
+
+        let hist = history(Some(&repo), &paths, &referenced, &mut diagnostics).unwrap();
+        let extended_count = hist
+            .observations
+            .get(&auth_path)
+            .map(|obs| obs.iter().filter(|item| item.from_extended_window).count())
+            .unwrap_or(0);
+        assert_eq!(
+            extended_count, 0,
+            "ordinary ev-<hash> evidence IDs must not trigger extended commit history diffs"
+        );
+
+        // Explicitly citing an older commit ID still resolves that commit from the extended window.
+        let cited_commit_id = format!("ev-{auth_commit}-{}", "b".repeat(64));
+        let referenced_commit = HashSet::from([cited_commit_id.as_str()]);
+        let hist_with_commit =
+            history(Some(&repo), &paths, &referenced_commit, &mut diagnostics).unwrap();
+        let cited_extended_count = hist_with_commit
+            .observations
+            .get(&auth_path)
+            .map(|obs| obs.iter().filter(|item| item.from_extended_window).count())
+            .unwrap_or(0);
+        assert_eq!(
+            cited_extended_count, 1,
+            "explicitly cited older commit ID should still resolve from extended window"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
