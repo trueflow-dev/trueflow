@@ -3049,4 +3049,132 @@ mod tests {
 
         let _ = fs::remove_dir_all(&root);
     }
+
+    #[test]
+    fn turso_existing_reads_run_concurrently_without_exclusive_lock_serialization() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let root = std::env::temp_dir().join(format!(
+            "trueflow_turso_shared_reads_{}",
+            uuid::Uuid::new_v4()
+        ));
+        fs::create_dir_all(&root).unwrap_or_else(|error| panic!("create root: {error}"));
+        let store = FileStore::for_root_with_settings(
+            root.clone(),
+            &ResolvedStoreSettings {
+                backend: StoreBackendKind::Turso,
+                path: None,
+            },
+        )
+        .unwrap_or_else(|error| panic!("open turso store: {error}"));
+        store
+            .append(&record(
+                "r1",
+                ReviewTargetRef::Block {
+                    hash: TreeHash::new("h1"),
+                },
+                "review",
+                Verdict::Approved,
+                10,
+            ))
+            .unwrap_or_else(|error| panic!("append seed: {error}"));
+
+        let backend = store
+            .turso_backend()
+            .cloned()
+            .unwrap_or_else(|| panic!("expected turso backend"));
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+
+        std::thread::scope(|scope| {
+            let reader_a = {
+                let backend = backend.clone();
+                scope.spawn(move || {
+                    backend
+                        .with_existing_read(move |conn| async move {
+                            let _ = entered_tx.send(());
+                            let released = release_rx.recv_timeout(Duration::from_secs(2)).is_ok();
+                            let records = crate::store::turso::read_all_records_conn(conn).await?;
+                            Ok((released, records.len()))
+                        })
+                        .unwrap_or_else(|error| panic!("reader_a failed: {error}"))
+                        .unwrap_or_else(|| panic!("reader_a expected existing db"))
+                })
+            };
+
+            entered_rx
+                .recv_timeout(Duration::from_secs(2))
+                .unwrap_or_else(|error| panic!("reader_a did not enter read lock: {error}"));
+
+            // Second concurrent read must proceed while reader_a still holds the shared lock.
+            let reader_b_records = backend
+                .read_history()
+                .unwrap_or_else(|error| panic!("reader_b failed: {error}"));
+            assert_eq!(reader_b_records.len(), 1);
+            let _ = release_tx.send(());
+
+            let (released_before_timeout, reader_a_count) = reader_a
+                .join()
+                .unwrap_or_else(|panic| panic!("reader_a panicked: {panic:?}"));
+            assert!(
+                released_before_timeout,
+                "concurrent reader_b blocked until reader_a timed out instead of sharing the read lock"
+            );
+            assert_eq!(reader_a_count, 1);
+        });
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn block_on_turso_parks_instead_of_busy_spinning() {
+        use std::future::Future;
+        use std::pin::Pin;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use std::task::{Context, Poll};
+        use std::time::Duration;
+
+        struct DelayedFuture {
+            ready: Arc<AtomicBool>,
+            polls: Arc<AtomicUsize>,
+            spawned: bool,
+        }
+
+        impl Future for DelayedFuture {
+            type Output = u32;
+
+            fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+                self.polls.fetch_add(1, Ordering::SeqCst);
+                if self.ready.load(Ordering::Acquire) {
+                    return Poll::Ready(42);
+                }
+                if !self.spawned {
+                    self.spawned = true;
+                    let ready = Arc::clone(&self.ready);
+                    let waker = cx.waker().clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_millis(25));
+                        ready.store(true, Ordering::Release);
+                        waker.wake();
+                    });
+                }
+                Poll::Pending
+            }
+        }
+
+        let polls = Arc::new(AtomicUsize::new(0));
+        let value = crate::store::turso::block_on_turso(DelayedFuture {
+            ready: Arc::new(AtomicBool::new(false)),
+            polls: Arc::clone(&polls),
+            spawned: false,
+        });
+        assert_eq!(value, 42);
+        let total_polls = polls.load(Ordering::SeqCst);
+        assert!(
+            total_polls <= 3,
+            "block_on_turso busy-spun {total_polls} times instead of parking"
+        );
+    }
 }

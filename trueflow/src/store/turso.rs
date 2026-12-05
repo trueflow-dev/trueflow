@@ -6,7 +6,7 @@ use std::fs::{self, File, OpenOptions};
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::task::{Context as TaskContext, Poll, Wake, Waker};
 use std::thread::Thread;
 use turso::transaction::TransactionBehavior;
@@ -215,7 +215,7 @@ impl TursoStoreBackend {
         if !self.db_path.exists() {
             return Ok(None);
         }
-        with_db_lock(&self.db_path, || {
+        with_db_lock(&self.db_path, LockMode::Shared, || {
             if !self.db_path.exists() {
                 return Ok(None);
             }
@@ -250,14 +250,14 @@ impl TursoStoreBackend {
                 )
             })?;
         }
-        with_db_lock(&self.db_path, || {
+        with_db_lock(&self.db_path, LockMode::Exclusive, || {
             let path_str = db_path_str(&self.db_path)?;
             block_on_turso(async move {
                 let db = open_local_database(path_str, OpenAccessMode::ReadWrite).await?;
-                let conn = db
+                let mut conn = db
                     .connect()
                     .with_context(|| format!("failed to connect to TursoDB at {path_str}"))?;
-                ensure_schema(&conn, path_str).await?;
+                ensure_schema(&mut conn, path_str).await?;
                 let result = operation(conn).await?;
                 drop(db);
                 Ok::<T, anyhow::Error>(result)
@@ -290,11 +290,17 @@ impl TursoStoreBackend {
                 .transaction_with_behavior(TransactionBehavior::Immediate)
                 .await
                 .context("failed to start TursoDB append transaction")?;
+            let mut insert_stmt = tx
+                .prepare(INSERT_REVIEW_RECORD_SQL)
+                .await
+                .context("failed to prepare TursoDB review record insert statement")?;
             for params in encoded_rows {
-                tx.execute(INSERT_REVIEW_RECORD_SQL, params)
+                insert_stmt
+                    .execute(params)
                     .await
                     .context("failed to insert review record into TursoDB")?;
             }
+            drop(insert_stmt);
             increment_review_generation(&tx).await?;
             tx.commit()
                 .await
@@ -332,10 +338,17 @@ impl TursoStoreBackend {
                 tx.execute("DELETE FROM review_records", ())
                     .await
                     .context("failed to clear review_records during rewrite")?;
-                for params in encoded_rows {
-                    tx.execute(INSERT_REVIEW_RECORD_SQL, params)
+                if !encoded_rows.is_empty() {
+                    let mut insert_stmt = tx
+                        .prepare(INSERT_REVIEW_RECORD_SQL)
                         .await
-                        .context("failed to insert rewritten review record into TursoDB")?;
+                        .context("failed to prepare TursoDB review record rewrite statement")?;
+                    for params in encoded_rows {
+                        insert_stmt
+                            .execute(params)
+                            .await
+                            .context("failed to insert rewritten review record into TursoDB")?;
+                    }
                 }
                 increment_review_generation(&tx).await?;
                 tx.commit()
@@ -521,13 +534,16 @@ impl TursoStoreBackend {
                 None => None,
             };
 
+            let mut delete_stmt = tx
+                .prepare("DELETE FROM review_records WHERE id = ?1")
+                .await
+                .context("failed to prepare TursoDB reset delete statement")?;
             for id in &removed_ids {
-                tx.execute("DELETE FROM review_records WHERE id = ?1", [id.as_str()])
-                    .await
-                    .with_context(|| {
-                        format!("failed to delete review record {id:?} during TursoDB reset")
-                    })?;
+                delete_stmt.execute([id.as_str()]).await.with_context(|| {
+                    format!("failed to delete review record {id:?} during TursoDB reset")
+                })?;
             }
+            drop(delete_stmt);
             if let Some(cursor_params) = prepared_cursor {
                 write_feedback_cursor_on(&tx, cursor_params).await?;
             }
@@ -669,18 +685,24 @@ impl TursoStoreBackend {
             tx.execute("DELETE FROM review_coverage_status_cache", ())
                 .await
                 .context("failed to clear review_coverage_status_cache in TursoDB")?;
-            for params in rows {
-                tx.execute(
-                    "INSERT INTO review_coverage_status_cache (
-                        cache_key,
-                        review_db_fingerprint,
-                        status_json,
-                        updated_unix_ms
-                    ) VALUES (?1, ?2, ?3, ?4)",
-                    params,
-                )
-                .await
-                .context("failed to insert review_coverage_status_cache row in TursoDB")?;
+            if !rows.is_empty() {
+                let mut insert_stmt = tx
+                    .prepare(
+                        "INSERT INTO review_coverage_status_cache (
+                            cache_key,
+                            review_db_fingerprint,
+                            status_json,
+                            updated_unix_ms
+                        ) VALUES (?1, ?2, ?3, ?4)",
+                    )
+                    .await
+                    .context("failed to prepare review_coverage_status_cache insert statement")?;
+                for params in rows {
+                    insert_stmt
+                        .execute(params)
+                        .await
+                        .context("failed to insert review_coverage_status_cache row in TursoDB")?;
+                }
             }
             tx.commit()
                 .await
@@ -878,20 +900,26 @@ impl TursoStoreBackend {
             .await
             .context("failed to upsert scan_cache_snapshots row in TursoDB")?;
 
-            for params in encoded_files {
-                tx.execute(
-                    "INSERT INTO scan_cache_files (
-                        snapshot_key,
-                        path,
-                        file_len,
-                        modified_secs,
-                        modified_nanos,
-                        outcome_json
-                    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                    params,
-                )
-                .await
-                .context("failed to insert scan_cache_files row in TursoDB")?;
+            if !encoded_files.is_empty() {
+                let mut insert_stmt = tx
+                    .prepare(
+                        "INSERT INTO scan_cache_files (
+                            snapshot_key,
+                            path,
+                            file_len,
+                            modified_secs,
+                            modified_nanos,
+                            outcome_json
+                        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    )
+                    .await
+                    .context("failed to prepare scan_cache_files insert statement")?;
+                for params in encoded_files {
+                    insert_stmt
+                        .execute(params)
+                        .await
+                        .context("failed to insert scan_cache_files row in TursoDB")?;
+                }
             }
 
             evict_excess_scan_cache_snapshots(&tx, &snapshot_key, max_snapshots, max_bytes).await?;
@@ -1130,7 +1158,7 @@ async fn verify_existing_schema(conn: &Connection, path_str: &str) -> Result<()>
     verify_schema_version_row(conn, path_str).await
 }
 
-async fn ensure_schema(conn: &Connection, path_str: &str) -> Result<()> {
+async fn ensure_schema(conn: &mut Connection, path_str: &str) -> Result<()> {
     let mut table_rows = conn
         .query(
             "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'schema_meta'",
@@ -1146,43 +1174,53 @@ async fn ensure_schema(conn: &Connection, path_str: &str) -> Result<()> {
     drop(table_rows);
 
     if has_meta_table {
-        verify_schema_version_row(conn, path_str).await?;
-    } else {
-        let mut any_table = conn
-            .query(
-                "SELECT name FROM sqlite_master WHERE type = 'table' LIMIT 1",
-                (),
-            )
-            .await
-            .with_context(|| format!("failed to inspect existing tables at {path_str}"))?;
-        if any_table
-            .next()
-            .await
-            .with_context(|| format!("failed to inspect existing table row at {path_str}"))?
-            .is_some()
-        {
-            bail!("TursoDB at {path_str} contains tables without Trueflow schema_meta");
-        }
+        return verify_schema_version_row(conn, path_str).await;
     }
 
+    let mut any_table = conn
+        .query(
+            "SELECT name FROM sqlite_master WHERE type = 'table' LIMIT 1",
+            (),
+        )
+        .await
+        .with_context(|| format!("failed to inspect existing tables at {path_str}"))?;
+    if any_table
+        .next()
+        .await
+        .with_context(|| format!("failed to inspect existing table row at {path_str}"))?
+        .is_some()
+    {
+        bail!("TursoDB at {path_str} contains tables without Trueflow schema_meta");
+    }
+    drop(any_table);
+
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .await
+        .with_context(|| {
+            format!("failed to begin TursoDB schema init transaction at {path_str}")
+        })?;
     for statement in SCHEMA_STATEMENTS {
-        conn.execute(statement, ())
+        tx.execute(statement, ())
             .await
             .with_context(|| format!("failed to initialize TursoDB schema at {path_str}"))?;
     }
 
-    conn.execute(
+    tx.execute(
         "INSERT OR IGNORE INTO schema_meta (key, value) VALUES (?1, ?2)",
         [SCHEMA_VERSION_KEY, &TURSO_SCHEMA_VERSION.to_string()],
     )
     .await
     .with_context(|| format!("failed to record TursoDB schema version at {path_str}"))?;
-    conn.execute(
+    tx.execute(
         "INSERT OR IGNORE INTO schema_meta (key, value) VALUES (?1, ?2)",
         [REVIEW_GENERATION_KEY, "0"],
     )
     .await
     .with_context(|| format!("failed to initialize TursoDB review generation at {path_str}"))?;
+    tx.commit()
+        .await
+        .with_context(|| format!("failed to commit TursoDB schema init at {path_str}"))?;
 
     verify_schema_version_row(conn, path_str).await
 }
@@ -1697,30 +1735,61 @@ fn canonicalize_lock_key(path: &Path) -> PathBuf {
     }
 }
 
-fn process_mutex_for_path(lock_path: &Path) -> Arc<Mutex<()>> {
-    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LockMode {
+    Shared,
+    Exclusive,
+}
+
+fn process_rwlock_for_path(lock_path: &Path) -> Arc<RwLock<()>> {
+    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<RwLock<()>>>>> = OnceLock::new();
     let registry = LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
     let key = canonicalize_lock_key(lock_path);
     let mut guard = registry
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    Arc::clone(guard.entry(key).or_insert_with(|| Arc::new(Mutex::new(()))))
+    Arc::clone(
+        guard
+            .entry(key)
+            .or_insert_with(|| Arc::new(RwLock::new(()))),
+    )
 }
 
-struct ExclusiveFileLockGuard(File);
+struct FileLockGuard(File);
 
-impl Drop for ExclusiveFileLockGuard {
+impl Drop for FileLockGuard {
     fn drop(&mut self) {
         let _ = self.0.unlock();
     }
 }
 
-fn with_db_lock<T>(db_path: &Path, action: impl FnOnce() -> Result<T>) -> Result<T> {
+fn with_db_lock<T>(
+    db_path: &Path,
+    mode: LockMode,
+    action: impl FnOnce() -> Result<T>,
+) -> Result<T> {
     let lock_path = turso_lock_path(db_path);
-    let process_mutex = process_mutex_for_path(&lock_path);
-    let _process_guard = process_mutex
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let process_lock = process_rwlock_for_path(&lock_path);
+    let _read_guard;
+    let _write_guard;
+    match mode {
+        LockMode::Shared => {
+            _read_guard = Some(
+                process_lock
+                    .read()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            );
+            _write_guard = None;
+        }
+        LockMode::Exclusive => {
+            _read_guard = None;
+            _write_guard = Some(
+                process_lock
+                    .write()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            );
+        }
+    }
     let file = OpenOptions::new()
         .read(true)
         .write(true)
@@ -1728,9 +1797,18 @@ fn with_db_lock<T>(db_path: &Path, action: impl FnOnce() -> Result<T>) -> Result
         .truncate(false)
         .open(&lock_path)
         .with_context(|| format!("failed to open TursoDB lock file {}", lock_path.display()))?;
-    file.lock_exclusive()
-        .with_context(|| format!("failed to lock TursoDB lock file {}", lock_path.display()))?;
-    let _file_guard = ExclusiveFileLockGuard(file);
+    match mode {
+        LockMode::Shared => file.lock_shared().with_context(|| {
+            format!(
+                "failed to shared-lock TursoDB lock file {}",
+                lock_path.display()
+            )
+        })?,
+        LockMode::Exclusive => file
+            .lock_exclusive()
+            .with_context(|| format!("failed to lock TursoDB lock file {}", lock_path.display()))?,
+    }
+    let _file_guard = FileLockGuard(file);
     action()
 }
 
@@ -1765,8 +1843,8 @@ pub(crate) fn block_on_turso<F: Future>(future: F) -> F::Output {
         match future.as_mut().poll(&mut cx) {
             Poll::Ready(output) => return output,
             Poll::Pending => {
-                if !waker_state.woken.load(Ordering::Acquire) {
-                    std::thread::yield_now();
+                while !waker_state.woken.load(Ordering::Acquire) {
+                    std::thread::park();
                 }
             }
         }
