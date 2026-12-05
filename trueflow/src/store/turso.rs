@@ -17,6 +17,9 @@ use crate::feedback_export::{
     FeedbackCursor, FeedbackCursorCheckpoint, reconcile_feedback_cursor_after_removal,
     validate_feedback_cursor_shape,
 };
+use crate::github_delivery::{
+    GITHUB_DELIVERY_LEDGER_VERSION, GitHubDeliveryLedger, parse_and_validate_ledger_json,
+};
 use crate::hashing::TreeHash;
 use crate::repo_path::RepoPath;
 
@@ -540,6 +543,79 @@ impl TursoStoreBackend {
             })
         })
     }
+
+    pub(crate) fn read_github_delivery_ledger(&self) -> Result<Option<GitHubDeliveryLedger>> {
+        let Some(ledger) = self.with_existing_read(|conn| async move {
+            let mut rows = conn
+                .query(
+                    "SELECT version, payload_json FROM github_delivery_ledger WHERE slot = 1",
+                    (),
+                )
+                .await
+                .context("failed to query github_delivery_ledger from TursoDB")?;
+            let Some(row) = rows
+                .next()
+                .await
+                .context("failed to fetch github_delivery_ledger row from TursoDB")?
+            else {
+                return Ok(None);
+            };
+            let version_i64 = get_required_i64(&row, 0, "version")?;
+            let version = u32::try_from(version_i64)
+                .with_context(|| format!("invalid GitHub delivery ledger version {version_i64}"))?;
+            if version != GITHUB_DELIVERY_LEDGER_VERSION {
+                bail!(
+                    "GitHub delivery ledger version {version} is unsupported; expected version {GITHUB_DELIVERY_LEDGER_VERSION}; delivery cannot continue safely until remote state is resolved"
+                );
+            }
+            let payload_json = get_required_text(&row, 1, "payload_json")?;
+            let ledger = parse_and_validate_ledger_json(&payload_json, "TursoDB github_delivery_ledger")?;
+            Ok(Some(ledger))
+        })?
+        else {
+            return Ok(None);
+        };
+        Ok(ledger)
+    }
+
+    pub(crate) fn write_github_delivery_ledger(&self, ledger: &GitHubDeliveryLedger) -> Result<()> {
+        ledger.validate()?;
+        let payload_json =
+            serde_json::to_string(ledger).context("failed to serialize GitHub delivery ledger")?;
+        let updated_unix_ms = current_unix_ms_i64();
+        let version = i64::from(GITHUB_DELIVERY_LEDGER_VERSION);
+        self.with_write(move |mut conn| async move {
+            let tx = conn
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .await
+                .context("failed to start TursoDB GitHub delivery ledger transaction")?;
+            tx.execute(
+                "INSERT OR REPLACE INTO github_delivery_ledger (slot, version, payload_json, updated_unix_ms)
+                 VALUES (?1, ?2, ?3, ?4)",
+                vec![
+                    Value::Integer(1),
+                    Value::Integer(version),
+                    Value::Text(payload_json),
+                    Value::Integer(updated_unix_ms),
+                ],
+            )
+            .await
+            .context("failed to persist github_delivery_ledger in TursoDB")?;
+            tx.commit()
+                .await
+                .context("failed to commit TursoDB GitHub delivery ledger transaction")?;
+            Ok(())
+        })
+    }
+}
+
+pub(crate) fn current_unix_ms_i64() -> i64 {
+    let millis = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|duration| duration.as_millis())
+        .unwrap_or_default();
+    i64::try_from(millis).unwrap_or(i64::MAX)
 }
 
 async fn read_feedback_cursor_conn(conn: Connection) -> Result<Option<FeedbackCursor>> {

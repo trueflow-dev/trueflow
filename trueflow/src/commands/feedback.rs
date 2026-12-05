@@ -18,7 +18,7 @@ use crate::github::{
     prepare_pull_request_review,
 };
 #[cfg(test)]
-use crate::github_delivery::{GITHUB_DELIVERY_LEDGER_FILE, GITHUB_DELIVERY_LEDGER_LOCK_FILE};
+use crate::github_delivery::GITHUB_DELIVERY_LEDGER_LOCK_FILE;
 use crate::github_delivery::{
     GitHubDeliveryBodyRecord, GitHubDeliveryComment, GitHubDeliveryCommentReceipt,
     GitHubDeliveryIntent, GitHubDeliveryIntentStatus, GitHubDeliveryLedger,
@@ -516,7 +516,7 @@ where
 {
     let repo = gix::discover(repo_root)?;
     let store = FileStore::for_root_with_overrides(repo_root, store_overrides)?;
-    let ledger_store = GitHubDeliveryLedgerStore::for_directory(store.trueflow_dir());
+    let ledger_store = GitHubDeliveryLedgerStore::for_store(&store);
     let mut ledger_session = ledger_store.lock()?;
     let mut delivery_snapshot = client.pull_request_delivery_snapshot(&prepared.metadata.pr)?;
     ensure_delivery_snapshot_matches_metadata(&delivery_snapshot, &prepared.metadata)?;
@@ -4167,7 +4167,7 @@ mod tests {
         let pending =
             persist_pending_review(&store, &metadata, &metadata.head_sha, &["old-record"])?;
         let client = FeedbackTestGitHubClient::new(&metadata, vec![pending])
-            .with_delivery_state_probe(store.trueflow_dir().as_path())
+            .with_delivery_state_probe(&store)
             .with_ledger_lock_probe(store.trueflow_dir().as_path());
 
         run_prepared_pull_request_feedback(
@@ -4196,8 +4196,8 @@ mod tests {
             Some(source_anchor(&metadata, 0, 1)?),
             Some("new note"),
         ))?;
-        let client = FeedbackTestGitHubClient::new(&metadata, Vec::new())
-            .with_delivery_state_probe(store.trueflow_dir().as_path());
+        let client =
+            FeedbackTestGitHubClient::new(&metadata, Vec::new()).with_delivery_state_probe(&store);
 
         run_prepared_pull_request_feedback(
             &repo_root,
@@ -4593,8 +4593,7 @@ mod tests {
             &metadata.head_sha,
         )?;
         {
-            let mut session =
-                GitHubDeliveryLedgerStore::for_directory(store.trueflow_dir()).lock()?;
+            let mut session = GitHubDeliveryLedgerStore::for_store(&store).lock()?;
             session
                 .ledger_mut()
                 .prepare(GitHubDeliveryOperation::prepared(
@@ -4741,8 +4740,7 @@ mod tests {
             &metadata.head_sha,
         )?;
         {
-            let mut session =
-                GitHubDeliveryLedgerStore::for_directory(store.trueflow_dir()).lock()?;
+            let mut session = GitHubDeliveryLedgerStore::for_store(&store).lock()?;
             session
                 .ledger_mut()
                 .prepare(GitHubDeliveryOperation::prepared(
@@ -4836,8 +4834,7 @@ mod tests {
             persist_pending_review(&store, &metadata, &metadata.head_sha, &["old-record"])?;
         let recovered_body = format!("{}\n\nRecovered general feedback", pending.body);
         {
-            let mut session =
-                GitHubDeliveryLedgerStore::for_directory(store.trueflow_dir()).lock()?;
+            let mut session = GitHubDeliveryLedgerStore::for_store(&store).lock()?;
             session
                 .ledger_mut()
                 .prepare(GitHubDeliveryOperation::prepared(
@@ -5348,7 +5345,7 @@ mod tests {
         dispatch_observations: RefCell<usize>,
         submit_state: PullRequestReviewState,
         append_failure_at: Option<usize>,
-        delivery_state_probe_directory: Option<std::path::PathBuf>,
+        delivery_state_probe_store: Option<GitHubDeliveryLedgerStore>,
         ledger_lock_probe_directory: Option<std::path::PathBuf>,
         cursor_lock_probe_path: Option<std::path::PathBuf>,
     }
@@ -5367,7 +5364,7 @@ mod tests {
                 dispatch_observations: RefCell::new(0),
                 submit_state: PullRequestReviewState::Commented,
                 append_failure_at: None,
-                delivery_state_probe_directory: None,
+                delivery_state_probe_store: None,
                 ledger_lock_probe_directory: None,
                 cursor_lock_probe_path: None,
             }
@@ -5388,8 +5385,8 @@ mod tests {
             self
         }
 
-        fn with_delivery_state_probe(mut self, directory: &Path) -> Self {
-            self.delivery_state_probe_directory = Some(directory.to_path_buf());
+        fn with_delivery_state_probe(mut self, store: &FileStore) -> Self {
+            self.delivery_state_probe_store = Some(GitHubDeliveryLedgerStore::for_store(store));
             self
         }
 
@@ -5426,9 +5423,8 @@ mod tests {
                     );
                 }
             }
-            if let Some(directory) = &self.delivery_state_probe_directory {
-                let raw = fs::read_to_string(directory.join(GITHUB_DELIVERY_LEDGER_FILE))?;
-                let ledger = serde_json::from_str::<GitHubDeliveryLedger>(&raw)?;
+            if let Some(ledger_store) = &self.delivery_state_probe_store {
+                let ledger = ledger_store.read_snapshot()?;
                 let Some(operation) = ledger
                     .active_operations()
                     .iter()
@@ -5644,7 +5640,7 @@ mod tests {
                 comments,
             },
         );
-        let mut session = GitHubDeliveryLedgerStore::for_directory(store.trueflow_dir()).lock()?;
+        let mut session = GitHubDeliveryLedgerStore::for_store(store).lock()?;
         session.ledger_mut().prepare(operation.clone())?;
         session
             .ledger_mut()
@@ -5698,7 +5694,7 @@ mod tests {
                 comment,
             },
         );
-        let mut session = GitHubDeliveryLedgerStore::for_directory(store.trueflow_dir()).lock()?;
+        let mut session = GitHubDeliveryLedgerStore::for_store(store).lock()?;
         session.ledger_mut().prepare(operation.clone())?;
         session.save()?;
         session
@@ -5743,7 +5739,7 @@ mod tests {
                 comments: vec![comment],
             },
         );
-        let mut session = GitHubDeliveryLedgerStore::for_directory(store.trueflow_dir()).lock()?;
+        let mut session = GitHubDeliveryLedgerStore::for_store(store).lock()?;
         session.ledger_mut().prepare(operation.clone())?;
         session.save()?;
         session
@@ -5791,19 +5787,17 @@ mod tests {
                 comment,
             },
         );
-        let mut session = GitHubDeliveryLedgerStore::for_directory(store.trueflow_dir()).lock()?;
+        let mut session = GitHubDeliveryLedgerStore::for_store(store).lock()?;
         session.ledger_mut().prepare(operation)?;
         session.save()?;
         Ok(operation_id)
     }
 
     fn delivery_ledger_snapshot(store: &FileStore) -> Result<GitHubDeliveryLedger> {
-        Ok(
-            GitHubDeliveryLedgerStore::for_directory(store.trueflow_dir())
-                .lock()?
-                .ledger()
-                .clone(),
-        )
+        Ok(GitHubDeliveryLedgerStore::for_store(store)
+            .lock()?
+            .ledger()
+            .clone())
     }
 
     fn posted_review(

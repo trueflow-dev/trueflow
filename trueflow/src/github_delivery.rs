@@ -1,5 +1,6 @@
 use crate::github::{GitHubInlineComment, ResolvedPullRequestRef};
-use crate::store::CommitId;
+use crate::store::turso::TursoStoreBackend;
+use crate::store::{CommitId, FileStore};
 use anyhow::{Context, Result, anyhow, bail};
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
@@ -10,7 +11,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
-const GITHUB_DELIVERY_LEDGER_VERSION: u32 = 2;
+pub(crate) const GITHUB_DELIVERY_LEDGER_VERSION: u32 = 2;
 pub const GITHUB_DELIVERY_LEDGER_FILE: &str = "github_delivery.json";
 pub const GITHUB_DELIVERY_LEDGER_LOCK_FILE: &str = "github_delivery.lock";
 
@@ -680,7 +681,7 @@ impl GitHubDeliveryLedger {
         self.validate()
     }
 
-    fn validate(&self) -> Result<()> {
+    pub(crate) fn validate(&self) -> Result<()> {
         if self.version != GITHUB_DELIVERY_LEDGER_VERSION {
             bail!(
                 "GitHub delivery ledger version {} is unsupported; expected version {}; delivery cannot continue safely until remote state is resolved",
@@ -992,30 +993,76 @@ fn validate_nonblank(label: &str, value: &str) -> Result<()> {
     Ok(())
 }
 
-/// Owns the stable lock-file location for one repository's `.trueflow` directory.
+#[derive(Debug, Clone)]
+enum GitHubDeliveryLedgerStorage {
+    Turso(TursoStoreBackend),
+    JsonFile(PathBuf),
+}
+
+impl GitHubDeliveryLedgerStorage {
+    fn load(&self) -> Result<GitHubDeliveryLedger> {
+        match self {
+            Self::Turso(backend) => Ok(backend.read_github_delivery_ledger()?.unwrap_or_default()),
+            Self::JsonFile(path) => load_ledger(path),
+        }
+    }
+
+    fn save(&self, ledger: &GitHubDeliveryLedger) -> Result<()> {
+        match self {
+            Self::Turso(backend) => backend.write_github_delivery_ledger(ledger),
+            Self::JsonFile(path) => write_ledger_atomically(path, ledger),
+        }
+    }
+}
+
+/// Owns the stable lock-file location and backing storage for one repository's GitHub delivery ledger.
 #[derive(Debug, Clone)]
 pub struct GitHubDeliveryLedgerStore {
-    directory: PathBuf,
+    lock_directory: PathBuf,
+    storage: GitHubDeliveryLedgerStorage,
 }
 
 impl GitHubDeliveryLedgerStore {
-    pub fn for_directory(directory: impl Into<PathBuf>) -> Self {
+    pub fn for_store(store: &FileStore) -> Self {
+        let lock_directory = store.trueflow_dir();
+        let storage = match store.turso_backend() {
+            Some(backend) => GitHubDeliveryLedgerStorage::Turso(backend.clone()),
+            None => GitHubDeliveryLedgerStorage::JsonFile(
+                lock_directory.join(GITHUB_DELIVERY_LEDGER_FILE),
+            ),
+        };
         Self {
-            directory: directory.into(),
+            lock_directory,
+            storage,
         }
+    }
+
+    pub fn for_directory(directory: impl Into<PathBuf>) -> Self {
+        let lock_directory = directory.into();
+        let storage =
+            GitHubDeliveryLedgerStorage::JsonFile(lock_directory.join(GITHUB_DELIVERY_LEDGER_FILE));
+        Self {
+            lock_directory,
+            storage,
+        }
+    }
+
+    /// Reads the currently persisted ledger snapshot without acquiring the workflow lock.
+    pub fn read_snapshot(&self) -> Result<GitHubDeliveryLedger> {
+        self.storage.load()
     }
 
     /// Acquires the persistent lock before loading the ledger. The returned session
     /// intentionally retains the lock while callers reconcile, plan, dispatch, and
     /// persist state transitions.
     pub fn lock(&self) -> Result<GitHubDeliveryLedgerSession> {
-        fs::create_dir_all(&self.directory).with_context(|| {
+        fs::create_dir_all(&self.lock_directory).with_context(|| {
             format!(
                 "failed to create GitHub delivery directory {}",
-                self.directory.display()
+                self.lock_directory.display()
             )
         })?;
-        let lock_path = self.directory.join(GITHUB_DELIVERY_LEDGER_LOCK_FILE);
+        let lock_path = self.lock_directory.join(GITHUB_DELIVERY_LEDGER_LOCK_FILE);
         let lock_file = OpenOptions::new()
             .read(true)
             .write(true)
@@ -1035,11 +1082,10 @@ impl GitHubDeliveryLedgerStore {
             )
         })?;
 
-        let ledger_path = self.directory.join(GITHUB_DELIVERY_LEDGER_FILE);
-        let ledger = load_ledger(&ledger_path)?;
+        let ledger = self.storage.load()?;
         Ok(GitHubDeliveryLedgerSession {
             ledger,
-            ledger_path,
+            storage: self.storage.clone(),
             _lock_file: lock_file,
         })
     }
@@ -1049,7 +1095,7 @@ impl GitHubDeliveryLedgerStore {
 #[derive(Debug)]
 pub struct GitHubDeliveryLedgerSession {
     ledger: GitHubDeliveryLedger,
-    ledger_path: PathBuf,
+    storage: GitHubDeliveryLedgerStorage,
     _lock_file: File,
 }
 
@@ -1063,15 +1109,37 @@ impl GitHubDeliveryLedgerSession {
     }
 
     /// Atomically persists the current v2 document without releasing this session's
-    /// lock. On a failure before rename, the prior document remains untouched.
+    /// lock. On failure, the prior persisted state remains untouched.
     pub fn save(&self) -> Result<()> {
-        write_ledger_atomically(&self.ledger_path, &self.ledger)
+        self.storage.save(&self.ledger)
     }
 }
 
 #[derive(Deserialize)]
 struct GitHubDeliveryLedgerVersion {
     version: Option<u32>,
+}
+
+pub(crate) fn parse_and_validate_ledger_json(
+    raw: &str,
+    source_label: &str,
+) -> Result<GitHubDeliveryLedger> {
+    let header: GitHubDeliveryLedgerVersion = serde_json::from_str(raw)
+        .with_context(|| format!("failed to parse GitHub delivery ledger {source_label}"))?;
+    let version = header.version.ok_or_else(|| {
+        anyhow!(
+            "GitHub delivery ledger has no version; delivery cannot continue safely until remote state is resolved"
+        )
+    })?;
+    if version != GITHUB_DELIVERY_LEDGER_VERSION {
+        bail!(
+            "GitHub delivery ledger version {version} is unsupported; expected version {GITHUB_DELIVERY_LEDGER_VERSION}; delivery cannot continue safely until remote state is resolved"
+        );
+    }
+    let ledger: GitHubDeliveryLedger = serde_json::from_str(raw)
+        .with_context(|| format!("failed to parse GitHub delivery ledger {source_label}"))?;
+    ledger.validate()?;
+    Ok(ledger)
 }
 
 fn load_ledger(path: &Path) -> Result<GitHubDeliveryLedger> {
@@ -1086,22 +1154,7 @@ fn load_ledger(path: &Path) -> Result<GitHubDeliveryLedger> {
             });
         }
     };
-    let header: GitHubDeliveryLedgerVersion = serde_json::from_str(&raw)
-        .with_context(|| format!("failed to parse GitHub delivery ledger {}", path.display()))?;
-    let version = header.version.ok_or_else(|| {
-        anyhow!(
-            "GitHub delivery ledger has no version; delivery cannot continue safely until remote state is resolved"
-        )
-    })?;
-    if version != GITHUB_DELIVERY_LEDGER_VERSION {
-        bail!(
-            "GitHub delivery ledger version {version} is unsupported; expected version {GITHUB_DELIVERY_LEDGER_VERSION}; delivery cannot continue safely until remote state is resolved"
-        );
-    }
-    let ledger: GitHubDeliveryLedger = serde_json::from_str(&raw)
-        .with_context(|| format!("failed to parse GitHub delivery ledger {}", path.display()))?;
-    ledger.validate()?;
-    Ok(ledger)
+    parse_and_validate_ledger_json(&raw, &path.display().to_string())
 }
 
 fn write_ledger_atomically(path: &Path, ledger: &GitHubDeliveryLedger) -> Result<()> {
@@ -1560,6 +1613,51 @@ mod tests {
         assert!(child.wait()?.success(), "lock child failed");
         assert!(acquired.exists(), "child did not acquire released lock");
         assert!(directory.join(GITHUB_DELIVERY_LEDGER_LOCK_FILE).is_file());
+        Ok(())
+    }
+
+    #[test]
+    fn turso_ledger_persists_in_db_without_json_sidecar_and_supports_snapshot_reads() -> Result<()>
+    {
+        use crate::store::{FileStore, ResolvedStoreSettings, StoreBackendKind};
+
+        let root = temp_test_dir("github_delivery_turso_ledger");
+        fs::create_dir_all(&root)?;
+        let file_store = FileStore::for_root_with_settings(
+            root.clone(),
+            &ResolvedStoreSettings {
+                backend: StoreBackendKind::Turso,
+                path: None,
+            },
+        )?;
+        let ledger_store = GitHubDeliveryLedgerStore::for_store(&file_store);
+
+        let mut session = ledger_store.lock()?;
+        let op = create_operation("rec-1");
+        session.ledger_mut().prepare(op.clone())?;
+        session.ledger_mut().transition_to_in_flight(&op.id)?;
+        session.save()?;
+
+        assert!(
+            !file_store
+                .trueflow_dir()
+                .join(GITHUB_DELIVERY_LEDGER_FILE)
+                .exists(),
+            "TursoDB backend must not write a sidecar github_delivery.json file"
+        );
+
+        let snapshot = ledger_store.read_snapshot()?;
+        assert_eq!(snapshot.active_operations().len(), 1);
+        assert_eq!(
+            snapshot.active_operations()[0].status,
+            GitHubDeliveryIntentStatus::InFlight
+        );
+        drop(session);
+
+        let reloaded = ledger_store.lock()?;
+        assert_eq!(reloaded.ledger().active_operations().len(), 1);
+        assert_eq!(reloaded.ledger().active_operations()[0].id, op.id);
+        let _ = fs::remove_dir_all(&root);
         Ok(())
     }
 
