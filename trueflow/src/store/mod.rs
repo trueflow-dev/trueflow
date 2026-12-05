@@ -1,12 +1,12 @@
+mod jsonl;
+
 use anyhow::{Result, anyhow};
-use fs2::FileExt;
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
-use std::fs::{self, OpenOptions};
-use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
+use std::fs;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
@@ -16,6 +16,10 @@ use crate::hashing::BytesHash;
 use crate::path_utils;
 use crate::repo_path::RepoPath;
 use crate::vcs;
+
+use self::jsonl::JsonlStoreBackend;
+#[cfg(test)]
+use self::jsonl::parse_records_jsonl;
 
 const TRUEFLOW_DIR: &str = ".trueflow";
 const DB_FILE: &str = "reviews.jsonl";
@@ -1493,22 +1497,6 @@ where
     all_records
 }
 
-fn parse_records_jsonl(content: &str) -> Result<Vec<Record>> {
-    content
-        .lines()
-        .enumerate()
-        .filter(|(_, line)| !line.trim().is_empty())
-        .map(|(index, line)| {
-            serde_json::from_str(line).map_err(|error| {
-                anyhow!(
-                    "review history contains malformed record at line {}: {error}",
-                    index + 1
-                )
-            })
-        })
-        .collect()
-}
-
 pub trait ReviewStore {
     fn read_history(&self) -> Result<Vec<Record>>;
     fn append(&self, record: &Record) -> Result<()>;
@@ -1590,113 +1578,6 @@ fn is_usable_trueflow_store_dir(trueflow_dir: &Path) -> bool {
         .map(|entry| entry.file_name())
         .collect();
     names.as_slice() != [std::ffi::OsStr::new("cache")]
-}
-
-#[derive(Debug, Clone)]
-struct JsonlStoreBackend {
-    db_path: PathBuf,
-}
-
-impl JsonlStoreBackend {
-    fn new(db_path: PathBuf) -> Self {
-        Self { db_path }
-    }
-
-    fn read_history(&self) -> Result<Vec<Record>> {
-        let mut file = match fs::File::open(&self.db_path) {
-            Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(error) => return Err(error.into()),
-        };
-        file.lock_shared()?;
-
-        let mut content = String::new();
-        file.read_to_string(&mut content)?;
-
-        parse_records_jsonl(&content)
-    }
-
-    fn append(&self, record: &Record) -> Result<()> {
-        self.append_batch(std::slice::from_ref(record))
-    }
-
-    fn append_batch(&self, records: &[Record]) -> Result<()> {
-        if records.is_empty() {
-            return Ok(());
-        }
-        for record in records {
-            record.validate()?;
-        }
-        let mut file = OpenOptions::new()
-            .create(true)
-            .read(true)
-            .append(true)
-            .open(&self.db_path)?;
-        file.lock_exclusive()?;
-
-        let file_len = file.metadata()?.len();
-        if file_len > 0 {
-            file.seek(SeekFrom::End(-1))?;
-            let mut last_byte = [0];
-            file.read_exact(&mut last_byte)?;
-            if last_byte[0] != b'\n' {
-                file.write_all(b"\n")?;
-            }
-        }
-
-        let mut writer = BufWriter::new(file);
-        for record in records {
-            serde_json::to_writer(&mut writer, record)?;
-            writer.write_all(b"\n")?;
-        }
-        writer.flush()?;
-        Ok(())
-    }
-
-    fn rewrite_with<F, T>(&self, transform: F) -> Result<T>
-    where
-        F: FnOnce(Vec<Record>) -> Result<(Option<Vec<Record>>, T)>,
-    {
-        let mut file = match OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(&self.db_path)
-        {
-            Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                let (replacement, out) = transform(Vec::new())?;
-                if let Some(records) = replacement
-                    && !records.is_empty()
-                {
-                    if let Some(parent) = self.db_path.parent() {
-                        fs::create_dir_all(parent)?;
-                    }
-                    self.append_batch(&records)?;
-                }
-                return Ok(out);
-            }
-            Err(error) => return Err(error.into()),
-        };
-        file.lock_exclusive()?;
-
-        let mut content = String::new();
-        file.read_to_string(&mut content)?;
-        let current_records = parse_records_jsonl(&content)?;
-        let (replacement, out) = transform(current_records)?;
-        if let Some(records) = replacement {
-            let mut serialized = Vec::new();
-            for record in &records {
-                record.validate()?;
-                serde_json::to_writer(&mut serialized, record)?;
-                serialized.push(b'\n');
-            }
-            file.seek(SeekFrom::Start(0))?;
-            file.set_len(0)?;
-            file.write_all(&serialized)?;
-            file.flush()?;
-        }
-        Ok(out)
-    }
 }
 
 pub struct FileStore {
