@@ -6,6 +6,7 @@ use crate::analysis::Language;
 use crate::block::{Block, BlockKind, ByteSpan, ParentBlock};
 
 use anyhow::{Context, Result};
+use std::collections::HashMap;
 use tree_sitter::{Language as TsLanguage, Node};
 
 #[derive(Debug, Clone, Copy)]
@@ -34,6 +35,15 @@ fn parser_language(_content: &str) -> TsLanguage {
 }
 
 fn map_kind(node: Node<'_>, content: &str) -> BlockKind {
+    let mut memo = HashMap::new();
+    map_kind_with_memo(node, content, &mut memo)
+}
+
+fn map_kind_with_memo(
+    node: Node<'_>,
+    content: &str,
+    memo: &mut HashMap<usize, BlockKind>,
+) -> BlockKind {
     match node.kind() {
         "doctype" => BlockKind::Preamble,
         "text" | "raw_text" | "entity" => {
@@ -47,21 +57,115 @@ fn map_kind(node: Node<'_>, content: &str) -> BlockKind {
             }
         }
         "style_element" | "script_element" | "self_closing_tag" => BlockKind::Element,
-        "element" => classify_element(node, content),
+        "element" => classify_element_with_memo(node, content, memo),
         _ => BlockKind::Element,
     }
 }
 
-fn classify_element(node: Node<'_>, content: &str) -> BlockKind {
+fn is_generic_container_tag(tag_name: &str) -> bool {
+    matches!(tag_name, "div") || tag_name.contains('-')
+}
+
+fn classify_element_immediate(node: Node<'_>, content: &str) -> Option<BlockKind> {
     let Some(tag_name) = element_tag_name(node, content) else {
-        return BlockKind::Element;
+        return Some(BlockKind::Element);
     };
 
-    if is_structural_tag(tag_name) || should_promote_generic_container(node, content, tag_name) {
-        BlockKind::Section
-    } else {
-        BlockKind::Element
+    if is_structural_tag(tag_name) {
+        return Some(BlockKind::Section);
     }
+    if !is_generic_container_tag(tag_name) {
+        return Some(BlockKind::Element);
+    }
+
+    let line_span = node_line_span(node);
+    let mut child_elements = 0usize;
+    let mut has_generic_child = false;
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        if !matches!(child.kind(), "element" | "style_element" | "script_element") {
+            continue;
+        }
+        if !is_inline_like_child(child, content) {
+            child_elements += 1;
+            if child_elements >= 2 && line_span >= 8 {
+                return Some(BlockKind::Section);
+            }
+        }
+        if child.kind() == "element"
+            && let Some(child_tag) = element_tag_name(child, content)
+        {
+            if is_structural_tag(child_tag) {
+                return Some(BlockKind::Section);
+            }
+            if is_generic_container_tag(child_tag) {
+                has_generic_child = true;
+            }
+        }
+    }
+
+    if !has_generic_child {
+        return Some(BlockKind::Element);
+    }
+    None
+}
+
+fn classify_element_with_memo(
+    root: Node<'_>,
+    content: &str,
+    memo: &mut HashMap<usize, BlockKind>,
+) -> BlockKind {
+    if let Some(&cached) = memo.get(&root.id()) {
+        return cached;
+    }
+    if let Some(immediate) = classify_element_immediate(root, content) {
+        memo.insert(root.id(), immediate);
+        return immediate;
+    }
+
+    let mut stack: Vec<(Node<'_>, bool)> = vec![(root, false)];
+    while let Some((node, children_ready)) = stack.pop() {
+        if memo.contains_key(&node.id()) {
+            continue;
+        }
+        if !children_ready {
+            if let Some(immediate) = classify_element_immediate(node, content) {
+                memo.insert(node.id(), immediate);
+                continue;
+            }
+            stack.push((node, true));
+            let mut cursor = node.walk();
+            for child in node.named_children(&mut cursor) {
+                if child.kind() != "element" || memo.contains_key(&child.id()) {
+                    continue;
+                }
+                if let Some(child_kind) = classify_element_immediate(child, content) {
+                    memo.insert(child.id(), child_kind);
+                } else {
+                    stack.push((child, false));
+                }
+            }
+        } else {
+            let mut has_structural_child = false;
+            let mut cursor = node.walk();
+            for child in node.named_children(&mut cursor) {
+                if child.kind() == "element"
+                    && memo.get(&child.id()).copied() == Some(BlockKind::Section)
+                {
+                    has_structural_child = true;
+                    break;
+                }
+            }
+            let kind = if has_structural_child {
+                BlockKind::Section
+            } else {
+                BlockKind::Element
+            };
+            memo.insert(node.id(), kind);
+        }
+    }
+
+    memo.get(&root.id()).copied().unwrap_or(BlockKind::Element)
 }
 
 fn is_structural_tag(tag_name: &str) -> bool {
@@ -87,24 +191,6 @@ fn is_structural_tag(tag_name: &str) -> bool {
             | "figure"
             | "fieldset"
     )
-}
-
-fn should_promote_generic_container(node: Node<'_>, content: &str, tag_name: &str) -> bool {
-    if !matches!(tag_name, "div") && !tag_name.contains('-') {
-        return false;
-    }
-
-    let child_elements = immediate_element_children(node)
-        .into_iter()
-        .filter(|child| !is_inline_like_child(*child, content))
-        .count();
-    let structural_children = immediate_element_children(node)
-        .into_iter()
-        .filter(|child| matches!(classify_element(*child, content), BlockKind::Section))
-        .count();
-    let line_span = node_line_span(node, content);
-
-    structural_children > 0 || (child_elements >= 2 && line_span >= 8)
 }
 
 fn is_inline_like_child(node: Node<'_>, content: &str) -> bool {
@@ -138,6 +224,7 @@ fn collect_nested_blocks(node: Node<'_>, content: &str, _lang: Language) -> Vec<
 }
 
 fn collect_semantic_descendants(node: Node<'_>, content: &str, blocks: &mut Vec<NestedBlock>) {
+    let mut memo = HashMap::new();
     let mut pending = immediate_content_children(node);
     pending.reverse();
 
@@ -146,7 +233,7 @@ fn collect_semantic_descendants(node: Node<'_>, content: &str, blocks: &mut Vec<
             continue;
         }
 
-        let kind = map_kind(child, content);
+        let kind = map_kind_with_memo(child, content, &mut memo);
         if should_collect_nested_child(child, content, kind) {
             blocks.push(NestedBlock::without_complexity(
                 child.start_byte(),
@@ -210,26 +297,33 @@ fn find_primary_review_root(root: Node<'_>) -> Option<Node<'_>> {
 }
 
 fn collect_review_spans(node: Node<'_>, content: &str) -> Vec<SemanticSpan> {
-    let semantic_spans = immediate_content_children(node)
-        .into_iter()
-        .filter_map(|child| semantic_child_span(child, content))
+    let mut memo = HashMap::new();
+    let children = immediate_content_children(node);
+    let semantic_spans = children
+        .iter()
+        .copied()
+        .filter_map(|child| semantic_child_span(child, content, &mut memo))
         .collect::<Vec<_>>();
     if !semantic_spans.is_empty() {
         return semantic_spans;
     }
 
-    immediate_content_children(node)
+    children
         .into_iter()
-        .filter_map(|child| leaf_child_span(child, content))
+        .filter_map(|child| leaf_child_span(child, content, &mut memo))
         .collect()
 }
 
-fn semantic_child_span(node: Node<'_>, content: &str) -> Option<SemanticSpan> {
+fn semantic_child_span(
+    node: Node<'_>,
+    content: &str,
+    memo: &mut HashMap<usize, BlockKind>,
+) -> Option<SemanticSpan> {
     if !matches!(node.kind(), "element" | "style_element" | "script_element") {
         return None;
     }
 
-    let kind = map_kind(node, content);
+    let kind = map_kind_with_memo(node, content, memo);
     if !matches!(kind, BlockKind::Section | BlockKind::Element) {
         return None;
     }
@@ -245,7 +339,11 @@ fn semantic_child_span(node: Node<'_>, content: &str) -> Option<SemanticSpan> {
     }
 }
 
-fn leaf_child_span(node: Node<'_>, content: &str) -> Option<SemanticSpan> {
+fn leaf_child_span(
+    node: Node<'_>,
+    content: &str,
+    memo: &mut HashMap<usize, BlockKind>,
+) -> Option<SemanticSpan> {
     match node.kind() {
         "text" | "raw_text" | "entity" => node_text(node, content)
             .filter(|text| !text.trim().is_empty())
@@ -257,7 +355,7 @@ fn leaf_child_span(node: Node<'_>, content: &str) -> Option<SemanticSpan> {
         "element" | "style_element" | "script_element" => Some(SemanticSpan {
             start_byte: node.start_byte(),
             end_byte: node.end_byte(),
-            kind: map_kind(node, content),
+            kind: map_kind_with_memo(node, content, memo),
         }),
         _ => None,
     }
@@ -333,13 +431,6 @@ fn immediate_content_children(node: Node<'_>) -> Vec<Node<'_>> {
         .collect()
 }
 
-fn immediate_element_children(node: Node<'_>) -> Vec<Node<'_>> {
-    immediate_content_children(node)
-        .into_iter()
-        .filter(|child| matches!(child.kind(), "element" | "style_element" | "script_element"))
-        .collect()
-}
-
 fn element_tag_name<'a>(node: Node<'a>, content: &'a str) -> Option<&'a str> {
     match node.kind() {
         "element" | "style_element" | "script_element" => {
@@ -356,20 +447,69 @@ fn element_tag_name<'a>(node: Node<'a>, content: &'a str) -> Option<&'a str> {
 
 fn tag_name_from_tag_node<'a>(node: Node<'a>, content: &'a str) -> Option<&'a str> {
     let mut cursor = node.walk();
-    node.named_children(&mut cursor)
-        .find(|child| matches!(child.kind(), "tag_name" | "erroneous_end_tag_name"))?
-        .utf8_text(content.as_bytes())
-        .ok()
+    let tag_node = node
+        .named_children(&mut cursor)
+        .find(|child| matches!(child.kind(), "tag_name" | "erroneous_end_tag_name"))?;
+    content.get(tag_node.byte_range())
 }
 
 fn node_text<'a>(node: Node<'a>, content: &'a str) -> Option<&'a str> {
-    node.utf8_text(content.as_bytes()).ok()
+    content.get(node.byte_range())
 }
 
-fn node_line_span(node: Node<'_>, content: &str) -> usize {
-    content[node.start_byte()..node.end_byte()]
-        .chars()
-        .filter(|ch| *ch == '\n')
-        .count()
+fn node_line_span(node: Node<'_>) -> usize {
+    node.end_position()
+        .row
+        .saturating_sub(node.start_position().row)
         + 1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn deeply_nested_divs_classify_linearly_and_accurately() {
+        let depth = 350usize;
+        let mut non_promoting = String::new();
+        for _ in 0..depth {
+            non_promoting.push_str("<div>\n");
+        }
+        non_promoting.push_str("<span>leaf</span>\n");
+        for _ in 0..depth {
+            non_promoting.push_str("</div>\n");
+        }
+
+        let start = Instant::now();
+        let split = crate::block_splitter::split(&non_promoting, Language::Html);
+        let elapsed = start.elapsed();
+
+        assert!(
+            elapsed < Duration::from_millis(500),
+            "splitting {depth} nested divs took {elapsed:?}, expected linear-time < 500ms"
+        );
+        assert_eq!(split.blocks.len(), 1);
+        assert_eq!(split.blocks[0].kind, BlockKind::Element);
+
+        // Now wrap a structural <section> inside 350 divs: every ancestor div must promote.
+        let mut promoting = String::new();
+        for _ in 0..depth {
+            promoting.push_str("<div>\n");
+        }
+        promoting.push_str("<section><p>inner</p></section>\n");
+        for _ in 0..depth {
+            promoting.push_str("</div>\n");
+        }
+        let promoted = crate::block_splitter::split(&promoting, Language::Html);
+        assert_eq!(promoted.blocks[0].kind, BlockKind::Section);
+        assert_eq!(
+            promoted
+                .blocks
+                .iter()
+                .filter(|block| block.kind == BlockKind::Section)
+                .count(),
+            depth + 1
+        );
+    }
 }
