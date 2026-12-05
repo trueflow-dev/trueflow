@@ -882,6 +882,11 @@ pub fn load() -> Result<TrueflowConfig> {
     load_from_start_dir(&current_dir, home_dir.as_deref())
 }
 
+pub fn load_from_root(root: &Path) -> Result<TrueflowConfig> {
+    let home_dir = dirs::home_dir();
+    load_from_start_dir(root, home_dir.as_deref())
+}
+
 fn load_from_start_dir(start_dir: &Path, home_dir: Option<&Path>) -> Result<TrueflowConfig> {
     let paths = config_paths_for_start_dir(start_dir, home_dir);
     load_from_config_paths(&paths)

@@ -8,9 +8,7 @@ use clap::Args;
 
 use crate::context::TrueflowContext;
 use crate::repo_path::RepoPath;
-use crate::store::{
-    FileStore, Identity, Record, RepoRef, ReviewCheck, ReviewStore, ReviewTargetRef, Verdict,
-};
+use crate::store::{Identity, Record, RepoRef, ReviewCheck, ReviewStore, ReviewTargetRef, Verdict};
 use crate::targets::workdir_prefix_from_git_root;
 
 pub const DEFAULT_LOG_LIMIT: usize = 16;
@@ -71,18 +69,40 @@ pub struct LogSelection<'a> {
     pub total_matching: usize,
 }
 
-pub fn run(_context: &TrueflowContext, args: &LogArgs) -> Result<()> {
-    let store = FileStore::open_readonly()?;
-    let records = store.read_history()?;
-
+pub fn run(context: &TrueflowContext, args: &LogArgs) -> Result<()> {
+    let store = context.open_store_readonly()?;
     let resolved_path = resolve_filter_path(args.path.as_ref());
-    let query = LogQuery {
-        verdicts: args.verdict.clone(),
-        checks: args.check.clone(),
-        path: resolved_path,
-        limit: Some(LogLimit::from_flags(args.all, args.limit)),
+    let limit = LogLimit::from_flags(args.all, args.limit);
+    let sql_limit = match limit {
+        LogLimit::All => None,
+        LogLimit::Bounded(max_items) => Some(max_items),
     };
-    let selection = select_log_records(&records, &query);
+
+    let (owned_records, total_matching) = match store.query_log_filtered(
+        &args.verdict,
+        &args.check,
+        resolved_path.as_ref(),
+        sql_limit,
+    )? {
+        Some((records, total)) => (records, total),
+        None => {
+            let history = store.read_history()?;
+            let query = LogQuery {
+                verdicts: args.verdict.clone(),
+                checks: args.check.clone(),
+                path: resolved_path,
+                limit: Some(limit),
+            };
+            let selected = select_log_records(&history, &query);
+            let total = selected.total_matching;
+            let records = selected.records.into_iter().cloned().collect();
+            (records, total)
+        }
+    };
+    let selection = LogSelection {
+        records: owned_records.iter().collect(),
+        total_matching,
+    };
 
     let stdout = std::io::stdout();
     let mut writer = BufWriter::new(stdout.lock());

@@ -7,7 +7,7 @@ use serde::Serialize;
 
 use crate::context::TrueflowContext;
 use crate::feedback_export::{self, FeedbackCursorUpdateGuard};
-use crate::store::{CommitId, FileStore, Identity, Record, RepoRef, ReviewStore};
+use crate::store::{CommitId, FileStore, Identity, Record, ReviewStore};
 use crate::vcs;
 
 #[derive(Debug, Clone, Args)]
@@ -132,16 +132,7 @@ pub fn run(_context: &TrueflowContext, args: &ResetArgs) -> Result<()> {
 }
 
 pub fn record_effective_revision(record: &Record) -> Option<&CommitId> {
-    if let Some(deletion) = &record.declaration_deletion {
-        return Some(&deletion.head_revision);
-    }
-    if let Some(deletion) = &record.block_deletion {
-        return Some(&deletion.head_revision);
-    }
-    match &record.repo_ref {
-        RepoRef::Vcs { revision, .. } => Some(revision),
-        RepoRef::Unknown => None,
-    }
+    record.effective_revision()
 }
 
 pub fn record_matches_reset_scope(
@@ -200,7 +191,7 @@ mod tests {
     use super::*;
     use crate::hashing::TreeHash;
     use crate::store::{
-        BlockDeletion, BlockState, ReviewCheck, ReviewTargetRef, VcsSystem, Verdict,
+        BlockDeletion, BlockState, RepoRef, ReviewCheck, ReviewTargetRef, VcsSystem, Verdict,
     };
 
     fn sample_record(id: &str, email: &str, rev: &str) -> Record {

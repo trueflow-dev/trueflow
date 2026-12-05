@@ -2,9 +2,10 @@ use anyhow::{Result, anyhow};
 use fs2::FileExt;
 use std::fs::{self, OpenOptions};
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
-use super::Record;
+use super::{Record, StoreFingerprint};
 
 pub(super) fn parse_records_jsonl(content: &str) -> Result<Vec<Record>> {
     content
@@ -30,6 +31,29 @@ pub(super) struct JsonlStoreBackend {
 impl JsonlStoreBackend {
     pub(super) fn new(db_path: PathBuf) -> Self {
         Self { db_path }
+    }
+
+    pub(super) fn db_path(&self) -> &Path {
+        &self.db_path
+    }
+
+    pub(super) fn review_database_fingerprint(&self) -> StoreFingerprint {
+        let Ok(metadata) = fs::metadata(&self.db_path) else {
+            return StoreFingerprint::Jsonl {
+                size_bytes: 0,
+                modified_unix_ms: 0,
+            };
+        };
+        let modified_unix_ms = metadata
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+            .and_then(|duration| u64::try_from(duration.as_millis()).ok())
+            .unwrap_or_default();
+        StoreFingerprint::Jsonl {
+            size_bytes: metadata.len(),
+            modified_unix_ms,
+        }
     }
 
     pub(super) fn read_history(&self) -> Result<Vec<Record>> {

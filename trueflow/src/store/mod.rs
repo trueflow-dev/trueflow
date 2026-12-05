@@ -1,4 +1,5 @@
 mod jsonl;
+pub(crate) mod turso;
 
 use anyhow::{Result, anyhow};
 use schemars::JsonSchema;
@@ -20,6 +21,7 @@ use crate::vcs;
 use self::jsonl::JsonlStoreBackend;
 #[cfg(test)]
 use self::jsonl::parse_records_jsonl;
+use self::turso::TursoStoreBackend;
 
 const TRUEFLOW_DIR: &str = ".trueflow";
 const JSONL_DB_FILE: &str = "reviews.jsonl";
@@ -934,6 +936,21 @@ impl Record {
         }
     }
 
+    /// The revision that owns this record for scoping/reset purposes: deletion reviews bind
+    /// to their comparison head revision, while ordinary reviews bind to `repo_ref`.
+    pub fn effective_revision(&self) -> Option<&CommitId> {
+        if let Some(deletion) = &self.declaration_deletion {
+            return Some(&deletion.head_revision);
+        }
+        if let Some(deletion) = &self.block_deletion {
+            return Some(&deletion.head_revision);
+        }
+        match &self.repo_ref {
+            RepoRef::Vcs { revision, .. } => Some(revision),
+            RepoRef::Unknown => None,
+        }
+    }
+
     pub fn validate(&self) -> Result<()> {
         if !matches!(self.version, 2..=5) {
             return Err(anyhow!(
@@ -1748,41 +1765,197 @@ fn is_usable_trueflow_store_dir(trueflow_dir: &Path) -> bool {
     true
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum StoreFingerprint {
+    Turso {
+        generation: u64,
+        record_count: u64,
+        max_seq: i64,
+    },
+    Jsonl {
+        size_bytes: u64,
+        modified_unix_ms: u64,
+    },
+}
+
+impl StoreFingerprint {
+    pub fn canonical_key(&self) -> String {
+        match self {
+            Self::Turso {
+                generation,
+                record_count,
+                max_seq,
+            } => format!("turso:{generation}:{record_count}:{max_seq}"),
+            Self::Jsonl {
+                size_bytes,
+                modified_unix_ms,
+            } => format!("jsonl:{size_bytes}:{modified_unix_ms}"),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+enum StoreBackend {
+    Turso(TursoStoreBackend),
+    Jsonl(JsonlStoreBackend),
+}
+
+impl StoreBackend {
+    fn backend_kind(&self) -> StoreBackendKind {
+        match self {
+            Self::Turso(_) => StoreBackendKind::Turso,
+            Self::Jsonl(_) => StoreBackendKind::Jsonl,
+        }
+    }
+
+    fn db_path(&self) -> &Path {
+        match self {
+            Self::Turso(backend) => backend.db_path(),
+            Self::Jsonl(backend) => backend.db_path(),
+        }
+    }
+
+    fn read_history(&self) -> Result<Vec<Record>> {
+        match self {
+            Self::Turso(backend) => backend.read_history(),
+            Self::Jsonl(backend) => backend.read_history(),
+        }
+    }
+
+    fn append(&self, record: &Record) -> Result<()> {
+        match self {
+            Self::Turso(backend) => backend.append(record),
+            Self::Jsonl(backend) => backend.append(record),
+        }
+    }
+
+    fn append_batch(&self, records: &[Record]) -> Result<()> {
+        match self {
+            Self::Turso(backend) => backend.append_batch(records),
+            Self::Jsonl(backend) => backend.append_batch(records),
+        }
+    }
+
+    fn rewrite_with<F, T>(&self, transform: F) -> Result<T>
+    where
+        F: FnOnce(Vec<Record>) -> Result<(Option<Vec<Record>>, T)>,
+    {
+        match self {
+            Self::Turso(backend) => backend.rewrite_with(transform),
+            Self::Jsonl(backend) => backend.rewrite_with(transform),
+        }
+    }
+
+    fn review_database_fingerprint(&self) -> Result<StoreFingerprint> {
+        match self {
+            Self::Turso(backend) => backend.review_database_fingerprint(),
+            Self::Jsonl(backend) => Ok(backend.review_database_fingerprint()),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
 pub struct FileStore {
     location: StoreLocation,
-    backend: JsonlStoreBackend,
+    backend: StoreBackend,
 }
 
 impl FileStore {
     pub fn new() -> Result<Self> {
-        let location = StoreLocation::discover()?;
-        Self::from_location(location)
+        Self::open_with_overrides(&StoreOverrides::default())
     }
 
     pub fn open_readonly() -> Result<Self> {
+        Self::open_readonly_with_overrides(&StoreOverrides::default())
+    }
+
+    pub fn open_with_overrides(overrides: &StoreOverrides) -> Result<Self> {
+        let location = StoreLocation::discover()?;
+        let config = crate::config::load().unwrap_or_default();
+        let settings = ResolvedStoreSettings::resolve(overrides, &config.store)?;
+        Self::from_location_and_settings(location, &settings)
+    }
+
+    pub fn open_readonly_with_overrides(overrides: &StoreOverrides) -> Result<Self> {
         let location = StoreLocation::discover_readonly()?;
-        Self::from_location(location)
+        let config = crate::config::load().unwrap_or_default();
+        let settings = ResolvedStoreSettings::resolve(overrides, &config.store)?;
+        Self::from_location_and_settings(location, &settings)
     }
 
     pub fn for_root(root_path: impl Into<PathBuf>) -> Result<Self> {
-        let location = StoreLocation {
-            root_path: root_path.into(),
-        };
-        location.ensure_trueflow_dir()?;
-        Self::from_location(location)
+        let root_path = root_path.into();
+        let config = crate::config::load_from_root(&root_path).unwrap_or_default();
+        let settings = ResolvedStoreSettings::resolve(&StoreOverrides::default(), &config.store)?;
+        Self::for_root_with_settings(root_path, &settings)
     }
 
-    fn from_location(location: StoreLocation) -> Result<Self> {
-        let backend = JsonlStoreBackend::new(location.db_path());
+    pub fn for_root_with_overrides(
+        root_path: impl Into<PathBuf>,
+        overrides: &StoreOverrides,
+    ) -> Result<Self> {
+        let root_path = root_path.into();
+        let config = crate::config::load_from_root(&root_path).unwrap_or_default();
+        let settings = ResolvedStoreSettings::resolve(overrides, &config.store)?;
+        Self::for_root_with_settings(root_path, &settings)
+    }
+
+    pub fn for_root_with_settings(
+        root_path: impl Into<PathBuf>,
+        settings: &ResolvedStoreSettings,
+    ) -> Result<Self> {
+        let location = StoreLocation::from_root(root_path);
+        location.ensure_trueflow_dir()?;
+        Self::from_location_and_settings(location, settings)
+    }
+
+    pub fn open_readonly_for_root_with_settings(
+        root_path: impl Into<PathBuf>,
+        settings: &ResolvedStoreSettings,
+    ) -> Result<Self> {
+        let location = StoreLocation::from_root(root_path);
+        Self::from_location_and_settings(location, settings)
+    }
+
+    fn from_location_and_settings(
+        location: StoreLocation,
+        settings: &ResolvedStoreSettings,
+    ) -> Result<Self> {
+        let db_path = location.resolve_db_path(settings)?;
+        let backend = match settings.backend {
+            StoreBackendKind::Turso => StoreBackend::Turso(TursoStoreBackend::new(db_path)),
+            StoreBackendKind::Jsonl => StoreBackend::Jsonl(JsonlStoreBackend::new(db_path)),
+        };
         Ok(Self { location, backend })
     }
 
+    pub fn backend_kind(&self) -> StoreBackendKind {
+        self.backend.backend_kind()
+    }
+
     pub fn db_path(&self) -> PathBuf {
-        self.location.db_path()
+        self.backend.db_path().to_path_buf()
+    }
+
+    pub fn root_path(&self) -> &Path {
+        self.location.root_path()
     }
 
     pub fn trueflow_dir(&self) -> PathBuf {
         self.location.trueflow_dir()
+    }
+
+    pub fn review_database_fingerprint(&self) -> Result<StoreFingerprint> {
+        self.backend.review_database_fingerprint()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn turso_backend(&self) -> Option<&TursoStoreBackend> {
+        match &self.backend {
+            StoreBackend::Turso(backend) => Some(backend),
+            StoreBackend::Jsonl(_) => None,
+        }
     }
 
     pub fn rewrite_history_with<F, T>(&self, transform: F) -> Result<T>
@@ -1790,6 +1963,21 @@ impl FileStore {
         F: FnOnce(Vec<Record>) -> Result<(Option<Vec<Record>>, T)>,
     {
         self.backend.rewrite_with(transform)
+    }
+
+    pub(crate) fn query_log_filtered(
+        &self,
+        verdicts: &[Verdict],
+        checks: &[ReviewCheck],
+        path_filter: Option<&RepoPath>,
+        limit: Option<usize>,
+    ) -> Result<Option<(Vec<Record>, usize)>> {
+        match &self.backend {
+            StoreBackend::Turso(backend) => backend
+                .query_log_filtered(verdicts, checks, path_filter, limit)
+                .map(Some),
+            StoreBackend::Jsonl(_) => Ok(None),
+        }
     }
 }
 
@@ -2236,5 +2424,539 @@ mod tests {
             with_turso.join(".trueflow/reviews.jsonl")
         );
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn turso_store_read_only_missing_db_returns_empty_without_creating_files() {
+        let root = std::env::temp_dir().join(format!(
+            "trueflow_turso_readonly_empty_{}",
+            uuid::Uuid::new_v4()
+        ));
+        fs::create_dir_all(&root).unwrap_or_else(|error| panic!("create root: {error}"));
+        let store = FileStore::open_readonly_for_root_with_settings(
+            root.clone(),
+            &ResolvedStoreSettings {
+                backend: StoreBackendKind::Turso,
+                path: None,
+            },
+        )
+        .unwrap_or_else(|error| panic!("open readonly store: {error}"));
+
+        let history = store
+            .read_history()
+            .unwrap_or_else(|error| panic!("read history: {error}"));
+        assert!(history.is_empty());
+        assert!(!root.join(".trueflow").exists());
+        assert!(!store.db_path().exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn turso_store_round_trips_rich_records_and_preserves_jcs_signing_payload() {
+        let root =
+            std::env::temp_dir().join(format!("trueflow_turso_roundtrip_{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap_or_else(|error| panic!("create root: {error}"));
+        let store = FileStore::for_root_with_settings(
+            root.clone(),
+            &ResolvedStoreSettings {
+                backend: StoreBackendKind::Turso,
+                path: None,
+            },
+        )
+        .unwrap_or_else(|error| panic!("open turso store: {error}"));
+
+        let hash_hex = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        let content_hash = BytesHash::from_bytes(b"pub fn demo() {}\n");
+        let proj_hash = DeclarationProjectionHash::new(hash_hex);
+        let rev = CommitId::new("1111111111111111111111111111111111111111")
+            .unwrap_or_else(|error| panic!("rev: {error}"));
+        let del_rev = CommitId::new("2222222222222222222222222222222222222222")
+            .unwrap_or_else(|error| panic!("del rev: {error}"));
+
+        let mut block_rec = record(
+            "rec-block",
+            ReviewTargetRef::Block {
+                hash: TreeHash::parse(hash_hex).unwrap_or_else(|error| panic!("hash: {error}")),
+            },
+            "review",
+            Verdict::Comment,
+            100,
+        );
+        block_rec.note = Some("line 1\nline 2".to_string());
+        block_rec.comment_scope = Some(CommentScope {
+            start_line: 2,
+            end_line: 5,
+        });
+        block_rec.comment_context = Some("fn demo()".to_string());
+        block_rec.comment_anchor = Some(CommentAnchor::Diff(DiffCommentAnchor {
+            revision: rev,
+            path: RepoPath::new("src/lib.rs").unwrap_or_else(|error| panic!("path: {error}")),
+            rows: vec![
+                DiffCommentAnchorRow {
+                    kind: CommentAnchorDiffLineKind::Removed,
+                    old_line: Some(1),
+                    new_line: None,
+                },
+                DiffCommentAnchorRow {
+                    kind: CommentAnchorDiffLineKind::Added,
+                    old_line: None,
+                    new_line: Some(1),
+                },
+            ],
+        }));
+        block_rec.block_deletion = Some(BlockDeletion {
+            head_revision: del_rev.clone(),
+        });
+        block_rec.tags = Some(vec!["security".to_string(), "urgent".to_string()]);
+        block_rec.attestations = Some(vec![Attestation {
+            kind: AttestationKind::Pgp,
+            canonicalization: Canonicalization::JcsV1,
+            signature: "-----BEGIN PGP SIGNATURE-----\nabc\n-----END PGP SIGNATURE-----"
+                .to_string(),
+            public_key:
+                "-----BEGIN PGP PUBLIC KEY BLOCK-----\nxyz\n-----END PGP PUBLIC KEY BLOCK-----"
+                    .to_string(),
+        }]);
+
+        let snapshot = ReviewedDeclarationSnapshot {
+            snapshot_id: "git:11111111".to_string(),
+            content_hash,
+        };
+        let mut decl_rec = Record::new(
+            ReviewTargetRef::Declaration {
+                hash: proj_hash.clone(),
+            },
+            ReviewCheck::declaration(),
+            Verdict::Comment,
+            Identity::Email {
+                email: "alice@example.com".to_string(),
+            },
+            RepoRef::Unknown,
+            BlockState::Unknown,
+        );
+        decl_rec.id = "rec-decl".to_string();
+        decl_rec.timestamp = 100;
+        decl_rec.note = Some("declaration note".to_string());
+        decl_rec.declaration_locator = Some(DeclarationRecordLocator {
+            path: RepoPath::new("src/api.rs").unwrap_or_else(|error| panic!("path: {error}")),
+            declaration_key: DeclarationKey::new("fn:demo"),
+            source_ordinal: 0,
+            source_span: 0..17,
+            reviewed_snapshot: snapshot.clone(),
+            projection_hash: proj_hash.clone(),
+        });
+        decl_rec.declaration_deletion = Some(DeclarationDeletion {
+            head_revision: del_rev,
+        });
+        decl_rec.comment_anchor = Some(CommentAnchor::Declaration(DeclarationCommentAnchor {
+            reviewed_snapshot: snapshot,
+            projection_hash: proj_hash,
+            source_len_bytes: 17,
+            ranges: vec![DeclarationAnchorRange {
+                start_byte: 0,
+                end_byte: 11,
+                exact_text: "pub fn demo".to_string(),
+            }],
+        }));
+        decl_rec.tags = Some(Vec::new());
+
+        let expected_payloads = [
+            block_rec
+                .signing_payload()
+                .unwrap_or_else(|error| panic!("block payload: {error}")),
+            decl_rec
+                .signing_payload()
+                .unwrap_or_else(|error| panic!("decl payload: {error}")),
+        ];
+
+        store
+            .append_batch(&[block_rec.clone(), decl_rec])
+            .unwrap_or_else(|error| panic!("append_batch: {error}"));
+        assert!(root.join(".trueflow/cache/trueflow.db").is_file());
+        assert!(!root.join(".trueflow/reviews.jsonl").exists());
+
+        let loaded = store
+            .read_history()
+            .unwrap_or_else(|error| panic!("read_history: {error}"));
+        assert_eq!(loaded.len(), 2);
+        assert_eq!(loaded[0].id, "rec-block");
+        assert_eq!(loaded[1].id, "rec-decl");
+        assert_eq!(
+            loaded[0].tags,
+            Some(vec!["security".to_string(), "urgent".to_string()])
+        );
+        assert_eq!(loaded[1].tags, Some(Vec::new()));
+        assert_eq!(
+            loaded[0]
+                .signing_payload()
+                .unwrap_or_else(|error| panic!("loaded block payload: {error}")),
+            expected_payloads[0]
+        );
+        assert_eq!(
+            loaded[1]
+                .signing_payload()
+                .unwrap_or_else(|error| panic!("loaded decl payload: {error}")),
+            expected_payloads[1]
+        );
+        assert_eq!(loaded[0].attestations, block_rec.attestations);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn turso_store_append_batch_rolls_back_on_duplicate_id() {
+        let root = std::env::temp_dir().join(format!(
+            "trueflow_turso_batch_atomicity_{}",
+            uuid::Uuid::new_v4()
+        ));
+        fs::create_dir_all(&root).unwrap_or_else(|error| panic!("create root: {error}"));
+        let store = FileStore::for_root_with_settings(
+            root.clone(),
+            &ResolvedStoreSettings {
+                backend: StoreBackendKind::Turso,
+                path: None,
+            },
+        )
+        .unwrap_or_else(|error| panic!("open turso store: {error}"));
+
+        let first = record(
+            "dup-id",
+            ReviewTargetRef::Block {
+                hash: TreeHash::new("h1"),
+            },
+            "review",
+            Verdict::Approved,
+            10,
+        );
+        let second = record(
+            "dup-id",
+            ReviewTargetRef::Block {
+                hash: TreeHash::new("h2"),
+            },
+            "review",
+            Verdict::Rejected,
+            11,
+        );
+
+        let err = store.append_batch(&[first, second]).unwrap_err();
+        let full_err = format!("{err:#}").to_ascii_lowercase();
+        assert!(
+            full_err.contains("unique") || full_err.contains("constraint"),
+            "expected unique constraint error, got: {err:#}"
+        );
+        assert!(
+            store
+                .read_history()
+                .unwrap_or_else(|error| panic!("read history: {error}"))
+                .is_empty(),
+            "failed batch must roll back cleanly"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn turso_store_rewrite_increments_fingerprint_and_supports_concurrent_threads() {
+        let root = std::env::temp_dir().join(format!(
+            "trueflow_turso_concurrency_{}",
+            uuid::Uuid::new_v4()
+        ));
+        fs::create_dir_all(&root).unwrap_or_else(|error| panic!("create root: {error}"));
+        let settings = ResolvedStoreSettings {
+            backend: StoreBackendKind::Turso,
+            path: None,
+        };
+        let store = FileStore::for_root_with_settings(root.clone(), &settings)
+            .unwrap_or_else(|error| panic!("open turso store: {error}"));
+
+        let fp0 = store
+            .review_database_fingerprint()
+            .unwrap_or_else(|error| panic!("fp0: {error}"));
+        std::thread::scope(|scope| {
+            for worker in 0..4_u32 {
+                let root = root.clone();
+                let settings = settings.clone();
+                scope.spawn(move || {
+                    let thread_store = FileStore::for_root_with_settings(root, &settings)
+                        .unwrap_or_else(|error| panic!("thread store: {error}"));
+                    for item in 0..5_u32 {
+                        let rec = record(
+                            &format!("w{worker}-{item}"),
+                            ReviewTargetRef::Block {
+                                hash: TreeHash::new(format!("hash-{worker}-{item}")),
+                            },
+                            "review",
+                            Verdict::Approved,
+                            i64::from(worker * 10 + item),
+                        );
+                        thread_store
+                            .append(&rec)
+                            .unwrap_or_else(|error| panic!("thread append: {error}"));
+                    }
+                });
+            }
+        });
+
+        let history = store
+            .read_history()
+            .unwrap_or_else(|error| panic!("read history: {error}"));
+        assert_eq!(history.len(), 20);
+        let fp1 = store
+            .review_database_fingerprint()
+            .unwrap_or_else(|error| panic!("fp1: {error}"));
+        assert_ne!(fp0, fp1);
+
+        let kept = store
+            .rewrite_history_with(|records| {
+                let next: Vec<_> = records
+                    .into_iter()
+                    .filter(|rec| rec.id.starts_with("w0-"))
+                    .collect();
+                let count = next.len();
+                Ok((Some(next), count))
+            })
+            .unwrap_or_else(|error| panic!("rewrite: {error}"));
+        assert_eq!(kept, 5);
+        assert_eq!(
+            store
+                .read_history()
+                .unwrap_or_else(|error| panic!("read after rewrite: {error}"))
+                .len(),
+            5
+        );
+        let fp2 = store
+            .review_database_fingerprint()
+            .unwrap_or_else(|error| panic!("fp2: {error}"));
+        assert_ne!(fp1, fp2);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn turso_store_fails_closed_on_corrupted_file_and_unknown_schema_version() {
+        let root =
+            std::env::temp_dir().join(format!("trueflow_turso_corrupt_{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(root.join(".trueflow/cache"))
+            .unwrap_or_else(|error| panic!("create cache dir: {error}"));
+        let settings = ResolvedStoreSettings {
+            backend: StoreBackendKind::Turso,
+            path: None,
+        };
+        let store = FileStore::for_root_with_settings(root.clone(), &settings)
+            .unwrap_or_else(|error| panic!("open store: {error}"));
+        fs::write(store.db_path(), b"definitely not a sqlite database file")
+            .unwrap_or_else(|error| panic!("write corrupt bytes: {error}"));
+
+        assert!(
+            store.read_history().is_err(),
+            "corrupted database bytes must fail closed"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn turso_store_fails_closed_on_incompatible_schema_and_tampered_row() {
+        let root = std::env::temp_dir().join(format!(
+            "trueflow_turso_schema_and_row_tamper_{}",
+            uuid::Uuid::new_v4()
+        ));
+        fs::create_dir_all(&root).unwrap_or_else(|error| panic!("create root: {error}"));
+        let settings = ResolvedStoreSettings {
+            backend: StoreBackendKind::Turso,
+            path: None,
+        };
+        let store = FileStore::for_root_with_settings(root.clone(), &settings)
+            .unwrap_or_else(|error| panic!("open store: {error}"));
+        store
+            .append(&record(
+                "r1",
+                ReviewTargetRef::Block {
+                    hash: TreeHash::new("h1"),
+                },
+                "review",
+                Verdict::Approved,
+                10,
+            ))
+            .unwrap_or_else(|error| panic!("append: {error}"));
+
+        let backend = store
+            .turso_backend()
+            .unwrap_or_else(|| panic!("expected turso backend"));
+        backend
+            .with_write(|conn| async move {
+                conn.execute(
+                    "UPDATE review_records SET comment_scope_start_line = 3 WHERE id = 'r1'",
+                    (),
+                )
+                .await?;
+                Ok(())
+            })
+            .unwrap_or_else(|error| panic!("tamper row: {error}"));
+        let row_err = store.read_history().unwrap_err();
+        assert!(
+            row_err.to_string().contains("malformed record at seq"),
+            "unexpected row tamper error: {row_err:#}"
+        );
+
+        backend
+            .with_write(|conn| async move {
+                conn.execute(
+                    "UPDATE review_records SET comment_scope_start_line = NULL WHERE id = 'r1'",
+                    (),
+                )
+                .await?;
+                conn.execute(
+                    "UPDATE schema_meta SET value = '99' WHERE key = 'schema_version'",
+                    (),
+                )
+                .await?;
+                Ok(())
+            })
+            .unwrap_or_else(|error| panic!("bump schema version: {error}"));
+        let schema_err = store.read_history().unwrap_err();
+        assert!(
+            schema_err
+                .to_string()
+                .contains("unsupported TursoDB schema version 99"),
+            "unexpected schema error: {schema_err:#}"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn turso_store_query_log_filters_and_escapes_path_boundaries() {
+        let root =
+            std::env::temp_dir().join(format!("trueflow_turso_log_query_{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap_or_else(|error| panic!("create root: {error}"));
+        let store = FileStore::for_root_with_settings(
+            root.clone(),
+            &ResolvedStoreSettings {
+                backend: StoreBackendKind::Turso,
+                path: None,
+            },
+        )
+        .unwrap_or_else(|error| panic!("open store: {error}"));
+
+        let mut r1 = record(
+            "r1",
+            ReviewTargetRef::Block {
+                hash: TreeHash::new("h1"),
+            },
+            "review",
+            Verdict::Approved,
+            10,
+        );
+        r1.path_hint =
+            Some(RepoPath::new("src_a/lib.rs").unwrap_or_else(|error| panic!("path: {error}")));
+        let mut r2 = record(
+            "r2",
+            ReviewTargetRef::Block {
+                hash: TreeHash::new("h2"),
+            },
+            "security",
+            Verdict::Comment,
+            10,
+        );
+        r2.path_hint =
+            Some(RepoPath::new("src_a/sub/mod.rs").unwrap_or_else(|error| panic!("path: {error}")));
+        r2.note = Some("check".to_string());
+        let mut r3 = record(
+            "r3",
+            ReviewTargetRef::Block {
+                hash: TreeHash::new("h3"),
+            },
+            "security",
+            Verdict::Comment,
+            10,
+        );
+        r3.path_hint =
+            Some(RepoPath::new("srcXa/lib.rs").unwrap_or_else(|error| panic!("path: {error}")));
+        r3.note = Some("wildcard underscore must not match X".to_string());
+        let mut r4 = record(
+            "r4",
+            ReviewTargetRef::Block {
+                hash: TreeHash::new("h4"),
+            },
+            "security",
+            Verdict::Comment,
+            11,
+        );
+        r4.path_hint = Some(
+            RepoPath::new("src_a_extra/lib.rs").unwrap_or_else(|error| panic!("path: {error}")),
+        );
+        r4.note = Some("segment boundary".to_string());
+
+        store
+            .append_batch(&[r1, r2, r3, r4])
+            .unwrap_or_else(|error| panic!("append_batch: {error}"));
+
+        let src_a = RepoPath::new("src_a").unwrap_or_else(|error| panic!("path: {error}"));
+        let (rows, total) = store
+            .query_log_filtered(&[], &[], Some(&src_a), Some(1))
+            .unwrap_or_else(|error| panic!("query_log_filtered: {error}"))
+            .unwrap_or_else(|| panic!("expected turso query result"));
+        assert_eq!(
+            total, 2,
+            "must match only src_a/*, not srcXa/* or src_a_extra/*"
+        );
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, "r2", "equal timestamp tie-breaks by latest seq");
+
+        let (sec_rows, sec_total) = store
+            .query_log_filtered(
+                &[Verdict::Comment],
+                &[ReviewCheck::new("security").unwrap_or_else(|error| panic!("check: {error}"))],
+                Some(&src_a),
+                None,
+            )
+            .unwrap_or_else(|error| panic!("query_log_filtered: {error}"))
+            .unwrap_or_else(|| panic!("expected turso query result"));
+        assert_eq!(sec_total, 1);
+        assert_eq!(sec_rows[0].id, "r2");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn file_store_respects_jsonl_backend_selection() {
+        let root =
+            std::env::temp_dir().join(format!("trueflow_jsonl_adapter_{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap_or_else(|error| panic!("create root: {error}"));
+        let store = FileStore::for_root_with_settings(
+            root.clone(),
+            &ResolvedStoreSettings {
+                backend: StoreBackendKind::Jsonl,
+                path: None,
+            },
+        )
+        .unwrap_or_else(|error| panic!("open jsonl store: {error}"));
+        assert_eq!(store.backend_kind(), StoreBackendKind::Jsonl);
+        assert_eq!(store.db_path(), root.join(".trueflow/reviews.jsonl"));
+
+        store
+            .append(&record(
+                "j1",
+                ReviewTargetRef::Block {
+                    hash: TreeHash::new("h1"),
+                },
+                "review",
+                Verdict::Approved,
+                42,
+            ))
+            .unwrap_or_else(|error| panic!("append jsonl: {error}"));
+        assert!(root.join(".trueflow/reviews.jsonl").is_file());
+        assert!(!root.join(".trueflow/cache/trueflow.db").exists());
+        assert_eq!(
+            store
+                .read_history()
+                .unwrap_or_else(|error| panic!("read jsonl: {error}"))
+                .len(),
+            1
+        );
+
+        let _ = fs::remove_dir_all(&root);
     }
 }
