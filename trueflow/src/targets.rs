@@ -185,44 +185,117 @@ pub enum ReviewContentSource {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScopedPathSelection {
+    files: HashSet<RepoPath>,
+    dirs: Vec<RepoPath>,
+    changed: Option<HashSet<ChangedPath>>,
+    eligible_changed_locations: Option<HashSet<RepoPath>>,
+}
+
+impl ScopedPathSelection {
+    pub fn new(
+        files: HashSet<RepoPath>,
+        dirs: Vec<RepoPath>,
+        changed: Option<HashSet<ChangedPath>>,
+    ) -> Self {
+        let eligible_changed_locations = changed.as_ref().map(|changed_paths| {
+            let has_explicit_filter = !files.is_empty() || !dirs.is_empty();
+            changed_paths
+                .iter()
+                .filter(|changed_path| {
+                    !has_explicit_filter
+                        || path_matches_explicit_selection(
+                            &files,
+                            &dirs,
+                            &changed_path.source_location,
+                        )
+                        || path_matches_explicit_selection(&files, &dirs, &changed_path.location)
+                })
+                .map(|changed_path| changed_path.location.clone())
+                .collect()
+        });
+        Self {
+            files,
+            dirs,
+            changed,
+            eligible_changed_locations,
+        }
+    }
+
+    pub fn files(&self) -> &HashSet<RepoPath> {
+        &self.files
+    }
+
+    pub fn dirs(&self) -> &[RepoPath] {
+        &self.dirs
+    }
+
+    pub fn changed(&self) -> Option<&HashSet<ChangedPath>> {
+        self.changed.as_ref()
+    }
+
+    pub fn eligible_changed_locations(&self) -> Option<&HashSet<RepoPath>> {
+        self.eligible_changed_locations.as_ref()
+    }
+
+    pub fn includes(&self, file_path: &RepoPath) -> bool {
+        match &self.eligible_changed_locations {
+            Some(eligible_locations) => eligible_locations.contains(file_path),
+            None => {
+                self.files.is_empty() && self.dirs.is_empty()
+                    || path_matches_explicit_selection(&self.files, &self.dirs, file_path)
+            }
+        }
+    }
+
+    pub fn includes_changed_pair(&self, changed_path: &ChangedPath) -> bool {
+        let explicitly_selected = self.files.is_empty() && self.dirs.is_empty()
+            || path_matches_explicit_selection(
+                &self.files,
+                &self.dirs,
+                &changed_path.source_location,
+            )
+            || path_matches_explicit_selection(&self.files, &self.dirs, &changed_path.location);
+        explicitly_selected
+            && self
+                .changed
+                .as_ref()
+                .is_none_or(|selected| selected.contains(changed_path))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReviewPathSelection {
     All,
     Empty,
     /// Explicit files plus one or more directory prefixes. A changed pair is
     /// eligible when its destination is requested and either endpoint matches
     /// the explicit scope; callers still receive only the destination.
-    Scoped {
-        files: HashSet<RepoPath>,
-        dirs: Vec<RepoPath>,
-        changed: Option<HashSet<ChangedPath>>,
-    },
+    Scoped(ScopedPathSelection),
 }
 
 impl ReviewPathSelection {
+    pub fn scoped(
+        files: HashSet<RepoPath>,
+        dirs: Vec<RepoPath>,
+        changed: Option<HashSet<ChangedPath>>,
+    ) -> Self {
+        Self::Scoped(ScopedPathSelection::new(files, dirs, changed))
+    }
+
     pub fn includes(&self, file_path: &RepoPath) -> bool {
         match self {
             Self::All => true,
             Self::Empty => false,
-            Self::Scoped {
-                files,
-                dirs,
-                changed,
-            } => match changed {
-                Some(changed_paths) => changed_paths.iter().any(|changed_path| {
-                    changed_path.location == *file_path
-                        && (files.is_empty() && dirs.is_empty()
-                            || path_matches_explicit_selection(
-                                files,
-                                dirs,
-                                &changed_path.source_location,
-                            )
-                            || path_matches_explicit_selection(files, dirs, &changed_path.location))
-                }),
-                None => {
-                    files.is_empty() && dirs.is_empty()
-                        || path_matches_explicit_selection(files, dirs, file_path)
-                }
-            },
+            Self::Scoped(scoped) => scoped.includes(file_path),
+        }
+    }
+
+    pub fn includes_changed_pair(&self, changed_path: &ChangedPath) -> bool {
+        match self {
+            Self::All => true,
+            Self::Empty => false,
+            Self::Scoped(scoped) => scoped.includes_changed_pair(changed_path),
         }
     }
 }
@@ -307,11 +380,11 @@ impl ResolvedTargets {
         if self.files.is_empty() && self.dirs.is_empty() {
             None
         } else {
-            Some(ReviewPathSelection::Scoped {
-                files: self.files.clone(),
-                dirs: self.dirs.clone(),
-                changed: None,
-            })
+            Some(ReviewPathSelection::scoped(
+                self.files.clone(),
+                self.dirs.clone(),
+                None,
+            ))
         }
     }
 
@@ -319,11 +392,11 @@ impl ResolvedTargets {
         if self.changed.is_empty() && !self.changed_target_requested {
             None
         } else {
-            Some(ReviewPathSelection::Scoped {
-                files: HashSet::new(),
-                dirs: Vec::new(),
-                changed: Some(self.changed.clone()),
-            })
+            Some(ReviewPathSelection::scoped(
+                HashSet::new(),
+                Vec::new(),
+                Some(self.changed.clone()),
+            ))
         }
     }
 
@@ -335,13 +408,12 @@ impl ResolvedTargets {
                 ReviewPathSelection::All
             }
         } else {
-            ReviewPathSelection::Scoped {
-                files: self.files.clone(),
-                dirs: self.dirs.clone(),
-                changed: self
-                    .changed_target_requested
+            ReviewPathSelection::scoped(
+                self.files.clone(),
+                self.dirs.clone(),
+                self.changed_target_requested
                     .then_some(self.changed.clone()),
-            }
+            )
         }
     }
 }
@@ -856,11 +928,11 @@ mod tests {
 
     #[test]
     fn scoped_selection_includes_files_under_dir() {
-        let selection = ReviewPathSelection::Scoped {
-            files: HashSet::new(),
-            dirs: vec![RepoPath::new("website").unwrap()],
-            changed: None,
-        };
+        let selection = ReviewPathSelection::scoped(
+            HashSet::new(),
+            vec![RepoPath::new("website").unwrap()],
+            None,
+        );
         assert!(selection.includes(&RepoPath::new("website/index.html").unwrap()));
         assert!(selection.includes(&RepoPath::new("website/a/b/c.js").unwrap()));
         assert!(selection.includes(&RepoPath::new("website").unwrap()));
@@ -868,11 +940,11 @@ mod tests {
 
     #[test]
     fn scoped_selection_excludes_files_outside_dir() {
-        let selection = ReviewPathSelection::Scoped {
-            files: HashSet::new(),
-            dirs: vec![RepoPath::new("website").unwrap()],
-            changed: None,
-        };
+        let selection = ReviewPathSelection::scoped(
+            HashSet::new(),
+            vec![RepoPath::new("website").unwrap()],
+            None,
+        );
         assert!(!selection.includes(&RepoPath::new("docs/intro.md").unwrap()));
         assert!(!selection.includes(&RepoPath::new("website-next/index.html").unwrap()));
     }
@@ -880,23 +952,23 @@ mod tests {
     #[test]
     fn scoped_selection_still_checks_explicit_files() {
         let explicit = RepoPath::new("README.md").unwrap();
-        let selection = ReviewPathSelection::Scoped {
-            files: HashSet::from([explicit.clone()]),
-            dirs: vec![RepoPath::new("website").unwrap()],
-            changed: None,
-        };
+        let selection = ReviewPathSelection::scoped(
+            HashSet::from([explicit.clone()]),
+            vec![RepoPath::new("website").unwrap()],
+            None,
+        );
         assert!(selection.includes(&explicit));
     }
 
     #[test]
     fn scoped_selection_with_changed_paths_requires_dir_intersection() {
-        let selection = ReviewPathSelection::Scoped {
-            files: HashSet::new(),
-            dirs: vec![RepoPath::new("website").unwrap()],
-            changed: Some(HashSet::from([ChangedPath::identity(
+        let selection = ReviewPathSelection::scoped(
+            HashSet::new(),
+            vec![RepoPath::new("website").unwrap()],
+            Some(HashSet::from([ChangedPath::identity(
                 RepoPath::new("website/index.html").unwrap(),
             )])),
-        };
+        );
         assert!(selection.includes(&RepoPath::new("website/index.html").unwrap()));
         assert!(!selection.includes(&RepoPath::new("website/other.html").unwrap()));
         assert!(!selection.includes(&RepoPath::new("docs/index.html").unwrap()));
@@ -904,13 +976,13 @@ mod tests {
 
     #[test]
     fn scoped_selection_matches_repo_relative_paths_directly() {
-        let selection = ReviewPathSelection::Scoped {
-            files: HashSet::new(),
-            dirs: vec![RepoPath::new("src/nested").unwrap()],
-            changed: Some(HashSet::from([ChangedPath::identity(
+        let selection = ReviewPathSelection::scoped(
+            HashSet::new(),
+            vec![RepoPath::new("src/nested").unwrap()],
+            Some(HashSet::from([ChangedPath::identity(
                 RepoPath::new("src/nested/keep.rs").unwrap(),
             )])),
-        };
+        );
         assert!(selection.includes(&RepoPath::new("src/nested/keep.rs").unwrap()));
         assert!(!selection.includes(&RepoPath::new("src/other.rs").unwrap()));
     }
@@ -929,25 +1001,25 @@ mod tests {
             source_location: RepoPath::new("docs/old.rs").unwrap(),
             location: RepoPath::new("archive/docs-new.rs").unwrap(),
         };
-        let selection = ReviewPathSelection::Scoped {
-            files: HashSet::new(),
-            dirs: vec![RepoPath::new("src/scoped").unwrap()],
-            changed: Some(HashSet::from([
+        let selection = ReviewPathSelection::scoped(
+            HashSet::new(),
+            vec![RepoPath::new("src/scoped").unwrap()],
+            Some(HashSet::from([
                 outside_to_inside.clone(),
                 inside_to_outside.clone(),
                 unrelated.clone(),
             ])),
-        };
+        );
 
         assert!(selection.includes(&outside_to_inside.location));
         assert!(selection.includes(&inside_to_outside.location));
         assert!(!selection.includes(&unrelated.location));
 
-        let explicit_source_selection = ReviewPathSelection::Scoped {
-            files: HashSet::from([inside_to_outside.source_location.clone()]),
-            dirs: Vec::new(),
-            changed: Some(HashSet::from([inside_to_outside.clone()])),
-        };
+        let explicit_source_selection = ReviewPathSelection::scoped(
+            HashSet::from([inside_to_outside.source_location.clone()]),
+            Vec::new(),
+            Some(HashSet::from([inside_to_outside.clone()])),
+        );
         assert!(explicit_source_selection.includes(&inside_to_outside.location));
     }
 
@@ -1117,14 +1189,10 @@ mod tests {
             .explicit_selection()
             .unwrap_or_else(|| panic!("expected explicit selection"))
         {
-            ReviewPathSelection::Scoped {
-                files,
-                dirs,
-                changed,
-            } => {
-                assert!(files.contains(&file));
-                assert_eq!(dirs, vec![dir]);
-                assert!(changed.is_none());
+            ReviewPathSelection::Scoped(scoped) => {
+                assert!(scoped.files().contains(&file));
+                assert_eq!(scoped.dirs(), &[dir]);
+                assert!(scoped.changed().is_none());
             }
             other => panic!("expected Scoped, got {other:?}"),
         }
@@ -1133,19 +1201,60 @@ mod tests {
             .changed_selection()
             .unwrap_or_else(|| panic!("expected changed selection"))
         {
-            ReviewPathSelection::Scoped {
-                files,
-                dirs,
-                changed,
-            } => {
-                assert!(files.is_empty());
-                assert!(dirs.is_empty());
+            ReviewPathSelection::Scoped(scoped) => {
+                assert!(scoped.files().is_empty());
+                assert!(scoped.dirs().is_empty());
                 assert_eq!(
-                    changed,
-                    Some(HashSet::from([ChangedPath::identity(changed_path)]))
+                    scoped.changed(),
+                    Some(&HashSet::from([ChangedPath::identity(changed_path)]))
                 );
             }
             other => panic!("expected Scoped, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn scoped_changed_selection_includes_scales_linearly_across_thousands_of_paths() {
+        let count = 6_000usize;
+        let mut changed = HashSet::with_capacity(count);
+        let mut expected_included = Vec::with_capacity(count / 2);
+        let mut expected_excluded = Vec::with_capacity(count / 2);
+
+        for index in 0..count {
+            if index % 2 == 0 {
+                let path = RepoPath::new(format!("src/scoped/file_{index}.rs")).unwrap();
+                changed.insert(ChangedPath::identity(path.clone()));
+                expected_included.push(path);
+            } else {
+                let path = RepoPath::new(format!("other/file_{index}.rs")).unwrap();
+                changed.insert(ChangedPath::identity(path.clone()));
+                expected_excluded.push(path);
+            }
+        }
+        let renamed_out = ChangedPath {
+            source_location: RepoPath::new("src/scoped/renamed_source.rs").unwrap(),
+            location: RepoPath::new("archive/renamed_dest.rs").unwrap(),
+        };
+        changed.insert(renamed_out.clone());
+        expected_included.push(renamed_out.location);
+
+        let started = std::time::Instant::now();
+        let selection = ReviewPathSelection::scoped(
+            HashSet::new(),
+            vec![RepoPath::new("src/scoped").unwrap()],
+            Some(changed),
+        );
+        for path in &expected_included {
+            assert!(selection.includes(path));
+        }
+        for path in &expected_excluded {
+            assert!(!selection.includes(path));
+        }
+        let elapsed = started.elapsed();
+
+        assert!(
+            elapsed < std::time::Duration::from_millis(250),
+            "expected O(C) scoped path inclusion across {count} changed paths, took {elapsed:?}"
+        );
     }
 }

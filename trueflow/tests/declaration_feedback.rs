@@ -780,11 +780,7 @@ fn uncommitted_declaration_feedback_resolves_against_captured_worktree_snapshot(
         filters: BlockFilters::default(),
         scan_options: ScanOptions::default(),
         content_source: ReviewContentSource::Workdir,
-        path_selection: ReviewPathSelection::Scoped {
-            files: HashSet::new(),
-            dirs: Vec::new(),
-            changed: Some(changed),
-        },
+        path_selection: ReviewPathSelection::scoped(HashSet::new(), Vec::new(), Some(changed)),
         diff_selection: ReviewDiffSelection::None,
     };
     let batches = capture_declaration_sources(&scenario.repo().path, &query)?;

@@ -123,11 +123,11 @@ fn dirty_query(paths: &[&str]) -> Result<ResolvedReviewQuery> {
         .iter()
         .map(|path| RepoPath::new(*path).map(ChangedPath::identity))
         .collect::<Result<HashSet<_>>>()?;
-    Ok(worktree_query(ReviewPathSelection::Scoped {
-        files: HashSet::new(),
-        dirs: Vec::new(),
-        changed: Some(changed),
-    }))
+    Ok(worktree_query(ReviewPathSelection::scoped(
+        HashSet::new(),
+        Vec::new(),
+        Some(changed),
+    )))
 }
 
 fn one_batch(batches: &[CaptureBatch]) -> Result<&CaptureBatch> {
@@ -250,11 +250,11 @@ fn all_file_and_dir_worktree_scopes_capture_only_selected_supported_sources_byte
 
     let file_capture = capture_declaration_sources(
         &repo.path,
-        &worktree_query(ReviewPathSelection::Scoped {
-            files: HashSet::from([RepoPath::new("src/exact.rs")?]),
-            dirs: Vec::new(),
-            changed: None,
-        }),
+        &worktree_query(ReviewPathSelection::scoped(
+            HashSet::from([RepoPath::new("src/exact.rs")?]),
+            Vec::new(),
+            None,
+        )),
     )?;
     assert_eq!(
         head_inventory(one_batch(&file_capture)?),
@@ -267,11 +267,11 @@ fn all_file_and_dir_worktree_scopes_capture_only_selected_supported_sources_byte
 
     let dir_capture = capture_declaration_sources(
         &repo.path,
-        &worktree_query(ReviewPathSelection::Scoped {
-            files: HashSet::new(),
-            dirs: vec![RepoPath::new("src/nested")?],
-            changed: None,
-        }),
+        &worktree_query(ReviewPathSelection::scoped(
+            HashSet::new(),
+            vec![RepoPath::new("src/nested")?],
+            None,
+        )),
     )?;
     assert_eq!(
         head_inventory(one_batch(&dir_capture)?),
@@ -740,11 +740,7 @@ fn capture_budget_rejects_aggregate_selected_sources_before_finalization() -> Re
         source_sizes.into_iter().sum::<u64>(),
         MAX_DECLARATION_CAPTURE_BYTES + 1
     );
-    let query = worktree_query(ReviewPathSelection::Scoped {
-        files: selected,
-        dirs: Vec::new(),
-        changed: None,
-    });
+    let query = worktree_query(ReviewPathSelection::scoped(selected, Vec::new(), None));
 
     let finalize_hook_called = std::cell::Cell::new(false);
     let result = capture_declaration_sources_with_hook(&repo.path, &query, || {
@@ -928,14 +924,14 @@ fn dirty_declaration_capture_skips_reading_oversized_unsupported_rename_head() -
     repo.git(&["mv", "src/removed.rs", "blob.bin"])?;
     write_sparse_source(&repo, "blob.bin", MAX_DECLARATION_SOURCE_BYTES + 4096)?;
 
-    let mut query = worktree_query(ReviewPathSelection::Scoped {
-        files: HashSet::new(),
-        dirs: Vec::new(),
-        changed: Some(HashSet::from([ChangedPath {
+    let mut query = worktree_query(ReviewPathSelection::scoped(
+        HashSet::new(),
+        Vec::new(),
+        Some(HashSet::from([ChangedPath {
             source_location: RepoPath::new("src/removed.rs")?,
             location: RepoPath::new("blob.bin")?,
         }])),
-    });
+    ));
     query.diff_selection = ReviewDiffSelection::None;
 
     let prepared = prepare_declaration_launch(&repo.path, &query, Vec::new())?;

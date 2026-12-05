@@ -2444,18 +2444,18 @@ mod tests {
         };
         let query = FeedbackQuery {
             filters: BlockFilters::default(),
-            explicit_selection: Some(ReviewPathSelection::Scoped {
-                files: HashSet::new(),
-                dirs: vec![RepoPath::new("src").unwrap()],
-                changed: None,
-            }),
-            changed_selection: Some(ReviewPathSelection::Scoped {
-                files: HashSet::new(),
-                dirs: Vec::new(),
-                changed: Some(HashSet::from_iter([crate::vcs::ChangedPath::identity(
+            explicit_selection: Some(ReviewPathSelection::scoped(
+                HashSet::new(),
+                vec![RepoPath::new("src").unwrap()],
+                None,
+            )),
+            changed_selection: Some(ReviewPathSelection::scoped(
+                HashSet::new(),
+                Vec::new(),
+                Some(HashSet::from_iter([crate::vcs::ChangedPath::identity(
                     RepoPath::new("src/keep.rs").unwrap(),
                 )])),
-            }),
+            )),
             allowed_revisions: None,
             include_approved: true,
         };

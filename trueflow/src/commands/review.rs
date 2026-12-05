@@ -707,22 +707,11 @@ fn review_load_scope(path_selection: &ReviewPathSelection) -> ReviewLoadScope {
     match path_selection {
         ReviewPathSelection::All => ReviewLoadScope::CurrentDirectory,
         ReviewPathSelection::Empty => ReviewLoadScope::Paths(HashSet::new()),
-        ReviewPathSelection::Scoped {
-            changed: Some(changed),
-            ..
-        } => ReviewLoadScope::Paths(
-            changed
-                .iter()
-                .filter(|path| path_selection.includes(&path.location))
-                .map(|path| path.location.clone())
-                .collect(),
-        ),
-        ReviewPathSelection::Scoped {
-            files,
-            dirs,
-            changed: None,
-        } if dirs.is_empty() => ReviewLoadScope::Paths(files.clone()),
-        ReviewPathSelection::Scoped { .. } => ReviewLoadScope::Repository,
+        ReviewPathSelection::Scoped(scoped) => match scoped.eligible_changed_locations() {
+            Some(eligible) => ReviewLoadScope::Paths(eligible.clone()),
+            None if scoped.dirs().is_empty() => ReviewLoadScope::Paths(scoped.files().clone()),
+            None => ReviewLoadScope::Repository,
+        },
     }
 }
 
@@ -902,31 +891,15 @@ fn selected_review_paths(
     match path_selection {
         ReviewPathSelection::All => head_files_by_path.keys().cloned().collect(),
         ReviewPathSelection::Empty => Vec::new(),
-        ReviewPathSelection::Scoped {
-            files,
-            dirs,
-            changed,
-        } => {
-            let candidate_paths = if let Some(changed_paths) = changed {
-                files
-                    .iter()
-                    .cloned()
-                    .chain(changed_paths.iter().map(|changed| changed.location.clone()))
-                    .collect::<HashSet<_>>()
-            } else if dirs.is_empty() {
-                files.iter().cloned().collect::<HashSet<_>>()
-            } else {
-                head_files_by_path.keys().cloned().collect::<HashSet<_>>()
-            };
-
-            let mut selected = Vec::new();
-            for path in candidate_paths {
-                if path_selection.includes(&path) {
-                    selected.push(path);
-                }
-            }
-            selected
-        }
+        ReviewPathSelection::Scoped(scoped) => match scoped.eligible_changed_locations() {
+            Some(eligible) => eligible.iter().cloned().collect(),
+            None if scoped.dirs().is_empty() => scoped.files().iter().cloned().collect(),
+            None => head_files_by_path
+                .keys()
+                .filter(|path| scoped.includes(path))
+                .cloned()
+                .collect(),
+        },
     }
 }
 

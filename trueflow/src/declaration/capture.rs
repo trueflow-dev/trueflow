@@ -904,60 +904,17 @@ fn tree_contains_source(tree: &gix::Tree<'_>, path: &RepoPath) -> Result<bool> {
 
 fn dirty_changed_paths(selection: &ReviewPathSelection) -> Option<&HashSet<ChangedPath>> {
     match selection {
-        ReviewPathSelection::Scoped {
-            changed: Some(changed),
-            ..
-        } => Some(changed),
-        ReviewPathSelection::All
-        | ReviewPathSelection::Empty
-        | ReviewPathSelection::Scoped { changed: None, .. } => None,
+        ReviewPathSelection::Scoped(scoped) => scoped.changed(),
+        ReviewPathSelection::All | ReviewPathSelection::Empty => None,
     }
 }
 
 fn changed_pair_selected(selection: &ReviewPathSelection, changed_path: &ChangedPath) -> bool {
-    match selection {
-        ReviewPathSelection::All => true,
-        ReviewPathSelection::Empty => false,
-        ReviewPathSelection::Scoped {
-            files,
-            dirs,
-            changed,
-        } => {
-            let explicitly_selected = files.is_empty() && dirs.is_empty()
-                || explicit_path_selected(files, dirs, &changed_path.source_location)
-                || explicit_path_selected(files, dirs, &changed_path.location);
-            explicitly_selected
-                && changed
-                    .as_ref()
-                    .is_none_or(|selected| selected.contains(changed_path))
-        }
-    }
+    selection.includes_changed_pair(changed_path)
 }
 
 fn worktree_path_selected(selection: &ReviewPathSelection, path: &RepoPath) -> bool {
-    match selection {
-        ReviewPathSelection::All => true,
-        ReviewPathSelection::Empty => false,
-        ReviewPathSelection::Scoped {
-            files,
-            dirs,
-            changed,
-        } => changed.as_ref().map_or_else(
-            || files.is_empty() && dirs.is_empty() || explicit_path_selected(files, dirs, path),
-            |changed| {
-                changed.iter().any(|candidate| {
-                    candidate.location == *path
-                        && (files.is_empty() && dirs.is_empty()
-                            || explicit_path_selected(files, dirs, &candidate.source_location)
-                            || explicit_path_selected(files, dirs, &candidate.location))
-                })
-            },
-        ),
-    }
-}
-
-fn explicit_path_selected(files: &HashSet<RepoPath>, dirs: &[RepoPath], path: &RepoPath) -> bool {
-    files.contains(path) || dirs.iter().any(|directory| path.is_under(directory))
+    selection.includes(path)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

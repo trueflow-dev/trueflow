@@ -1665,11 +1665,7 @@ mod tests {
             filters: BlockFilters::default(),
             scan_options: ScanOptions::default(),
             content_source: ReviewContentSource::Workdir,
-            path_selection: ReviewPathSelection::Scoped {
-                files: HashSet::new(),
-                dirs: Vec::new(),
-                changed: Some(changed),
-            },
+            path_selection: ReviewPathSelection::scoped(HashSet::new(), Vec::new(), Some(changed)),
             diff_selection: ReviewDiffSelection::None,
         };
         let requests = bridge_requests(&repo, &query)?;
