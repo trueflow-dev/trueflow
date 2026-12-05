@@ -1,9 +1,9 @@
 use super::{
-    AppEventHost, AppState, DispatchOutcome, Event, InputCursor, InputMode, KeyEvent, RecapAction,
-    Rect, SessionRecap, SpeedReadController, TuiAiState, TuiDiffLineNumbers, TuiKeybindsConfig,
-    TuiSpeedReadConfig, UiMode, ViewMode, current_ui_mode, dispatch_app_event, execute_action_with,
-    handle_action_with, handle_confirm_batch_with, handle_editing_submit_with, handle_note_action,
-    handle_parent, record_action_result, set_focus_for_current_node, ui, vcs,
+    AppEventHost, AppState, ContentFrameCache, DispatchOutcome, Event, InputCursor, InputMode,
+    KeyEvent, RecapAction, Rect, SessionRecap, SpeedReadController, TuiAiState, TuiDiffLineNumbers,
+    TuiKeybindsConfig, TuiSpeedReadConfig, UiMode, ViewMode, current_ui_mode, dispatch_app_event,
+    execute_action_with, handle_action_with, handle_confirm_batch_with, handle_editing_submit_with,
+    handle_note_action, handle_parent, record_action_result, set_focus_for_current_node, ui, vcs,
 };
 use crate::analysis::Language;
 use crate::block::{Block, BlockKind, ByteSpan, LineSpan};
@@ -615,7 +615,7 @@ where
         diff_line_numbers: TuiDiffLineNumbers::Disabled,
         keybinds: TuiKeybindsConfig::default(),
         file_diff_cache: HashMap::new(),
-        content_frame_cache: HashMap::new(),
+        content_frame_cache: ContentFrameCache::new(),
         highlighted_line_cache: HashMap::new(),
         speed_read: SpeedReadController::new(
             TuiSpeedReadConfig::default(),
@@ -713,7 +713,7 @@ fn build_state_with_single_rust_block_file(
         diff_line_numbers: TuiDiffLineNumbers::Disabled,
         keybinds: TuiKeybindsConfig::default(),
         file_diff_cache: HashMap::new(),
-        content_frame_cache: HashMap::new(),
+        content_frame_cache: ContentFrameCache::new(),
         highlighted_line_cache: HashMap::new(),
         speed_read: SpeedReadController::new(
             TuiSpeedReadConfig::default(),

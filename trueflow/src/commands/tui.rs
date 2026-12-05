@@ -1238,7 +1238,7 @@ struct AppState {
     diff_line_numbers: TuiDiffLineNumbers,
     keybinds: TuiKeybindsConfig,
     file_diff_cache: HashMap<PathBuf, vcs::FileDiff>,
-    content_frame_cache: HashMap<ContentFrameCacheKey, ContentFrameCacheEntry>,
+    content_frame_cache: ContentFrameCache,
     highlighted_line_cache: HashMap<HighlightLineCacheKey, Vec<HighlightToken>>,
     speed_read: SpeedReadController,
     ai: TuiAiState,
@@ -1591,7 +1591,6 @@ enum ContentFrameCacheVariant {
         code_width: u16,
     },
     BlockSource {
-        code_height: u16,
         code_width: u16,
     },
 }
@@ -1632,12 +1631,67 @@ enum CommentAnchorSelection {
     Diff { rows: Vec<DiffCommentAnchorRow> },
 }
 
-#[derive(Clone)]
-struct ContentFrameCacheEntry {
-    lines: Vec<Line<'static>>,
-    total_lines: usize,
-    focus_row_range: Option<std::ops::Range<usize>>,
-    comment_rows: Option<Vec<CommentContextRow>>,
+const CONTENT_FRAME_CACHE_MAX_ENTRIES: usize = 16;
+
+struct ContentFrameCache {
+    entries: HashMap<ContentFrameCacheKey, (u64, Arc<BuiltContent>)>,
+    next_access: u64,
+    max_entries: usize,
+}
+
+impl ContentFrameCache {
+    fn new() -> Self {
+        Self::with_capacity(CONTENT_FRAME_CACHE_MAX_ENTRIES)
+    }
+
+    fn with_capacity(max_entries: usize) -> Self {
+        Self {
+            entries: HashMap::new(),
+            next_access: 0,
+            max_entries: max_entries.max(1),
+        }
+    }
+
+    fn get(&mut self, key: &ContentFrameCacheKey) -> Option<Arc<BuiltContent>> {
+        let entry = self.entries.get_mut(key)?;
+        self.next_access = self.next_access.wrapping_add(1);
+        entry.0 = self.next_access;
+        Some(Arc::clone(&entry.1))
+    }
+
+    fn insert(&mut self, key: ContentFrameCacheKey, content: Arc<BuiltContent>) {
+        self.next_access = self.next_access.wrapping_add(1);
+        let access = self.next_access;
+        if let Some(existing) = self.entries.get_mut(&key) {
+            *existing = (access, content);
+            return;
+        }
+        if self.entries.len() >= self.max_entries
+            && let Some(evict_key) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, (last_access, _))| *last_access)
+                .map(|(entry_key, _)| *entry_key)
+        {
+            self.entries.remove(&evict_key);
+        }
+        self.entries.insert(key, (access, content));
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.next_access = 0;
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    #[cfg(test)]
+    fn contains_key(&self, key: &ContentFrameCacheKey) -> bool {
+        self.entries.contains_key(key)
+    }
 }
 
 #[derive(Clone)]
@@ -2489,7 +2543,7 @@ fn build_review_state(
         diff_line_numbers: options.diff_line_numbers,
         keybinds: options.keybinds,
         file_diff_cache: HashMap::new(),
-        content_frame_cache: HashMap::new(),
+        content_frame_cache: ContentFrameCache::new(),
         highlighted_line_cache: HashMap::new(),
         speed_read: SpeedReadController::new(
             options.speed_read_config,
@@ -6711,7 +6765,17 @@ fn render_active_node(frame: &mut Frame, state: &mut AppState, area: Rect, palet
     );
     let node_snapshot = ContentNodeSnapshot::from_node(node);
     let full_code_width = focus_layout.code.width.max(1);
-    let mut render_code_width = full_code_width;
+    let scrollbar_code_width = full_code_width.saturating_sub(1).max(1);
+    let mut render_code_width = if scrollbar_code_width != full_code_width
+        && source_content_guaranteed_to_overflow_viewport(
+            state,
+            &node_snapshot,
+            focus_layout.code.height,
+        ) {
+        scrollbar_code_width
+    } else {
+        full_code_width
+    };
     let mut content = build_render_content(
         state,
         &node_snapshot,
@@ -6721,17 +6785,13 @@ fn render_active_node(frame: &mut Frame, state: &mut AppState, area: Rect, palet
     );
     let mut display_metrics = display_metrics_for_content(&content);
 
-    loop {
-        let show_scrollbar = display_metrics.0 > usize::from(focus_layout.code.height);
-        let desired_code_width = if show_scrollbar {
-            full_code_width.saturating_sub(1).max(1)
-        } else {
-            full_code_width
-        };
-        if desired_code_width == render_code_width {
-            break;
-        }
-
+    let show_scrollbar = display_metrics.0 > usize::from(focus_layout.code.height);
+    let desired_code_width = if show_scrollbar {
+        scrollbar_code_width
+    } else {
+        full_code_width
+    };
+    if desired_code_width != render_code_width {
         render_code_width = desired_code_width;
         content = build_render_content(
             state,
@@ -6789,11 +6849,15 @@ fn render_active_node(frame: &mut Frame, state: &mut AppState, area: Rect, palet
         focus_layout.code
     };
 
+    let visible_start = usize::from(state.scroll_offset).min(content.lines.len());
+    let visible_end = visible_start
+        .saturating_add(usize::from(code_content_area.height))
+        .min(content.lines.len());
+    let visible_lines = content.lines[visible_start..visible_end].to_vec();
+
     frame.render_widget(
-        Paragraph::new(content.lines)
-            .block(UiBlock::default().style(Style::default().bg(palette.code_bg)))
-            .scroll((state.scroll_offset, 0))
-            .wrap(Wrap { trim: false }),
+        Paragraph::new(visible_lines)
+            .block(UiBlock::default().style(Style::default().bg(palette.code_bg))),
         code_content_area,
     );
 
@@ -6834,21 +6898,39 @@ fn render_active_node(frame: &mut Frame, state: &mut AppState, area: Rect, palet
     }
 }
 
+fn source_content_guaranteed_to_overflow_viewport(
+    state: &mut AppState,
+    node: &ContentNodeSnapshot,
+    viewport_height: u16,
+) -> bool {
+    if state.speed_read.is_active_for(node.id)
+        || state.view_mode != ViewMode::Source
+        || !matches!(node.kind, TreeNodeKind::File | TreeNodeKind::Block)
+        || is_base_only_diff_node(state, node)
+        || usize::from(viewport_height) >= MAX_VIEW_ROWS
+    {
+        return false;
+    }
+
+    load_file_lines(state, &node.path)
+        .is_some_and(|file_lines| file_lines.len() > usize::from(viewport_height))
+}
+
 fn build_render_content(
     state: &mut AppState,
     node: &ContentNodeSnapshot,
     palette: &UiPalette,
     code_height: u16,
     code_width: u16,
-) -> BuiltContent {
+) -> Arc<BuiltContent> {
     if let Some((lines, total_lines)) = build_speed_read_lines(state, node.id, palette, code_width)
     {
-        BuiltContent {
+        Arc::new(BuiltContent {
             lines,
             total_lines,
             focus_row_range: None,
             comment_rows: None,
-        }
+        })
     } else {
         build_content_lines_with_frame_cache(state, node, palette, code_height, code_width)
     }
@@ -7013,7 +7095,7 @@ fn rendered_comment_capture_for_content(
     let selected_rows =
         selected_comment_rows(content, scroll_offset, viewport_height, content_height)?;
     let presentation = if content_height > viewport_height {
-        let (start_line, end_line) = selected_scope_lines(&selected_rows)?;
+        let (start_line, end_line) = selected_scope_lines(selected_rows)?;
         CommentPresentation::Scoped {
             scope: crate::store::CommentScope {
                 start_line,
@@ -7021,7 +7103,7 @@ fn rendered_comment_capture_for_content(
             },
             context: selected_rows
                 .iter()
-                .map(|row| row.text.clone())
+                .map(|row| row.text.as_str())
                 .collect::<Vec<_>>()
                 .join("\n"),
         }
@@ -7032,7 +7114,7 @@ fn rendered_comment_capture_for_content(
     Some(RenderedCommentCapture {
         node_id,
         presentation,
-        anchor: comment_anchor_selection_for_rows(&selected_rows)?,
+        anchor: comment_anchor_selection_for_rows(selected_rows)?,
     })
 }
 
@@ -7061,23 +7143,19 @@ fn selected_comment_rows(
     scroll_offset: u16,
     viewport_height: u16,
     content_height: u16,
-) -> Option<Vec<CommentContextRow>> {
-    let comment_rows = content.comment_rows.as_ref()?;
+) -> Option<&[CommentContextRow]> {
+    let comment_rows = content.comment_rows.as_deref()?;
     if content_height <= viewport_height {
-        return (!comment_rows.is_empty()).then(|| comment_rows.clone());
+        return (!comment_rows.is_empty()).then_some(comment_rows);
     }
 
     let visible_start = usize::from(scroll_offset);
     let visible_end = visible_start
         .saturating_add(usize::from(viewport_height))
         .min(usize::from(content_height));
-    let selected_rows = comment_rows
-        .iter()
-        .filter(|row| {
-            row.display_row_range.start < visible_end && row.display_row_range.end > visible_start
-        })
-        .cloned()
-        .collect::<Vec<_>>();
+    let first = comment_rows.partition_point(|row| row.display_row_range.end <= visible_start);
+    let last = comment_rows.partition_point(|row| row.display_row_range.start < visible_end);
+    let selected_rows = &comment_rows[first..last.max(first)];
     (!selected_rows.is_empty()).then_some(selected_rows)
 }
 
@@ -7224,7 +7302,7 @@ fn content_frame_cache_key(
     node_kind: TreeNodeKind,
     view_mode: ViewMode,
     block_diff_focus_mode: vcs::BlockDiffFocusMode,
-    code_height: u16,
+    _code_height: u16,
     code_width: u16,
 ) -> Option<ContentFrameCacheKey> {
     if !is_content_kind_cacheable(node_kind) {
@@ -7241,10 +7319,7 @@ fn content_frame_cache_key(
                 focus_mode: block_diff_focus_mode,
                 code_width,
             },
-            ViewMode::Source => ContentFrameCacheVariant::BlockSource {
-                code_height,
-                code_width,
-            },
+            ViewMode::Source => ContentFrameCacheVariant::BlockSource { code_width },
         },
         TreeNodeKind::Directory | TreeNodeKind::Root => return None,
     };
@@ -7266,7 +7341,7 @@ fn build_content_lines_with_frame_cache(
     palette: &UiPalette,
     code_height: u16,
     code_width: u16,
-) -> BuiltContent {
+) -> Arc<BuiltContent> {
     let key = content_frame_cache_key(
         node.id,
         state.focus_block,
@@ -7279,28 +7354,27 @@ fn build_content_lines_with_frame_cache(
 
     if let Some(key) = key {
         if let Some(cached) = state.content_frame_cache.get(&key) {
-            return BuiltContent {
-                lines: cached.lines.clone(),
-                total_lines: cached.total_lines,
-                focus_row_range: cached.focus_row_range.clone(),
-                comment_rows: cached.comment_rows.clone(),
-            };
+            return cached;
         }
 
-        let content = build_content_lines(state, node, palette, code_height, code_width);
-        state.content_frame_cache.insert(
-            key,
-            ContentFrameCacheEntry {
-                lines: content.lines.clone(),
-                total_lines: content.total_lines,
-                focus_row_range: content.focus_row_range.clone(),
-                comment_rows: content.comment_rows.clone(),
-            },
-        );
+        let content = Arc::new(build_content_lines(
+            state,
+            node,
+            palette,
+            code_height,
+            code_width,
+        ));
+        state.content_frame_cache.insert(key, Arc::clone(&content));
         return content;
     }
 
-    build_content_lines(state, node, palette, code_height, code_width)
+    Arc::new(build_content_lines(
+        state,
+        node,
+        palette,
+        code_height,
+        code_width,
+    ))
 }
 
 fn build_header_lines(
@@ -11211,7 +11285,7 @@ mod diff_scope_tests {
             diff_line_numbers: TuiDiffLineNumbers::Disabled,
             keybinds: TuiKeybindsConfig::default(),
             file_diff_cache,
-            content_frame_cache: HashMap::new(),
+            content_frame_cache: ContentFrameCache::new(),
             highlighted_line_cache: HashMap::new(),
             speed_read: SpeedReadController::new(
                 TuiSpeedReadConfig::default(),
@@ -11286,7 +11360,7 @@ mod diff_scope_tests {
             diff_line_numbers: TuiDiffLineNumbers::Disabled,
             keybinds: TuiKeybindsConfig::default(),
             file_diff_cache: HashMap::new(),
-            content_frame_cache: HashMap::new(),
+            content_frame_cache: ContentFrameCache::new(),
             highlighted_line_cache: HashMap::new(),
             speed_read: SpeedReadController::new(
                 TuiSpeedReadConfig::default(),
@@ -11435,7 +11509,7 @@ mod diff_scope_tests {
             diff_line_numbers: TuiDiffLineNumbers::Disabled,
             keybinds: TuiKeybindsConfig::default(),
             file_diff_cache: HashMap::new(),
-            content_frame_cache: HashMap::new(),
+            content_frame_cache: ContentFrameCache::new(),
             highlighted_line_cache: HashMap::new(),
             speed_read: SpeedReadController::new(
                 TuiSpeedReadConfig::default(),
@@ -11563,7 +11637,7 @@ mod diff_scope_tests {
             diff_line_numbers: TuiDiffLineNumbers::Disabled,
             keybinds: TuiKeybindsConfig::default(),
             file_diff_cache: HashMap::new(),
-            content_frame_cache: HashMap::new(),
+            content_frame_cache: ContentFrameCache::new(),
             highlighted_line_cache: HashMap::new(),
             speed_read: SpeedReadController::new(
                 TuiSpeedReadConfig::default(),
@@ -11649,7 +11723,7 @@ mod diff_scope_tests {
             diff_line_numbers: TuiDiffLineNumbers::Disabled,
             keybinds: TuiKeybindsConfig::default(),
             file_diff_cache: HashMap::new(),
-            content_frame_cache: HashMap::new(),
+            content_frame_cache: ContentFrameCache::new(),
             highlighted_line_cache: HashMap::new(),
             speed_read: SpeedReadController::new(
                 TuiSpeedReadConfig::default(),
@@ -11779,7 +11853,7 @@ mod diff_scope_tests {
             diff_line_numbers: TuiDiffLineNumbers::Disabled,
             keybinds: TuiKeybindsConfig::default(),
             file_diff_cache: HashMap::new(),
-            content_frame_cache: HashMap::new(),
+            content_frame_cache: ContentFrameCache::new(),
             highlighted_line_cache: HashMap::new(),
             speed_read: SpeedReadController::new(
                 TuiSpeedReadConfig::default(),
@@ -15426,7 +15500,7 @@ mod diff_scope_tests {
     }
 
     #[test]
-    fn content_cache_key_tracks_block_source_height() {
+    fn content_cache_key_ignores_height_for_block_source_when_width_matches() {
         let node_id = crate::tree::TreeBuilder::new().root();
         let key_a = content_frame_cache_key(
             node_id,
@@ -15458,7 +15532,7 @@ mod diff_scope_tests {
 
         assert!(key_a.is_some());
         assert_eq!(key_a, key_b);
-        assert_ne!(key_a, key_c);
+        assert_eq!(key_a, key_c);
     }
 
     #[test]
@@ -18965,27 +19039,142 @@ mod diff_scope_tests {
             panic!("expected cache key");
         };
 
-        let mut cache = HashMap::new();
-        cache.insert(
-            key_a,
-            ContentFrameCacheEntry {
-                lines: vec![Line::from("a")],
-                total_lines: 1,
-                focus_row_range: None,
-                comment_rows: None,
-            },
-        );
-        cache.insert(
-            key_b,
-            ContentFrameCacheEntry {
-                lines: vec![Line::from("b")],
-                total_lines: 1,
-                focus_row_range: None,
-                comment_rows: None,
-            },
-        );
+        let mut cache = ContentFrameCache::with_capacity(2);
+        let entry_a = Arc::new(BuiltContent {
+            lines: vec![Line::from("a")],
+            total_lines: 1,
+            focus_row_range: None,
+            comment_rows: None,
+        });
+        let entry_b = Arc::new(BuiltContent {
+            lines: vec![Line::from("b")],
+            total_lines: 1,
+            focus_row_range: None,
+            comment_rows: None,
+        });
+        let entry_c = Arc::new(BuiltContent {
+            lines: vec![Line::from("c")],
+            total_lines: 1,
+            focus_row_range: None,
+            comment_rows: None,
+        });
+        let key_c = content_frame_cache_key(
+            node_id,
+            None,
+            TreeNodeKind::File,
+            ViewMode::Source,
+            vcs::BlockDiffFocusMode::WholeBlock,
+            20,
+            80,
+        )
+        .unwrap_or_else(|| panic!("expected cache key"));
+
+        cache.insert(key_a, Arc::clone(&entry_a));
+        cache.insert(key_b, Arc::clone(&entry_b));
+        assert_eq!(cache.len(), 2);
+
+        // Touch key_a so key_b becomes least recently used and gets evicted on key_c insert.
+        let hit_a = cache
+            .get(&key_a)
+            .unwrap_or_else(|| panic!("expected key_a hit"));
+        assert!(Arc::ptr_eq(&hit_a, &entry_a));
+        cache.insert(key_c, entry_c);
 
         assert_eq!(cache.len(), 2);
+        assert!(cache.contains_key(&key_a));
+        assert!(!cache.contains_key(&key_b));
+        assert!(cache.contains_key(&key_c));
+    }
+
+    #[test]
+    fn build_content_lines_with_frame_cache_shares_arc_without_cloning_lines() {
+        let file_path = temp_test_file_path("tui_content_frame_cache_arc_sharing");
+        let file_content = "fn demo() {\n    let x = 1;\n}\n";
+        let (mut state, _file_id, block_id) =
+            build_state_with_block_file(&file_path, file_content, file_content, 0, 3);
+        let snapshot = ContentNodeSnapshot::from_node(state.navigator.tree.node(block_id));
+        let palette = UiPalette::default();
+
+        let first = build_content_lines_with_frame_cache(&mut state, &snapshot, &palette, 20, 80);
+        let second = build_content_lines_with_frame_cache(&mut state, &snapshot, &palette, 30, 80);
+
+        assert!(
+            Arc::ptr_eq(&first, &second),
+            "expected cache hit across height change to return shared Arc<BuiltContent>"
+        );
+    }
+
+    #[test]
+    fn content_frame_cache_bounds_entries_by_lru() {
+        let file_path = temp_test_file_path("tui_content_frame_cache_bounded_lru");
+        let file_content = "fn demo() {\n    let x = 1;\n}\n";
+        let (mut state, _file_id, block_id) =
+            build_state_with_block_file(&file_path, file_content, file_content, 0, 3);
+        let snapshot = ContentNodeSnapshot::from_node(state.navigator.tree.node(block_id));
+        let palette = UiPalette::default();
+
+        for width in 40..72u16 {
+            let _ =
+                build_content_lines_with_frame_cache(&mut state, &snapshot, &palette, 20, width);
+        }
+
+        assert!(
+            state.content_frame_cache.len() <= 16,
+            "expected bounded content frame cache (<= 16 entries), got {}",
+            state.content_frame_cache.len()
+        );
+    }
+
+    #[test]
+    fn large_file_scroll_frames_render_without_full_content_clones_or_rewrapping() {
+        let file_path = temp_test_file_path("tui_large_file_scroll_perf");
+        let line_count = 6_000usize;
+        let mut file_content = String::with_capacity(line_count * 40);
+        for index in 0..line_count {
+            file_content.push_str(&format!("let value_{index:05} = {index} + 1;\n"));
+        }
+        let block_content = "let value_04000 = 4000 + 1;\n";
+        let (mut state, _file_id, _block_id) =
+            build_state_with_block_file(&file_path, &file_content, block_content, 4000, 4001);
+        state.review_scope = ScopePreset::All;
+        state.view_mode = ViewMode::Source;
+
+        let mut terminal = Terminal::new(TestBackend::new(80, 30))
+            .unwrap_or_else(|error| panic!("failed to build test terminal: {error}"));
+        terminal
+            .draw(|frame| ui(frame, &mut state))
+            .unwrap_or_else(|error| panic!("initial draw failed: {error}"));
+
+        assert_eq!(
+            state.content_frame_cache.len(),
+            1,
+            "scrollable source file should only build scrollbar-adjusted width once"
+        );
+
+        let started = std::time::Instant::now();
+        for offset in 4_000..4_080u16 {
+            state.scroll_offset = offset;
+            terminal
+                .draw(|frame| ui(frame, &mut state))
+                .unwrap_or_else(|error| panic!("scroll draw failed: {error}"));
+        }
+        let elapsed = started.elapsed();
+
+        let buffer = terminal.backend().buffer();
+        let rendered = buffer
+            .content()
+            .chunks(usize::from(buffer.area.width))
+            .map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            rendered.contains("let value_04079 = 4079 + 1;"),
+            "expected final scrolled line in rendered viewport:\n{rendered}"
+        );
+        assert!(
+            elapsed < std::time::Duration::from_millis(250),
+            "expected 80 scroll draws over {line_count}-line file to finish under 250ms, took {elapsed:?}"
+        );
     }
 
     #[test]
