@@ -10,7 +10,8 @@ use crate::github::PullRequestRef;
 use crate::logging::LoggingMode;
 use crate::repo_path::RepoPath;
 use crate::review_pass::ReviewPass;
-use crate::store::{ReviewCheck, Verdict};
+use crate::store::{ReviewCheck, StoreBackendKind, Verdict};
+use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -27,6 +28,14 @@ pub enum TuiReviewMode {
 pub struct Cli {
     #[command(subcommand)]
     pub command: Commands,
+
+    /// Storage backend adapter (`turso` default, or `jsonl`)
+    #[arg(long, value_enum, env = "TRUEFLOW_STORE_BACKEND", global = true)]
+    pub store_backend: Option<StoreBackendKind>,
+
+    /// Explicit path to the review store file (overrides backend default path)
+    #[arg(long, value_name = "PATH", env = "TRUEFLOW_STORE_PATH", global = true)]
+    pub store_path: Option<PathBuf>,
 
     /// Enable verbose debug logging
     #[arg(long)]
@@ -1020,6 +1029,43 @@ mod tests {
         assert!(
             rendered.contains("--all") && rendered.contains("--id"),
             "unexpected clap error: {rendered}"
+        );
+    }
+
+    #[test]
+    fn cli_parses_global_store_backend_and_path_before_and_after_subcommand() {
+        let before = Cli::parse_from([
+            "trueflow",
+            "--store-backend",
+            "jsonl",
+            "--store-path",
+            "custom/reviews.jsonl",
+            "log",
+        ]);
+        assert_eq!(
+            before.store_backend,
+            Some(crate::store::StoreBackendKind::Jsonl)
+        );
+        assert_eq!(
+            before.store_path,
+            Some(std::path::PathBuf::from("custom/reviews.jsonl"))
+        );
+
+        let after = Cli::parse_from([
+            "trueflow",
+            "log",
+            "--store-backend",
+            "turso",
+            "--store-path",
+            "/tmp/custom.db",
+        ]);
+        assert_eq!(
+            after.store_backend,
+            Some(crate::store::StoreBackendKind::Turso)
+        );
+        assert_eq!(
+            after.store_path,
+            Some(std::path::PathBuf::from("/tmp/custom.db"))
         );
     }
 }

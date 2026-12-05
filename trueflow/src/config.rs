@@ -13,6 +13,7 @@ use crate::focus::ReviewDuration;
 use crate::repo_path::RepoPath;
 use crate::review_pass::{DEFAULT_PASS_BUDGET, ReviewPass};
 use crate::scanner::{ScanCacheMode, ScanOptions};
+use crate::store::StoreBackendKind;
 
 const CONFIG_FILE_NAME: &str = "trueflow.toml";
 const GLOBAL_CONFIG_FILE_NAME: &str = ".trueflow.toml";
@@ -20,6 +21,8 @@ const GLOBAL_CONFIG_FILE_NAME: &str = ".trueflow.toml";
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TrueflowConfig {
+    #[serde(default)]
+    pub store: StoreConfig,
     #[serde(default)]
     pub review: BlockFilterConfig,
     #[serde(default)]
@@ -30,6 +33,15 @@ pub struct TrueflowConfig {
     pub scan: ScanConfig,
     #[serde(default)]
     pub ai: AiConfig,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct StoreConfig {
+    #[serde(default)]
+    pub backend: StoreBackendKind,
+    #[serde(default)]
+    pub path: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1276,6 +1288,7 @@ cache = false
             .unwrap_or_else(|err| panic!("parse {}: {err}", path.display()));
         let defaults = TrueflowConfig::default();
 
+        assert_eq!(cfg.store, defaults.store);
         assert_eq!(cfg.review.only, defaults.review.only);
         assert_eq!(cfg.review.exclude, defaults.review.exclude);
         assert_eq!(cfg.feedback.filters.only, defaults.feedback.filters.only);
@@ -2206,5 +2219,44 @@ max_chunk_words = 5
             "unexpected error: {err}"
         );
         assert!(!repo.join("trueflow.toml").exists());
+    }
+
+    #[test]
+    fn store_config_defaults_to_turso_without_explicit_path() {
+        let cfg = TrueflowConfig::default();
+        assert_eq!(cfg.store.backend, crate::store::StoreBackendKind::Turso);
+        assert_eq!(cfg.store.path, None);
+    }
+
+    #[test]
+    fn store_config_parses_backend_and_path_and_merges_layers() {
+        let root = temp_config_dir("store_config_layers");
+        let home = root.join("home");
+        let repo = root.join("repo");
+        std::fs::create_dir_all(&repo).unwrap_or_else(|err| panic!("create repo: {err}"));
+        write_config(
+            &home.join(".trueflow.toml"),
+            "[store]\nbackend = \"jsonl\"\npath = \".trueflow/custom.jsonl\"\n",
+        );
+        write_config(
+            &repo.join("trueflow.toml"),
+            "[store]\nbackend = \"turso\"\n",
+        );
+
+        let cfg = load_from_start_dir(&repo, Some(&home))
+            .unwrap_or_else(|err| panic!("load config: {err}"));
+        assert_eq!(cfg.store.backend, crate::store::StoreBackendKind::Turso);
+        assert_eq!(
+            cfg.store.path,
+            Some(PathBuf::from(".trueflow/custom.jsonl"))
+        );
+    }
+
+    #[test]
+    fn store_config_rejects_unknown_backend() {
+        let err = toml::from_str::<TrueflowConfig>("[store]\nbackend = \"postgres\"\n")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("unknown variant"), "unexpected error: {err}");
     }
 }

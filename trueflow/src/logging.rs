@@ -1,4 +1,4 @@
-use anyhow::{Context, Result};
+use anyhow::Result;
 use clap::ValueEnum;
 use std::fs::{self, OpenOptions};
 use std::path::PathBuf;
@@ -7,7 +7,7 @@ use tracing_subscriber::fmt;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
-use crate::store::FileStore;
+use crate::store::StoreLocation;
 
 #[derive(Copy, Clone, Debug, ValueEnum)]
 #[clap(rename_all = "lower")]
@@ -73,11 +73,8 @@ fn init_file_subscriber(level: LevelFilter, log_file: std::fs::File) -> Result<(
 }
 
 fn create_log_file() -> Result<std::fs::File> {
-    let store = FileStore::new()?;
-    let db_path = store.db_path();
-    let trueflow_dir = db_path
-        .parent()
-        .context("Failed to resolve .trueflow directory")?;
+    let location = StoreLocation::discover()?;
+    let trueflow_dir = location.trueflow_dir();
 
     let log_dir = trueflow_dir.join("logs");
     fs::create_dir_all(&log_dir)?;

@@ -2,7 +2,7 @@ use anyhow::Result;
 use std::path::PathBuf;
 
 use crate::cli::Cli;
-use crate::store::StoreLocation;
+use crate::store::{StoreLocation, StoreOverrides};
 
 pub struct TrueflowContext {
     pub invocation: Cli,
@@ -15,5 +15,12 @@ impl TrueflowContext {
 
     pub fn trueflow_dir(&self) -> Result<PathBuf> {
         Ok(StoreLocation::discover_readonly()?.trueflow_dir())
+    }
+
+    pub fn store_overrides(&self) -> StoreOverrides {
+        StoreOverrides {
+            backend: self.invocation.store_backend,
+            path: self.invocation.store_path.clone(),
+        }
     }
 }

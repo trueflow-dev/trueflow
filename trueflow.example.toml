@@ -1,6 +1,15 @@
 # trueflow runtime configuration (defaults)
 # Project brand/site metadata lives separately in `trueflow.metadata.toml`.
 
+[store]
+# Storage backend adapter: turso (default) or jsonl.
+# Can also be overridden via `--store-backend` / `TRUEFLOW_STORE_BACKEND`.
+backend = "turso"
+# Optional explicit path to the store database file.
+# Defaults to `.trueflow/cache/trueflow.db` (turso) or `.trueflow/reviews.jsonl` (jsonl).
+# Can also be overridden via `--store-path` / `TRUEFLOW_STORE_PATH`.
+# path = ".trueflow/cache/trueflow.db"
+
 [review]
 # Only include specific block kinds (case-insensitive). Empty means all.
 only = []

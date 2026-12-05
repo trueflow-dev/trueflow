@@ -22,8 +22,127 @@ use self::jsonl::JsonlStoreBackend;
 use self::jsonl::parse_records_jsonl;
 
 const TRUEFLOW_DIR: &str = ".trueflow";
-const DB_FILE: &str = "reviews.jsonl";
+const JSONL_DB_FILE: &str = "reviews.jsonl";
+const TURSO_CACHE_SUBDIR: &str = "cache";
+const TURSO_DB_FILE: &str = "trueflow.db";
+pub const STORE_BACKEND_ENV: &str = "TRUEFLOW_STORE_BACKEND";
+pub const STORE_PATH_ENV: &str = "TRUEFLOW_STORE_PATH";
 pub const CURRENT_VERSION: u32 = 5;
+
+#[derive(
+    Serialize, Deserialize, Debug, Clone, Copy, Default, PartialEq, Eq, Hash, clap::ValueEnum,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum StoreBackendKind {
+    #[default]
+    Turso,
+    Jsonl,
+}
+
+impl StoreBackendKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Turso => "turso",
+            Self::Jsonl => "jsonl",
+        }
+    }
+}
+
+impl fmt::Display for StoreBackendKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for StoreBackendKind {
+    type Err = anyhow::Error;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "turso" => Ok(Self::Turso),
+            "jsonl" => Ok(Self::Jsonl),
+            other => Err(anyhow!(
+                "unsupported store backend {other:?}; expected \"turso\" or \"jsonl\""
+            )),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StoreOverrides {
+    pub backend: Option<StoreBackendKind>,
+    pub path: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StorePathOrigin {
+    CliOrEnv(PathBuf),
+    RepoRelative(PathBuf),
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct StoreEnvValues {
+    pub backend: Option<String>,
+    pub path: Option<PathBuf>,
+}
+
+impl StoreEnvValues {
+    pub(crate) fn read() -> Self {
+        let backend = std::env::var(STORE_BACKEND_ENV)
+            .ok()
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty());
+        let path = std::env::var_os(STORE_PATH_ENV)
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from);
+        Self { backend, path }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedStoreSettings {
+    pub backend: StoreBackendKind,
+    pub path: Option<StorePathOrigin>,
+}
+
+impl ResolvedStoreSettings {
+    pub fn resolve(
+        overrides: &StoreOverrides,
+        config: &crate::config::StoreConfig,
+    ) -> Result<Self> {
+        resolve_store_settings_from(overrides, &StoreEnvValues::read(), config)
+    }
+
+    pub fn resolve_from_config(overrides: &StoreOverrides) -> Result<Self> {
+        let config = crate::config::load().unwrap_or_default();
+        Self::resolve(overrides, &config.store)
+    }
+}
+
+pub(crate) fn resolve_store_settings_from(
+    overrides: &StoreOverrides,
+    env_values: &StoreEnvValues,
+    config: &crate::config::StoreConfig,
+) -> Result<ResolvedStoreSettings> {
+    let backend = match overrides.backend {
+        Some(backend) => backend,
+        None => match env_values.backend.as_deref() {
+            Some(raw) => raw.parse::<StoreBackendKind>()?,
+            None => config.backend,
+        },
+    };
+    let path = match overrides.path.as_ref() {
+        Some(path) => Some(StorePathOrigin::CliOrEnv(path.clone())),
+        None => match env_values.path.as_ref() {
+            Some(path) => Some(StorePathOrigin::CliOrEnv(path.clone())),
+            None => config
+                .path
+                .as_ref()
+                .map(|path| StorePathOrigin::RepoRelative(path.clone())),
+        },
+    };
+    Ok(ResolvedStoreSettings { backend, path })
+}
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema)]
 #[serde(tag = "type")]
@@ -1522,6 +1641,12 @@ pub struct StoreLocation {
 }
 
 impl StoreLocation {
+    pub fn from_root(root_path: impl Into<PathBuf>) -> Self {
+        Self {
+            root_path: root_path.into(),
+        }
+    }
+
     pub fn discover_readonly() -> Result<Self> {
         if let Ok(Some(root)) = vcs::git_root_from_workdir() {
             return Ok(Self { root_path: root });
@@ -1541,8 +1666,45 @@ impl StoreLocation {
         Ok(location)
     }
 
+    pub fn root_path(&self) -> &Path {
+        &self.root_path
+    }
+
     pub fn db_path(&self) -> PathBuf {
-        self.trueflow_dir().join(DB_FILE)
+        self.jsonl_db_path()
+    }
+
+    pub fn jsonl_db_path(&self) -> PathBuf {
+        self.trueflow_dir().join(JSONL_DB_FILE)
+    }
+
+    pub fn turso_db_path(&self) -> PathBuf {
+        self.trueflow_dir()
+            .join(TURSO_CACHE_SUBDIR)
+            .join(TURSO_DB_FILE)
+    }
+
+    pub fn resolve_db_path(&self, settings: &ResolvedStoreSettings) -> Result<PathBuf> {
+        match settings.path.as_ref() {
+            Some(StorePathOrigin::CliOrEnv(path)) => {
+                if path.is_absolute() {
+                    Ok(path.clone())
+                } else {
+                    Ok(std::env::current_dir()?.join(path))
+                }
+            }
+            Some(StorePathOrigin::RepoRelative(path)) => {
+                if path.is_absolute() {
+                    Ok(path.clone())
+                } else {
+                    Ok(self.root_path.join(path))
+                }
+            }
+            None => Ok(match settings.backend {
+                StoreBackendKind::Turso => self.turso_db_path(),
+                StoreBackendKind::Jsonl => self.jsonl_db_path(),
+            }),
+        }
     }
 
     pub fn trueflow_dir(&self) -> PathBuf {
@@ -1559,8 +1721,8 @@ impl StoreLocation {
 }
 
 /// The closest ancestor of `start_dir` holding a `.trueflow` store. `$HOME` and
-/// legacy cache-only `.trueflow/cache` folders are skipped so non-git projects
-/// never deposit review records into a cache directory.
+/// legacy cache-only `.trueflow/cache` folders without a TursoDB database are
+/// skipped so non-git projects never deposit review records into a cache directory.
 fn existing_store_root_outside_git(start_dir: &Path, home_dir: Option<&Path>) -> Option<PathBuf> {
     start_dir
         .ancestors()
@@ -1577,7 +1739,13 @@ fn is_usable_trueflow_store_dir(trueflow_dir: &Path) -> bool {
         .filter_map(Result::ok)
         .map(|entry| entry.file_name())
         .collect();
-    names.as_slice() != [std::ffi::OsStr::new("cache")]
+    if names.as_slice() == [std::ffi::OsStr::new(TURSO_CACHE_SUBDIR)] {
+        return trueflow_dir
+            .join(TURSO_CACHE_SUBDIR)
+            .join(TURSO_DB_FILE)
+            .is_file();
+    }
+    true
 }
 
 pub struct FileStore {
@@ -1991,5 +2159,82 @@ mod tests {
         assert_eq!(merged.len(), 2);
         assert_eq!(merged[0].id, "unique");
         assert_eq!(merged[1].id, "dup");
+    }
+
+    #[test]
+    fn store_settings_precedence_prefers_cli_over_env_over_config() {
+        let config = crate::config::StoreConfig {
+            backend: StoreBackendKind::Jsonl,
+            path: Some(PathBuf::from("config-path.jsonl")),
+        };
+        let env_values = StoreEnvValues {
+            backend: Some("turso".to_string()),
+            path: Some(PathBuf::from("env-path.db")),
+        };
+        let overrides = StoreOverrides {
+            backend: Some(StoreBackendKind::Jsonl),
+            path: Some(PathBuf::from("cli-path.jsonl")),
+        };
+
+        let from_cli = resolve_store_settings_from(&overrides, &env_values, &config)
+            .unwrap_or_else(|error| panic!("cli settings: {error}"));
+        assert_eq!(from_cli.backend, StoreBackendKind::Jsonl);
+        assert_eq!(
+            from_cli.path,
+            Some(StorePathOrigin::CliOrEnv(PathBuf::from("cli-path.jsonl")))
+        );
+
+        let from_env =
+            resolve_store_settings_from(&StoreOverrides::default(), &env_values, &config)
+                .unwrap_or_else(|error| panic!("env settings: {error}"));
+        assert_eq!(from_env.backend, StoreBackendKind::Turso);
+        assert_eq!(
+            from_env.path,
+            Some(StorePathOrigin::CliOrEnv(PathBuf::from("env-path.db")))
+        );
+
+        let from_config = resolve_store_settings_from(
+            &StoreOverrides::default(),
+            &StoreEnvValues::default(),
+            &config,
+        )
+        .unwrap_or_else(|error| panic!("config settings: {error}"));
+        assert_eq!(from_config.backend, StoreBackendKind::Jsonl);
+        assert_eq!(
+            from_config.path,
+            Some(StorePathOrigin::RepoRelative(PathBuf::from(
+                "config-path.jsonl"
+            )))
+        );
+    }
+
+    #[test]
+    fn store_location_resolves_default_turso_and_jsonl_paths_and_usability() {
+        let base = std::env::temp_dir().join(format!(
+            "trueflow_store_location_test_{}",
+            uuid::Uuid::new_v4()
+        ));
+        let cache_only = base.join("cache_only");
+        fs::create_dir_all(cache_only.join(".trueflow/cache"))
+            .unwrap_or_else(|error| panic!("create cache_only: {error}"));
+        assert!(!is_usable_trueflow_store_dir(&cache_only.join(".trueflow")));
+
+        let with_turso = base.join("with_turso");
+        fs::create_dir_all(with_turso.join(".trueflow/cache"))
+            .unwrap_or_else(|error| panic!("create with_turso: {error}"));
+        fs::write(with_turso.join(".trueflow/cache/trueflow.db"), b"")
+            .unwrap_or_else(|error| panic!("create dummy db: {error}"));
+        assert!(is_usable_trueflow_store_dir(&with_turso.join(".trueflow")));
+
+        let location = StoreLocation::from_root(with_turso.clone());
+        assert_eq!(
+            location.turso_db_path(),
+            with_turso.join(".trueflow/cache/trueflow.db")
+        );
+        assert_eq!(
+            location.jsonl_db_path(),
+            with_turso.join(".trueflow/reviews.jsonl")
+        );
+        let _ = fs::remove_dir_all(&base);
     }
 }
