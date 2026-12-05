@@ -69,6 +69,16 @@ impl TerminalCapabilities {
     where
         F: FnOnce() -> io::Result<bool>,
     {
+        if !cfg!(windows) {
+            // On Unix, `should_request_keyboard_enhancement` always requests
+            // kitty enhancement optimistically regardless of probe output, so
+            // avoid running crossterm's blocking 2s TTY probe.
+            let _ = (probe_mode, probe);
+            return Self {
+                keyboard_enhancement_supported: true,
+            };
+        }
+
         match probe_mode {
             KeyboardEnhancementProbeMode::Auto => {
                 Self::from_keyboard_enhancement_support_result(probe())
@@ -444,7 +454,7 @@ mod tests {
     }
 
     #[test]
-    fn terminal_capabilities_auto_mode_runs_keyboard_enhancement_probe() {
+    fn terminal_capabilities_auto_mode_skips_probe_on_unix_and_probes_on_windows() {
         let mut probe_called = false;
 
         let capabilities = TerminalCapabilities::detect_with_probe_mode(
@@ -455,7 +465,7 @@ mod tests {
             },
         );
 
-        assert!(probe_called);
+        assert_eq!(probe_called, cfg!(windows));
         assert!(capabilities.keyboard_enhancement_supported());
     }
 
