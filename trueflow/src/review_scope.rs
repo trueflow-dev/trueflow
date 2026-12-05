@@ -68,6 +68,16 @@ impl ScopePreset {
         }
     }
 
+    pub fn is_diff_scope(&self) -> bool {
+        match self {
+            ScopePreset::All => false,
+            ScopePreset::MainDiff
+            | ScopePreset::DirtyWorktree
+            | ScopePreset::Commit { .. }
+            | ScopePreset::RevisionRange { .. } => true,
+        }
+    }
+
     pub fn diff_query_for_path(&self, path: &str) -> DiffQuery {
         match self {
             ScopePreset::All | ScopePreset::MainDiff => DiffQuery::MainDiff {
@@ -341,5 +351,26 @@ mod tests {
 
         let options = default_scope_options(&commits);
         assert!(options[2].label.ends_with("..."));
+    }
+
+    #[test]
+    fn scope_preset_distinguishes_diff_scopes_from_all_scope() {
+        assert!(!ScopePreset::All.is_diff_scope());
+        assert!(ScopePreset::MainDiff.is_diff_scope());
+        assert!(ScopePreset::DirtyWorktree.is_diff_scope());
+        assert!(
+            ScopePreset::Commit {
+                id: "abc1234".to_string(),
+                summary: "commit".to_string(),
+            }
+            .is_diff_scope()
+        );
+        assert!(
+            ScopePreset::RevisionRange {
+                start: "abc1234".to_string(),
+                end: "def5678".to_string(),
+            }
+            .is_diff_scope()
+        );
     }
 }

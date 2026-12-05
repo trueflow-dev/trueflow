@@ -8427,6 +8427,9 @@ fn changed_focus_line_span_for_source_node(
     node: &ContentNodeSnapshot,
     file_line_count: usize,
 ) -> Option<std::ops::Range<usize>> {
+    if !state.review_scope.is_diff_scope() {
+        return None;
+    }
     let focus_block_line_span = focus_block_line_span_for_node(state, node, file_line_count)?;
     let vcs::FileDiff::Text { hunks, .. } = cached_file_diff_for_node(state, node)? else {
         return None;
@@ -15604,6 +15607,7 @@ mod diff_scope_tests {
         );
         let (mut state, file_id, _block_id) =
             build_state_with_block_file(&file_path, file_content, block_content, 4, 9);
+        state.review_scope = ScopePreset::MainDiff;
         state.view_mode = ViewMode::Source;
         state.file_diff_cache.insert(
             PathBuf::from("src/lib.rs"),
@@ -15680,6 +15684,29 @@ mod diff_scope_tests {
             ),
             5
         );
+    }
+
+    #[test]
+    fn build_file_lines_source_mode_skips_git_diff_query_in_all_scope() {
+        let file_path = temp_test_file_path("tui_file_source_skips_diff_in_all_scope");
+        let file_content =
+            "line1\nline2\nline3\nline4\nline5\nline6\nline7\nline8\nline9\nline10\n";
+        let block_content = "line5\nline6\nline7\nline8\nline9\n";
+        let (mut state, file_id, _block_id) =
+            build_state_with_block_file(&file_path, file_content, block_content, 4, 9);
+        state.review_scope = ScopePreset::All;
+        state.view_mode = ViewMode::Source;
+        let node = state.navigator.tree.node(file_id);
+        let snapshot = ContentNodeSnapshot::from_node(node);
+        let palette = UiPalette::default();
+
+        let content = build_file_lines(&mut state, &snapshot, &palette, 5, 80);
+
+        assert!(
+            state.file_diff_cache.is_empty(),
+            "Source mode in ScopePreset::All must not execute git diff queries inside draw()"
+        );
+        assert_eq!(content.focus_row_range, Some(4..9));
     }
 
     #[test]
