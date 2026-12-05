@@ -6,7 +6,7 @@ use crate::coverage::{
 };
 use crate::repo_path::RepoPath;
 use crate::scanner;
-use crate::store::{FileStore, Record, ReviewCheck, ReviewStore, Verdict};
+use crate::store::{Record, ReviewCheck, ReviewStore, Verdict};
 use crate::sub_splitter;
 use crate::tree;
 use anyhow::{Context, Result, anyhow, bail};
@@ -90,7 +90,7 @@ impl LocationFilter<'_> {
 }
 
 pub fn run(
-    _context: &TrueflowContext,
+    context: &TrueflowContext,
     fingerprint: &str,
     location: LocationFilter<'_>,
     split: bool,
@@ -113,7 +113,7 @@ pub fn run(
     if split {
         let sub_blocks = sub_splitter::split(&matched.block, matched.language)?;
         if coverage {
-            let (tree, database) = load_coverage_inputs(&files)?;
+            let (tree, database) = load_coverage_inputs(context, &files)?;
             let coverage_index = CoverageIndex::build(&tree, &database)?;
             let outputs = sub_blocks
                 .into_iter()
@@ -127,7 +127,7 @@ pub fn run(
             println!("{}", serde_json::to_string_pretty(&sub_blocks)?);
         }
     } else if coverage {
-        let (tree, database) = load_coverage_inputs(&files)?;
+        let (tree, database) = load_coverage_inputs(context, &files)?;
         let coverage_index = CoverageIndex::build(&tree, &database)?;
         let output = InspectCoverageOutput {
             coverage: build_coverage_summary(&coverage_index, &matched.path, &matched.block),
@@ -215,10 +215,11 @@ fn ambiguous_match_error(matches: &[MatchedBlock]) -> anyhow::Error {
 }
 
 fn load_coverage_inputs(
+    context: &TrueflowContext,
     files: &[crate::block::FileState],
 ) -> Result<(tree::Tree, crate::store::ReviewDatabase)> {
     let tree = tree::build_tree_from_files(files);
-    let store = FileStore::new()?;
+    let store = context.open_store_readonly()?;
     let database = store.load_database()?;
     Ok((tree, database))
 }

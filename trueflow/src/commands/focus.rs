@@ -88,7 +88,8 @@ pub fn run(context: &TrueflowContext, args: &FocusArgs) -> Result<()> {
         std::env::set_current_dir(root).context("failed to enter repository root for focus")?;
     }
     let config = crate::config::load()?;
-    let (collected, database) = onboard::collect_with_database(&config, true)?;
+    let store_overrides = context.store_overrides();
+    let (collected, database) = onboard::collect_with_database(&config, &store_overrides, true)?;
     let scope = match (&loaded, &args.path) {
         (Some(plan), _) => plan.target_scope(),
         (None, Some(path)) => FocusScope::Under(path.clone()),
@@ -172,7 +173,8 @@ pub fn run(context: &TrueflowContext, args: &FocusArgs) -> Result<()> {
             })?;
             drop(collected);
             drop(database);
-            let (fresh, fresh_database) = onboard::collect_with_database(&config, true)?;
+            let (fresh, fresh_database) =
+                onboard::collect_with_database(&config, &store_overrides, true)?;
             let fresh_inventory =
                 FocusInventory::capture_with_database(&fresh, &scope, &fresh_database)?;
             ensure!(

@@ -13,13 +13,17 @@ use turso::transaction::TransactionBehavior;
 use turso::{Builder, Connection, Database, Row, Value};
 
 use crate::declaration::DeclarationProjectionHash;
+use crate::feedback_export::{
+    FeedbackCursor, FeedbackCursorCheckpoint, reconcile_feedback_cursor_after_removal,
+    validate_feedback_cursor_shape,
+};
 use crate::hashing::TreeHash;
 use crate::repo_path::RepoPath;
 
 use super::{
     Attestation, BlockDeletion, BlockState, CommentAnchor, CommentScope, CommitId,
-    DeclarationDeletion, DeclarationRecordLocator, Identity, Record, RepoRef, ReviewCheck,
-    ReviewTargetRef, StoreFingerprint, VcsSystem, Verdict,
+    DeclarationDeletion, DeclarationRecordLocator, Identity, Record, RepoRef, ResetStoreOutcome,
+    ReviewCheck, ReviewTargetRef, StoreFingerprint, VcsSystem, Verdict,
 };
 
 pub(crate) const TURSO_SCHEMA_VERSION: u32 = 1;
@@ -439,6 +443,186 @@ impl TursoStoreBackend {
         };
         Ok(result)
     }
+
+    pub(crate) fn read_feedback_cursor(&self) -> Result<Option<FeedbackCursor>> {
+        let Some(cursor) = self.with_existing_read(read_feedback_cursor_conn)? else {
+            return Ok(None);
+        };
+        Ok(cursor)
+    }
+
+    pub(crate) fn write_feedback_cursor(&self, cursor: &FeedbackCursor) -> Result<()> {
+        validate_feedback_cursor_shape(cursor)?;
+        let params = feedback_cursor_to_params(cursor)?;
+        self.with_write(move |mut conn| async move {
+            let tx = conn
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .await
+                .context("failed to start TursoDB feedback cursor transaction")?;
+            write_feedback_cursor_on(&tx, params).await?;
+            tx.commit()
+                .await
+                .context("failed to commit TursoDB feedback cursor transaction")?;
+            Ok(())
+        })
+    }
+
+    pub(crate) fn reset_records_with_cursor_reconcile<F>(
+        &self,
+        should_remove: F,
+    ) -> Result<ResetStoreOutcome>
+    where
+        F: Fn(&Record) -> bool,
+    {
+        if !self.db_path.exists() {
+            return Ok(ResetStoreOutcome {
+                removed_ids: Vec::new(),
+                remaining_count: 0,
+            });
+        }
+
+        self.with_write(move |mut conn| async move {
+            let tx = conn
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .await
+                .context("failed to start TursoDB reset transaction")?;
+            let current_records = read_all_records_on(&tx).await?;
+            let removed_ids: Vec<String> = current_records
+                .iter()
+                .filter(|record| should_remove(record))
+                .map(|record| record.id.clone())
+                .collect();
+
+            if removed_ids.is_empty() {
+                let remaining_count = current_records.len();
+                tx.rollback()
+                    .await
+                    .context("failed to roll back no-op TursoDB reset transaction")?;
+                return Ok(ResetStoreOutcome {
+                    removed_ids,
+                    remaining_count,
+                });
+            }
+
+            let removed_set: std::collections::HashSet<&str> =
+                removed_ids.iter().map(String::as_str).collect();
+            let prepared_cursor = match read_feedback_cursor_on(&tx).await? {
+                Some(current_cursor) => {
+                    let reconciled = reconcile_feedback_cursor_after_removal(
+                        &current_cursor,
+                        &current_records,
+                        &removed_set,
+                    )?;
+                    Some(feedback_cursor_to_params(&reconciled)?)
+                }
+                None => None,
+            };
+
+            for id in &removed_ids {
+                tx.execute("DELETE FROM review_records WHERE id = ?1", [id.as_str()])
+                    .await
+                    .with_context(|| {
+                        format!("failed to delete review record {id:?} during TursoDB reset")
+                    })?;
+            }
+            if let Some(cursor_params) = prepared_cursor {
+                write_feedback_cursor_on(&tx, cursor_params).await?;
+            }
+            increment_review_generation(&tx).await?;
+            tx.commit()
+                .await
+                .context("failed to commit TursoDB reset transaction")?;
+
+            let remaining_count = current_records.len().saturating_sub(removed_ids.len());
+            Ok(ResetStoreOutcome {
+                removed_ids,
+                remaining_count,
+            })
+        })
+    }
+}
+
+async fn read_feedback_cursor_conn(conn: Connection) -> Result<Option<FeedbackCursor>> {
+    read_feedback_cursor_on(&conn).await
+}
+
+async fn read_feedback_cursor_on(conn: &Connection) -> Result<Option<FeedbackCursor>> {
+    let mut rows = conn
+        .query(
+            "SELECT version, record_count, last_record_id, record_ids_sha256, pending_record_ids_json
+             FROM feedback_cursor WHERE slot = 1",
+            (),
+        )
+        .await
+        .context("failed to query feedback_cursor from TursoDB")?;
+    let Some(row) = rows
+        .next()
+        .await
+        .context("failed to read feedback_cursor row from TursoDB")?
+    else {
+        return Ok(None);
+    };
+
+    let version_i64 = get_required_i64(&row, 0, "version")?;
+    let version = u32::try_from(version_i64)
+        .with_context(|| format!("invalid feedback cursor version {version_i64}"))?;
+    let record_count_i64 = get_required_i64(&row, 1, "record_count")?;
+    let record_count = u64::try_from(record_count_i64)
+        .with_context(|| format!("invalid feedback cursor record_count {record_count_i64}"))?;
+    let last_record_id = get_optional_text(&row, 2, "last_record_id")?;
+    let record_ids_sha256 = get_required_text(&row, 3, "record_ids_sha256")?;
+    let pending_json = get_required_text(&row, 4, "pending_record_ids_json")?;
+    let pending_record_ids: Vec<String> = serde_json::from_str(&pending_json)
+        .context("invalid pending_record_ids_json in TursoDB feedback_cursor")?;
+
+    let cursor = FeedbackCursor {
+        version,
+        checkpoint: FeedbackCursorCheckpoint {
+            record_count,
+            last_record_id,
+            record_ids_sha256,
+        },
+        pending_record_ids,
+    };
+    validate_feedback_cursor_shape(&cursor)?;
+    Ok(Some(cursor))
+}
+
+fn feedback_cursor_to_params(cursor: &FeedbackCursor) -> Result<Vec<Value>> {
+    validate_feedback_cursor_shape(cursor)?;
+    let record_count = i64::try_from(cursor.checkpoint.record_count).with_context(|| {
+        format!(
+            "feedback cursor record_count {} exceeds SQLite integer range",
+            cursor.checkpoint.record_count
+        )
+    })?;
+    let pending_json = serde_json::to_string(&cursor.pending_record_ids)
+        .context("failed to serialize feedback cursor pending_record_ids")?;
+    Ok(vec![
+        Value::Integer(1),
+        Value::Integer(i64::from(cursor.version)),
+        Value::Integer(record_count),
+        opt_text(cursor.checkpoint.last_record_id.clone()),
+        Value::Text(cursor.checkpoint.record_ids_sha256.clone()),
+        Value::Text(pending_json),
+    ])
+}
+
+async fn write_feedback_cursor_on(conn: &Connection, params: Vec<Value>) -> Result<()> {
+    conn.execute(
+        "INSERT OR REPLACE INTO feedback_cursor (
+            slot,
+            version,
+            record_count,
+            last_record_id,
+            record_ids_sha256,
+            pending_record_ids_json
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params,
+    )
+    .await
+    .context("failed to persist feedback_cursor in TursoDB")?;
+    Ok(())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

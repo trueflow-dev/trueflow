@@ -10,6 +10,7 @@ use crate::feedback_since::ResolvedFeedbackSince as ParsedFeedbackSince;
 use crate::hashing::hex_digest;
 use crate::repo_path::RepoPath;
 use crate::scanner::{self, DirectScanPathIgnoreMatcher, ScanOptions};
+use crate::store::turso::TursoStoreBackend;
 use crate::store::{
     BlockState, CommentAnchor, DeclarationAnchorRange, DeclarationRecordLocator, FileStore, Record,
     RepoRef, ReviewTargetRef, ReviewedBlockChange, TreeHash,
@@ -921,7 +922,7 @@ pub fn resolve_since_filter(
         ParsedFeedbackSince::Timestamp(timestamp) => {
             FeedbackSinceFilter::TimestampInclusive(timestamp)
         }
-        ParsedFeedbackSince::Last => read_feedback_cursor(feedback_cursor_path(store).as_path())?
+        ParsedFeedbackSince::Last => read_feedback_cursor_for_store(store)?
             .map(FeedbackSinceFilter::Cursor)
             .unwrap_or(FeedbackSinceFilter::All),
     })
@@ -929,6 +930,48 @@ pub fn resolve_since_filter(
 
 pub fn feedback_cursor_path(store: &FileStore) -> PathBuf {
     store.trueflow_dir().join(FEEDBACK_CURSOR_FILE)
+}
+
+pub fn read_feedback_cursor_for_store(store: &FileStore) -> Result<Option<FeedbackCursor>> {
+    match store.turso_backend() {
+        Some(backend) => {
+            if !backend.db_path().exists() {
+                return Ok(None);
+            }
+            let guard = FeedbackCursorReadGuard::acquire_for_store(store)?;
+            Ok(guard.cursor().cloned())
+        }
+        None => read_feedback_cursor(feedback_cursor_path(store).as_path()),
+    }
+}
+
+#[derive(Debug, Clone)]
+enum FeedbackCursorStorage {
+    Turso(TursoStoreBackend),
+    JsonFile(PathBuf),
+}
+
+impl FeedbackCursorStorage {
+    fn for_store(store: &FileStore) -> Self {
+        match store.turso_backend() {
+            Some(backend) => Self::Turso(backend.clone()),
+            None => Self::JsonFile(feedback_cursor_path(store)),
+        }
+    }
+
+    fn read_unlocked(&self) -> Result<Option<FeedbackCursor>> {
+        match self {
+            Self::Turso(backend) => backend.read_feedback_cursor(),
+            Self::JsonFile(path) => read_feedback_cursor_unlocked(path),
+        }
+    }
+
+    fn write(&self, cursor: &FeedbackCursor) -> Result<()> {
+        match self {
+            Self::Turso(backend) => backend.write_feedback_cursor(cursor),
+            Self::JsonFile(path) => write_feedback_cursor_atomically(path, cursor),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -943,6 +986,13 @@ pub(crate) struct FeedbackCursorReadGuard {
 }
 
 impl FeedbackCursorReadGuard {
+    pub(crate) fn acquire_for_store(store: &FileStore) -> Result<Self> {
+        let lock_file = open_feedback_cursor_lock(feedback_cursor_path(store).as_path())?;
+        lock_file.lock_shared()?;
+        let cursor = FeedbackCursorStorage::for_store(store).read_unlocked()?;
+        Ok(Self { lock_file, cursor })
+    }
+
     pub(crate) fn acquire(path: &Path) -> Result<Self> {
         let lock_file = open_feedback_cursor_lock(path)?;
         lock_file.lock_shared()?;
@@ -962,18 +1012,31 @@ impl Drop for FeedbackCursorReadGuard {
 }
 
 pub(crate) struct FeedbackCursorUpdateGuard {
-    path: PathBuf,
+    storage: FeedbackCursorStorage,
     lock_file: File,
     cursor: Option<FeedbackCursor>,
 }
 
 impl FeedbackCursorUpdateGuard {
+    pub(crate) fn acquire_for_store(store: &FileStore) -> Result<Self> {
+        let lock_file = open_feedback_cursor_lock(feedback_cursor_path(store).as_path())?;
+        lock_file.lock_exclusive()?;
+        let storage = FeedbackCursorStorage::for_store(store);
+        let cursor = storage.read_unlocked()?;
+        Ok(Self {
+            storage,
+            lock_file,
+            cursor,
+        })
+    }
+
     pub(crate) fn acquire(path: &Path) -> Result<Self> {
         let lock_file = open_feedback_cursor_lock(path)?;
         lock_file.lock_exclusive()?;
-        let cursor = read_feedback_cursor_unlocked(path)?;
+        let storage = FeedbackCursorStorage::JsonFile(path.to_path_buf());
+        let cursor = storage.read_unlocked()?;
         Ok(Self {
-            path: path.to_path_buf(),
+            storage,
             lock_file,
             cursor,
         })
@@ -1010,7 +1073,7 @@ impl FeedbackCursorUpdateGuard {
     }
 
     pub(crate) fn write_prepared(self, cursor: &FeedbackCursor) -> Result<()> {
-        write_feedback_cursor_atomically(&self.path, cursor)
+        self.storage.write(cursor)
     }
 
     pub(crate) fn commit(
@@ -1018,9 +1081,9 @@ impl FeedbackCursorUpdateGuard {
         records: &[Record],
         exported_record_ids: &HashSet<String>,
     ) -> Result<()> {
-        let current = read_feedback_cursor_unlocked(&self.path)?;
+        let current = self.storage.read_unlocked()?;
         let next = advance_feedback_cursor(current.as_ref(), records, exported_record_ids)?;
-        write_feedback_cursor_atomically(&self.path, &next)
+        self.storage.write(&next)
     }
 }
 
@@ -1028,6 +1091,12 @@ impl Drop for FeedbackCursorUpdateGuard {
     fn drop(&mut self) {
         let _ = self.lock_file.unlock();
     }
+}
+
+pub(crate) fn acquire_feedback_cursor_workflow_lock(store: &FileStore) -> Result<File> {
+    let lock_file = open_feedback_cursor_lock(feedback_cursor_path(store).as_path())?;
+    lock_file.lock_exclusive()?;
+    Ok(lock_file)
 }
 
 pub(crate) fn feedback_since_filter_for_cursor(
@@ -1194,7 +1263,7 @@ fn read_feedback_cursor_unlocked(path: &Path) -> Result<Option<FeedbackCursor>> 
     Ok(Some(cursor))
 }
 
-fn validate_feedback_cursor_shape(cursor: &FeedbackCursor) -> Result<()> {
+pub(crate) fn validate_feedback_cursor_shape(cursor: &FeedbackCursor) -> Result<()> {
     if cursor.version != FEEDBACK_CURSOR_SCHEMA_VERSION {
         return Err(anyhow!(
             "Unsupported feedback cursor version {}; expected {}",
@@ -3209,5 +3278,79 @@ mod tests {
             assert!(value.get("start_byte").is_none());
             assert!(value.get("end_byte").is_none());
         }
+    }
+
+    #[test]
+    fn turso_feedback_cursor_persists_in_db_and_reconciles_atomically_on_reset() {
+        use crate::store::{ResolvedStoreSettings, ReviewStore, StoreBackendKind};
+
+        let root =
+            std::env::temp_dir().join(format!("trueflow_turso_feedback_cursor_{}", Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap_or_else(|error| panic!("create root: {error}"));
+        let store = FileStore::for_root_with_settings(
+            root.clone(),
+            &ResolvedStoreSettings {
+                backend: StoreBackendKind::Turso,
+                path: None,
+            },
+        )
+        .unwrap_or_else(|error| panic!("open store: {error}"));
+
+        let r1 = build_record("r1", "1111111", "src/a.rs", 10, Verdict::Comment);
+        let r2 = build_record("r2", "2222222", "src/b.rs", 20, Verdict::Comment);
+        let r3 = build_record("r3", "2222222", "src/c.rs", 30, Verdict::Comment);
+        store
+            .append_batch(&[r1.clone(), r2.clone(), r3.clone()])
+            .unwrap_or_else(|error| panic!("append records: {error}"));
+
+        assert!(
+            read_feedback_cursor_for_store(&store)
+                .unwrap_or_else(|error| panic!("initial cursor: {error}"))
+                .is_none()
+        );
+
+        let guard = FeedbackCursorUpdateGuard::acquire_for_store(&store)
+            .unwrap_or_else(|error| panic!("acquire guard: {error}"));
+        let exported = HashSet::from(["r1".to_string()]);
+        guard
+            .commit(&[r1, r2.clone(), r3], &exported)
+            .unwrap_or_else(|error| panic!("commit cursor: {error}"));
+
+        assert!(
+            !feedback_cursor_path(&store).exists(),
+            "TursoDB backend must not create a sidecar .trueflow/feedback.cursor file"
+        );
+        let read_guard = FeedbackCursorReadGuard::acquire_for_store(&store)
+            .unwrap_or_else(|error| panic!("read guard: {error}"));
+        let cursor = read_guard
+            .cursor()
+            .unwrap_or_else(|| panic!("expected stored cursor"));
+        assert_eq!(cursor.checkpoint.record_count, 3);
+        assert_eq!(
+            cursor.pending_record_ids,
+            vec!["r2".to_string(), "r3".to_string()]
+        );
+        drop(read_guard);
+
+        let removed = store
+            .reset_records_with_cursor_reconcile(|rec| rec.id == "r3")
+            .unwrap_or_else(|error| panic!("atomic reset: {error}"));
+        assert_eq!(removed.removed_ids, vec!["r3".to_string()]);
+        assert_eq!(removed.remaining_count, 2);
+
+        let surviving = store
+            .read_history()
+            .unwrap_or_else(|error| panic!("read surviving: {error}"));
+        let reconciled = read_feedback_cursor_for_store(&store)
+            .unwrap_or_else(|error| panic!("read reconciled cursor: {error}"))
+            .unwrap_or_else(|| panic!("expected reconciled cursor"));
+        assert_eq!(reconciled.checkpoint.record_count, 2);
+        assert_eq!(reconciled.pending_record_ids, vec!["r2".to_string()]);
+        feedback_since_filter_for_cursor(Some(&reconciled), &surviving).unwrap_or_else(|error| {
+            panic!("reconciled cursor must validate against surviving records: {error}")
+        });
+        assert_eq!(surviving[1].id, r2.id);
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

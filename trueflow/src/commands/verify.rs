@@ -1,5 +1,6 @@
+use crate::context::TrueflowContext;
 use crate::gpg::GpgClient;
-use crate::store::{AttestationKind, Canonicalization, FileStore, Record, ReviewStore};
+use crate::store::{AttestationKind, Canonicalization, Record, ReviewStore};
 use anyhow::Result;
 use tracing::info;
 
@@ -21,8 +22,8 @@ impl<'a> VerifySelection<'a> {
     }
 }
 
-pub fn run(selection: VerifySelection<'_>) -> Result<()> {
-    let store = FileStore::new()?;
+pub fn run(context: &TrueflowContext, selection: VerifySelection<'_>) -> Result<()> {
+    let store = context.open_store_readonly()?;
     let records = store.read_history()?;
 
     let filtered = filter_records(records, selection);

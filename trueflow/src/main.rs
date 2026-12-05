@@ -133,6 +133,7 @@ fn main() -> Result<()> {
             *coverage,
         ),
         Commands::Verify { all, id } => commands::verify::run(
+            &context,
             commands::verify::VerifySelection::from_clap_args(*all, id.as_deref()),
         ),
         Commands::Log(args) => commands::log::run(&context, args),

@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 use std::io::{BufWriter, Write};
 
 use anyhow::{Result, bail};
@@ -6,13 +5,12 @@ use clap::Args;
 use serde::Serialize;
 
 use crate::context::TrueflowContext;
-use crate::feedback_export::{self, FeedbackCursorUpdateGuard};
-use crate::store::{CommitId, FileStore, Identity, Record, ReviewStore};
+use crate::store::{CommitId, Identity, Record, ReviewStore};
 use crate::vcs;
 
 #[derive(Debug, Clone, Args)]
 pub struct ResetArgs {
-    /// Preview which records would be removed without mutating `.trueflow/reviews.jsonl`
+    /// Preview which records would be removed without mutating the review store
     #[arg(long)]
     pub dry_run: bool,
 
@@ -37,7 +35,7 @@ pub struct ResetPartition {
     pub removed_ids: Vec<String>,
 }
 
-pub fn run(_context: &TrueflowContext, args: &ResetArgs) -> Result<()> {
+pub fn run(context: &TrueflowContext, args: &ResetArgs) -> Result<()> {
     let repo_snapshot = vcs::snapshot_from_workdir();
     let Some(repo) = repo_snapshot.repo() else {
         bail!("trueflow reset requires a Git repository");
@@ -50,7 +48,7 @@ pub fn run(_context: &TrueflowContext, args: &ResetArgs) -> Result<()> {
         email: git_cfg.email,
     };
 
-    let store = FileStore::open_readonly()?;
+    let store = context.open_store_readonly()?;
     let report = if args.dry_run {
         let records = store.read_history()?;
         let partition = partition_records_for_reset(records, &current_identity, &current_revision);
@@ -63,59 +61,17 @@ pub fn run(_context: &TrueflowContext, args: &ResetArgs) -> Result<()> {
             removed_record_ids: partition.removed_ids,
         }
     } else {
-        let cursor_path = feedback_export::feedback_cursor_path(&store);
-        let cursor_guard = FeedbackCursorUpdateGuard::acquire_if_present(&cursor_path)?;
-        let (report, prepared_cursor) = store.rewrite_history_with(|records| {
-            let removed_set: HashSet<&str> = records
-                .iter()
-                .filter(|record| {
-                    record_matches_reset_scope(record, &current_identity, &current_revision)
-                })
-                .map(|record| record.id.as_str())
-                .collect();
-
-            if removed_set.is_empty() {
-                let remaining_count = records.len();
-                return Ok((
-                    None,
-                    (
-                        ResetReport {
-                            dry_run: false,
-                            identity: current_identity.clone(),
-                            revision: current_revision.clone(),
-                            removed_count: 0,
-                            remaining_count,
-                            removed_record_ids: Vec::new(),
-                        },
-                        None,
-                    ),
-                ));
-            }
-
-            let prepared = match cursor_guard.as_ref() {
-                Some(guard) => {
-                    guard.prepare_reconciled_cursor_after_removal(&records, &removed_set)?
-                }
-                None => None,
-            };
-
-            let partition =
-                partition_records_for_reset(records, &current_identity, &current_revision);
-            let report = ResetReport {
-                dry_run: false,
-                identity: current_identity.clone(),
-                revision: current_revision.clone(),
-                removed_count: partition.removed_ids.len(),
-                remaining_count: partition.surviving.len(),
-                removed_record_ids: partition.removed_ids,
-            };
-            Ok((Some(partition.surviving), (report, prepared)))
+        let outcome = store.reset_records_with_cursor_reconcile(|record| {
+            record_matches_reset_scope(record, &current_identity, &current_revision)
         })?;
-
-        if let (Some(guard), Some(next_cursor)) = (cursor_guard, prepared_cursor.as_ref()) {
-            guard.write_prepared(next_cursor)?;
+        ResetReport {
+            dry_run: false,
+            identity: current_identity,
+            revision: current_revision,
+            removed_count: outcome.removed_ids.len(),
+            remaining_count: outcome.remaining_count,
+            removed_record_ids: outcome.removed_ids,
         }
-        report
     };
 
     let stdout = std::io::stdout();

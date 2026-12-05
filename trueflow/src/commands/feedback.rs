@@ -5,8 +5,8 @@ use crate::feedback_export::{
     DeclarationFeedbackSource, FeedbackBlockView, FeedbackCursorReadGuard,
     FeedbackCursorUpdateGuard, FeedbackEntry, FeedbackEntryKind, FeedbackQuery,
     FeedbackSinceFilter, RepoFeedbackContextResolver, collect_feedback_entries,
-    feedback_cursor_path, feedback_since_filter_for_cursor, resolve_allowed_revisions,
-    resolve_declaration_feedback, resolve_since_filter,
+    feedback_since_filter_for_cursor, resolve_allowed_revisions, resolve_declaration_feedback,
+    resolve_since_filter,
 };
 use crate::feedback_since::{FeedbackSinceExpr, ResolvedFeedbackSince as ParsedFeedbackSince};
 use crate::github::{
@@ -112,7 +112,7 @@ struct PullRequestFeedbackSnapshot {
     _cursor_guard: Option<FeedbackCursorReadGuard>,
 }
 
-pub fn run(_context: &TrueflowContext, params: FeedbackParams<'_>) -> Result<()> {
+pub fn run(context: &TrueflowContext, params: FeedbackParams<'_>) -> Result<()> {
     let FeedbackParams {
         format,
         since,
@@ -125,9 +125,11 @@ pub fn run(_context: &TrueflowContext, params: FeedbackParams<'_>) -> Result<()>
         only,
         exclude,
     } = params;
+    let store_overrides = context.store_overrides();
 
     if let Some(pr) = pr {
         return run_pull_request_feedback(
+            &store_overrides,
             pr,
             FeedbackRecordFilterParams {
                 since,
@@ -141,13 +143,16 @@ pub fn run(_context: &TrueflowContext, params: FeedbackParams<'_>) -> Result<()>
         );
     }
 
-    let result = collect_local_feedback(FeedbackCollectionParams {
-        since,
-        targets,
-        include_approved,
-        only,
-        exclude,
-    })?;
+    let result = collect_local_feedback_with_overrides(
+        FeedbackCollectionParams {
+            since,
+            targets,
+            include_approved,
+            only,
+            exclude,
+        },
+        &store_overrides,
+    )?;
     render_feedback(format, &result.entries)?;
     write_feedback_cursor_update(result.cursor_update)?;
 
@@ -157,13 +162,17 @@ pub fn run(_context: &TrueflowContext, params: FeedbackParams<'_>) -> Result<()>
 pub fn collect_feedback_json_values(
     params: FeedbackCollectionParams<'_>,
 ) -> Result<Vec<serde_json::Value>> {
-    let result = collect_local_feedback(params)?;
+    let result =
+        collect_local_feedback_with_overrides(params, &crate::store::StoreOverrides::default())?;
     let values = feedback_entries_to_json_values(&result.entries);
     write_feedback_cursor_update(result.cursor_update)?;
     Ok(values)
 }
 
-fn collect_local_feedback(params: FeedbackCollectionParams<'_>) -> Result<FeedbackCommandResult> {
+fn collect_local_feedback_with_overrides(
+    params: FeedbackCollectionParams<'_>,
+    store_overrides: &crate::store::StoreOverrides,
+) -> Result<FeedbackCommandResult> {
     let FeedbackCollectionParams {
         since,
         targets,
@@ -178,12 +187,10 @@ fn collect_local_feedback(params: FeedbackCollectionParams<'_>) -> Result<Feedba
     let scan_options = config.scan.resolve_options();
     let effective_since = since.unwrap_or(&config.feedback.default_since);
     let resolved_targets = resolve_local_feedback_targets(targets)?;
-    let store = crate::store::FileStore::new()?;
+    let store = crate::store::FileStore::open_with_overrides(store_overrides)?;
     let since_mode = effective_since.resolve()?;
     let cursor_update_guard = match since_mode {
-        ParsedFeedbackSince::Last => Some(FeedbackCursorUpdateGuard::acquire(
-            feedback_cursor_path(&store).as_path(),
-        )?),
+        ParsedFeedbackSince::Last => Some(FeedbackCursorUpdateGuard::acquire_for_store(&store)?),
         ParsedFeedbackSince::All | ParsedFeedbackSince::Timestamp(_) => None,
     };
     let database = store.load_database()?;
@@ -422,6 +429,7 @@ enum PullRequestFeedbackSubmission {
 }
 
 fn run_pull_request_feedback(
+    store_overrides: &crate::store::StoreOverrides,
     pr: &PullRequestRef,
     filters: FeedbackRecordFilterParams<'_>,
     dry_run: bool,
@@ -432,8 +440,9 @@ fn run_pull_request_feedback(
         .ok_or_else(|| anyhow!("git repository required for pull request feedback"))?;
     let client = GhGitHubClient;
     let prepared = prepare_pull_request_review(&repo_root, pr, &client)?;
-    let outcome = run_prepared_pull_request_feedback_with_filters(
+    let outcome = run_prepared_pull_request_feedback_with_overrides(
         &repo_root,
+        store_overrides,
         &prepared,
         &client,
         PullRequestFeedbackRunOptions {
@@ -471,8 +480,31 @@ where
     )
 }
 
+#[cfg(test)]
 fn run_prepared_pull_request_feedback_with_filters<C, O>(
     repo_root: &Path,
+    prepared: &PreparedPullRequestReview,
+    client: &C,
+    options: PullRequestFeedbackRunOptions<'_>,
+    open_url: O,
+) -> Result<PullRequestFeedbackOutcome>
+where
+    C: GitHubClient,
+    O: FnMut(&str) -> Result<()>,
+{
+    run_prepared_pull_request_feedback_with_overrides(
+        repo_root,
+        &crate::store::StoreOverrides::default(),
+        prepared,
+        client,
+        options,
+        open_url,
+    )
+}
+
+fn run_prepared_pull_request_feedback_with_overrides<C, O>(
+    repo_root: &Path,
+    store_overrides: &crate::store::StoreOverrides,
     prepared: &PreparedPullRequestReview,
     client: &C,
     options: PullRequestFeedbackRunOptions<'_>,
@@ -483,7 +515,7 @@ where
     O: FnMut(&str) -> Result<()>,
 {
     let repo = gix::discover(repo_root)?;
-    let store = FileStore::for_root(repo_root)?;
+    let store = FileStore::for_root_with_overrides(repo_root, store_overrides)?;
     let ledger_store = GitHubDeliveryLedgerStore::for_directory(store.trueflow_dir());
     let mut ledger_session = ledger_store.lock()?;
     let mut delivery_snapshot = client.pull_request_delivery_snapshot(&prepared.metadata.pr)?;
@@ -1415,9 +1447,8 @@ fn load_pull_request_feedback_snapshot_with<LoadDatabase>(
 where
     LoadDatabase: FnOnce() -> Result<ReviewDatabase>,
 {
-    let cursor_path = feedback_cursor_path(store);
     let cursor_guard = match since {
-        ParsedFeedbackSince::Last => Some(FeedbackCursorReadGuard::acquire(cursor_path.as_path())?),
+        ParsedFeedbackSince::Last => Some(FeedbackCursorReadGuard::acquire_for_store(store)?),
         ParsedFeedbackSince::All | ParsedFeedbackSince::Timestamp(_) => None,
     };
     let database = load_database()?;
@@ -3116,7 +3147,7 @@ mod tests {
         let (repo_root, metadata) =
             single_commit_pull_request_fixture("feedback_pr_cursor_snapshot_guard")?;
         let store = FileStore::for_root(&repo_root)?;
-        let cursor_path = feedback_cursor_path(&store);
+        let cursor_path = crate::feedback_export::feedback_cursor_path(&store);
         let since = FeedbackSinceExpr::new("last")?;
         let writer_lock = || {
             fs::OpenOptions::new()
@@ -4031,8 +4062,10 @@ mod tests {
             Some(source_anchor(&metadata, 0, 1)?),
             Some("stale note"),
         );
+        comment.id = "stale-comment".to_string();
         comment.timestamp = 1;
         let mut approval = review_record("same-target", &metadata.head_sha, None, None);
+        approval.id = "later-approval".to_string();
         approval.verdict = crate::store::Verdict::Approved;
         approval.timestamp = 2;
         approval.path_hint = Some(crate::repo_path::RepoPath::new("src/lib.rs")?);
@@ -4199,7 +4232,7 @@ mod tests {
             persist_pending_review(&store, &metadata, &metadata.head_sha, &["old-record"])?;
         let since = FeedbackSinceExpr::new("last")?;
         let cursor_lock_path = crate::feedback_export::feedback_cursor_lock_path(
-            feedback_cursor_path(&store).as_path(),
+            crate::feedback_export::feedback_cursor_path(&store).as_path(),
         );
         let client = FeedbackTestGitHubClient::new(&metadata, vec![pending])
             .with_cursor_lock_probe(cursor_lock_path);

@@ -3,8 +3,8 @@ use crate::context::TrueflowContext;
 use anyhow::{Result, bail};
 use tracing::{info, warn};
 
-pub fn run(_context: &TrueflowContext) -> Result<()> {
-    let summary = review::collect_main_diff_summary()?;
+pub fn run(context: &TrueflowContext) -> Result<()> {
+    let summary = review::collect_main_diff_summary_with_overrides(&context.store_overrides())?;
     for diagnostic in &summary.diagnostics {
         let line = format!("warning: {}", diagnostic.display_message());
         eprintln!("{line}");

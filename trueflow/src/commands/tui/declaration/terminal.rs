@@ -10,7 +10,8 @@ use ratatui::widgets::{Block as UiBlock, Borders, Paragraph, Wrap};
 use crate::commands::mark;
 use crate::commands::review::{ReviewRequest, ReviewTarget, resolve_review_request};
 use crate::config::{BlockFilters, TrueflowConfig};
-use crate::store::{FileStore, ReviewStore};
+use crate::context::TrueflowContext;
+use crate::store::ReviewStore;
 use crate::vcs;
 
 use super::super::{
@@ -32,6 +33,7 @@ enum RuntimeExit {
 }
 
 pub(in crate::commands::tui) fn run(
+    context: &TrueflowContext,
     config: &TrueflowConfig,
     request: &TuiRunRequest<'_>,
 ) -> Result<()> {
@@ -43,7 +45,7 @@ pub(in crate::commands::tui) fn run(
         .pop_front()
         .context("declaration review produced no launch request")?;
     let mut scope_label = first_request.scope_label;
-    let first_launch = prepare_request(&repo_root, config, first_request.request)?;
+    let first_launch = prepare_request(context, &repo_root, config, first_request.request)?;
 
     let mut session = TerminalSession::enter()?;
     let run_result = (|| {
@@ -69,6 +71,7 @@ pub(in crate::commands::tui) fn run(
                 runtime.resize(area.width, terminal_pane_row_height(area.height, true));
             }
             let exit = run_runtime(
+                context,
                 &mut session,
                 &mut runtime,
                 &mut relationships,
@@ -83,7 +86,7 @@ pub(in crate::commands::tui) fn run(
                         .pop_front()
                         .context("declaration scope queue ended unexpectedly")?;
                     scope_label = request.scope_label;
-                    prepared = prepare_request(&repo_root, config, request.request)?;
+                    prepared = prepare_request(context, &repo_root, config, request.request)?;
                 }
             }
         }
@@ -115,6 +118,7 @@ fn declaration_requests(
 }
 
 fn prepare_request(
+    context: &TrueflowContext,
     repo_root: &Path,
     config: &TrueflowConfig,
     request: ReviewRequest,
@@ -124,11 +128,12 @@ fn prepare_request(
         BlockFilters::default(),
         config.scan.resolve_options(),
     )?;
-    let records = FileStore::new()?.read_history()?;
+    let records = context.open_store_readonly()?.read_history()?;
     prepare_declaration_launch(repo_root, &query, records)
 }
 
 fn run_runtime(
+    context: &TrueflowContext,
     session: &mut TerminalSession,
     runtime: &mut DeclarationAppRuntime<super::runtime::ExternalDeclarationPersistence>,
     relationships: &mut ProductionRelationshipCoordinator,
@@ -237,8 +242,12 @@ fn run_runtime(
                     .unwrap_or_default();
                 runtime.submit_actions_with_persistence(actions, |record| {
                     execute_mark_for_tui(
-                        || mark::append_structured_record_with_noninteractive_signing(record),
-                        || session.suspend(|| mark::append_structured_record(record)),
+                        || {
+                            mark::append_structured_record_with_noninteractive_signing(
+                                context, record,
+                            )
+                        },
+                        || session.suspend(|| mark::append_structured_record(context, record)),
                     )
                 })?;
 

@@ -1855,6 +1855,12 @@ impl StoreBackend {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResetStoreOutcome {
+    pub removed_ids: Vec<String>,
+    pub remaining_count: usize,
+}
+
 #[derive(Debug, Clone)]
 pub struct FileStore {
     location: StoreLocation,
@@ -1950,7 +1956,6 @@ impl FileStore {
         self.backend.review_database_fingerprint()
     }
 
-    #[cfg(test)]
     pub(crate) fn turso_backend(&self) -> Option<&TursoStoreBackend> {
         match &self.backend {
             StoreBackend::Turso(backend) => Some(backend),
@@ -1963,6 +1968,84 @@ impl FileStore {
         F: FnOnce(Vec<Record>) -> Result<(Option<Vec<Record>>, T)>,
     {
         self.backend.rewrite_with(transform)
+    }
+
+    pub fn reset_records_with_cursor_reconcile<F>(
+        &self,
+        should_remove: F,
+    ) -> Result<ResetStoreOutcome>
+    where
+        F: Fn(&Record) -> bool,
+    {
+        match &self.backend {
+            StoreBackend::Turso(backend) => {
+                if !backend.db_path().exists() {
+                    return Ok(ResetStoreOutcome {
+                        removed_ids: Vec::new(),
+                        remaining_count: 0,
+                    });
+                }
+                let lock_file =
+                    crate::feedback_export::acquire_feedback_cursor_workflow_lock(self)?;
+                let outcome = backend.reset_records_with_cursor_reconcile(should_remove);
+                let _ = fs2::FileExt::unlock(&lock_file);
+                outcome
+            }
+            StoreBackend::Jsonl(_) => {
+                let cursor_path = crate::feedback_export::feedback_cursor_path(self);
+                let cursor_guard =
+                    crate::feedback_export::FeedbackCursorUpdateGuard::acquire_if_present(
+                        &cursor_path,
+                    )?;
+                let (outcome, prepared_cursor) = self.rewrite_history_with(|records| {
+                    let removed_ids: Vec<String> = records
+                        .iter()
+                        .filter(|record| should_remove(record))
+                        .map(|record| record.id.clone())
+                        .collect();
+                    if removed_ids.is_empty() {
+                        let remaining_count = records.len();
+                        return Ok((
+                            None,
+                            (
+                                ResetStoreOutcome {
+                                    removed_ids,
+                                    remaining_count,
+                                },
+                                None,
+                            ),
+                        ));
+                    }
+                    let removed_set: HashSet<&str> =
+                        removed_ids.iter().map(String::as_str).collect();
+                    let prepared = match cursor_guard.as_ref() {
+                        Some(guard) => {
+                            guard.prepare_reconciled_cursor_after_removal(&records, &removed_set)?
+                        }
+                        None => None,
+                    };
+                    let surviving: Vec<Record> = records
+                        .into_iter()
+                        .filter(|record| !removed_set.contains(record.id.as_str()))
+                        .collect();
+                    let remaining_count = surviving.len();
+                    Ok((
+                        Some(surviving),
+                        (
+                            ResetStoreOutcome {
+                                removed_ids,
+                                remaining_count,
+                            },
+                            prepared,
+                        ),
+                    ))
+                })?;
+                if let (Some(guard), Some(next_cursor)) = (cursor_guard, prepared_cursor.as_ref()) {
+                    guard.write_prepared(next_cursor)?;
+                }
+                Ok(outcome)
+            }
+        }
     }
 
     pub(crate) fn query_log_filtered(

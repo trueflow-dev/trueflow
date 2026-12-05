@@ -75,7 +75,8 @@ pub fn run(context: &TrueflowContext, args: &OnboardArgs) -> Result<()> {
             ReviewSpecification::from_json(&text)
         })
         .transpose()?;
-    let collected = collect(&config, args.candidates)?;
+    let store_overrides = context.store_overrides();
+    let collected = collect(&config, &store_overrides, args.candidates)?;
     if args.candidates {
         let page = candidate_page(
             &collected,
@@ -126,7 +127,7 @@ pub fn run(context: &TrueflowContext, args: &OnboardArgs) -> Result<()> {
             // Generation can take time. Recheck both source and approvals, and use one fresh
             // captured tree for all cards; never render new content under old target identities.
             drop(collected);
-            let fresh = collect(&config, true)?;
+            let fresh = collect(&config, &store_overrides, true)?;
             (specification, fresh)
         }
     };
@@ -147,12 +148,17 @@ pub fn run(context: &TrueflowContext, args: &OnboardArgs) -> Result<()> {
     tui::run_onboarding(context, &config, prepared)
 }
 
-pub(crate) fn collect(config: &TrueflowConfig, read_only: bool) -> Result<review::CollectedReview> {
-    collect_with_database(config, read_only).map(|(collected, _)| collected)
+pub(crate) fn collect(
+    config: &TrueflowConfig,
+    store_overrides: &crate::store::StoreOverrides,
+    read_only: bool,
+) -> Result<review::CollectedReview> {
+    collect_with_database(config, store_overrides, read_only).map(|(collected, _)| collected)
 }
 
 pub(crate) fn collect_with_database(
     config: &TrueflowConfig,
+    store_overrides: &crate::store::StoreOverrides,
     read_only: bool,
 ) -> Result<(review::CollectedReview, crate::store::ReviewDatabase)> {
     let mut scan_options = config.scan.resolve_options();
@@ -167,5 +173,5 @@ pub(crate) fn collect_with_database(
         config.review.resolve_filters(&[], &[]),
         scan_options,
     )?;
-    review::collect_review_with_database(&query)
+    review::collect_review_with_database_and_overrides(&query, store_overrides)
 }

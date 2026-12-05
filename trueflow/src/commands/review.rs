@@ -16,7 +16,9 @@ use crate::review_pass::{
 };
 use crate::review_units::{MAX_REVIEW_UNIT_SPAN_LINES, ReviewUnitSpan};
 use crate::scanner::{self, DirectScanPathIgnoreMatcher, ScanDiagnostic, ScanOptions};
-use crate::store::{FileStore, ReviewCheck, ReviewStore, ReviewedBlockChange, Verdict};
+use crate::store::{
+    FileStore, ReviewCheck, ReviewStore, ReviewedBlockChange, StoreOverrides, Verdict,
+};
 use crate::sub_splitter;
 use crate::targets::{
     ResolvedTargets, ReviewContentSource, ReviewDiffSelection, ReviewDiffTarget,
@@ -309,11 +311,21 @@ pub fn resolve_review_request(
 }
 
 pub fn collect_review(query: &ResolvedReviewQuery) -> Result<CollectedReview> {
-    collect_review_with_database(query).map(|(collected, _)| collected)
+    collect_review_with_database_and_overrides(query, &StoreOverrides::default())
+        .map(|(collected, _)| collected)
 }
 
-pub(crate) fn collect_review_with_database(
+pub(crate) fn collect_review_with_overrides(
     query: &ResolvedReviewQuery,
+    store_overrides: &StoreOverrides,
+) -> Result<CollectedReview> {
+    collect_review_with_database_and_overrides(query, store_overrides)
+        .map(|(collected, _)| collected)
+}
+
+pub(crate) fn collect_review_with_database_and_overrides(
+    query: &ResolvedReviewQuery,
+    store_overrides: &StoreOverrides,
 ) -> Result<(CollectedReview, crate::store::ReviewDatabase)> {
     info!(
         "review collect (content_source={:?}, path_selection={:?}, diff_selection={:?})",
@@ -325,7 +337,7 @@ pub(crate) fn collect_review_with_database(
         None
     };
 
-    let store = FileStore::new()?;
+    let store = FileStore::open_readonly_with_overrides(store_overrides)?;
     let database = store.load_database()?;
     info!("loaded {} review records", database.records().len());
 
@@ -1217,7 +1229,21 @@ pub fn collect_review_summary(query: &ResolvedReviewQuery) -> Result<ReviewSumma
     Ok(collected.summary)
 }
 
+pub(crate) fn collect_review_summary_with_overrides(
+    query: &ResolvedReviewQuery,
+    store_overrides: &StoreOverrides,
+) -> Result<ReviewSummary> {
+    let collected = collect_review_with_overrides(query, store_overrides)?;
+    Ok(collected.summary)
+}
+
 pub fn collect_main_diff_summary() -> Result<ReviewSummary> {
+    collect_main_diff_summary_with_overrides(&StoreOverrides::default())
+}
+
+pub(crate) fn collect_main_diff_summary_with_overrides(
+    store_overrides: &StoreOverrides,
+) -> Result<ReviewSummary> {
     let config = load_config()?;
     let filters = config.review.resolve_filters(&[], &[]);
     let scan_options = config.scan.resolve_options();
@@ -1226,10 +1252,11 @@ pub fn collect_main_diff_summary() -> Result<ReviewSummary> {
         filters,
         scan_options,
     )?;
-    collect_review_summary(&query)
+    collect_review_summary_with_overrides(&query, store_overrides)
 }
 
 pub(crate) fn run_request(
+    store_overrides: &StoreOverrides,
     json: bool,
     request: ReviewRequest,
     only: &[BlockKind],
@@ -1239,7 +1266,7 @@ pub(crate) fn run_request(
     let filters = config.review.resolve_filters(only, exclude);
     let scan_options = config.scan.resolve_options();
     let query = resolve_review_request(request, filters, scan_options)?;
-    let summary = collect_review_summary(&query)?;
+    let summary = collect_review_summary_with_overrides(&query, store_overrides)?;
     print_review_summary(summary, json)
 }
 
@@ -1298,18 +1325,24 @@ pub struct ReviewRunRequest<'a> {
     pub budget: Option<ReviewDuration>,
 }
 
-pub fn run(_context: &TrueflowContext, request: ReviewRunRequest<'_>) -> Result<()> {
+pub fn run(context: &TrueflowContext, request: ReviewRunRequest<'_>) -> Result<()> {
     info!("review start ({request:?})");
+    let store_overrides = context.store_overrides();
     let targets = resolve_review_command_targets(request.all, request.target, request.since)?;
     let review_request = review_request_from_cli_targets(request.all, &targets)?;
     match (request.pass, request.budget) {
         (ReviewPass::Full, Some(_)) => Err(anyhow!(
             "--budget applies to focused passes; add --pass focused"
         )),
-        (ReviewPass::Full, None) => {
-            run_request(request.json, review_request, request.only, request.exclude)
-        }
+        (ReviewPass::Full, None) => run_request(
+            &store_overrides,
+            request.json,
+            review_request,
+            request.only,
+            request.exclude,
+        ),
         (ReviewPass::Focused, budget) => run_focused_pass(
+            &store_overrides,
             request.json,
             review_request,
             request.only,
@@ -1344,6 +1377,7 @@ struct FocusedPassReport<'a> {
 }
 
 fn run_focused_pass(
+    store_overrides: &StoreOverrides,
     json: bool,
     request: ReviewRequest,
     only: &[BlockKind],
@@ -1354,7 +1388,7 @@ fn run_focused_pass(
     let budget = budget.unwrap_or(config.tui.pass_budget);
     let filters = config.review.resolve_filters(only, exclude);
     let query = resolve_review_request(request, filters, config.scan.resolve_options())?;
-    let review = collect_review(&query)?;
+    let review = collect_review_with_overrides(&query, store_overrides)?;
     for diagnostic in &review.summary.diagnostics {
         eprintln!("warning: {}", diagnostic.display_message());
     }

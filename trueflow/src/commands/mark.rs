@@ -5,8 +5,8 @@ use crate::path_utils;
 use crate::repo_path::RepoPath;
 use crate::store::{
     Attestation, AttestationKind, BlockDeletion, BlockState, Canonicalization, CommentAnchor,
-    CommentScope, DeclarationDeletion, DeclarationRecordLocator, FileStore, Identity, Record,
-    RepoRef, ReviewCheck, ReviewStore, ReviewTargetKind, ReviewTargetRef, VcsSystem, Verdict,
+    CommentScope, DeclarationDeletion, DeclarationRecordLocator, Identity, Record, RepoRef,
+    ReviewCheck, ReviewStore, ReviewTargetKind, ReviewTargetRef, VcsSystem, Verdict,
 };
 use crate::tree::{self, TreeNodeKind};
 use crate::vcs;
@@ -99,15 +99,19 @@ pub(crate) fn structured_identity_from_workdir() -> Identity {
     }
 }
 
-pub(crate) fn append_structured_record(record: &Record) -> Result<()> {
-    append_structured_record_with_signing_mode(record, SigningMode::Interactive)
+pub(crate) fn append_structured_record(context: &TrueflowContext, record: &Record) -> Result<()> {
+    append_structured_record_with_signing_mode(context, record, SigningMode::Interactive)
 }
 
-pub(crate) fn append_structured_record_with_noninteractive_signing(record: &Record) -> Result<()> {
-    append_structured_record_with_signing_mode(record, SigningMode::NonInteractive)
+pub(crate) fn append_structured_record_with_noninteractive_signing(
+    context: &TrueflowContext,
+    record: &Record,
+) -> Result<()> {
+    append_structured_record_with_signing_mode(context, record, SigningMode::NonInteractive)
 }
 
 fn append_structured_record_with_signing_mode(
+    context: &TrueflowContext,
     record: &Record,
     signing_mode: SigningMode,
 ) -> Result<()> {
@@ -132,7 +136,7 @@ fn append_structured_record_with_signing_mode(
             public_key,
         }]);
     }
-    FileStore::new()?.append(&record)
+    context.open_store()?.append(&record)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -213,14 +217,14 @@ pub(crate) fn run_batch_with_noninteractive_signing(
 }
 
 fn run_batch_with_signing_mode(
-    _context: &TrueflowContext,
+    context: &TrueflowContext,
     batch: Vec<MarkParams>,
     signing_mode: SigningMode,
 ) -> Result<()> {
     for params in &batch {
         validate_mark_params(params)?;
     }
-    let store = FileStore::new()?;
+    let store = context.open_store()?;
 
     let repo_snapshot = vcs::snapshot_from_workdir();
     let runtime_config =

@@ -19,8 +19,8 @@ use crate::cli::TuiReviewMode;
 use crate::commands::mark;
 use crate::commands::review::{
     BlockChangeKind, CollectedReview, DiffBlockSides, FileChangeKind, ReviewRequest, ReviewSummary,
-    ReviewTarget, RevisionExpr, collect_review, expand_cli_review_targets, resolve_review_request,
-    review_request_from_cli_targets,
+    ReviewTarget, RevisionExpr, collect_review_with_overrides, expand_cli_review_targets,
+    resolve_review_request, review_request_from_cli_targets,
 };
 use crate::config::{
     AiMode, BatchConfirmPolicy, BlockFilters, SpeedReadDefaultsWriter, TrueflowConfig, TuiConfig,
@@ -510,16 +510,24 @@ struct ScopeSelectorStatusPoller {
 impl ScopeSelectorStatusPoller {
     fn for_review(
         key_context: ScopeStatusKeyContext,
+        store_overrides: crate::store::StoreOverrides,
         cache: Option<ReviewCoverageStatusCacheStore>,
     ) -> Self {
         let filters = key_context.filters.clone();
         let scan_options = key_context.scan_options.clone();
-        Self::new(key_context, cache, move |scope| {
-            match load_review_summary(&scope, &filters, &scan_options) {
+        Self::new(
+            key_context,
+            cache,
+            move |scope| match load_review_summary_with_overrides(
+                &scope,
+                &filters,
+                &scan_options,
+                &store_overrides,
+            ) {
                 Ok(summary) => ScopeSelectorStatus::from_summary(&summary),
                 Err(_) => ScopeSelectorStatus::Unavailable,
-            }
-        })
+            },
+        )
     }
 
     fn new<L>(
@@ -933,13 +941,14 @@ fn collect_launch_review(
     launch: &QueuedLaunch,
     filters: &BlockFilters,
     scan_options: &crate::scanner::ScanOptions,
+    store_overrides: &crate::store::StoreOverrides,
 ) -> Result<CollectedReview> {
     let query = resolve_review_request(
         launch.request.request.clone(),
         filters.clone(),
         scan_options.clone(),
     )?;
-    collect_review(&query)
+    collect_review_with_overrides(&query, store_overrides)
 }
 
 /// Formats an error chain on one line for single-row status displays.
@@ -1720,7 +1729,7 @@ pub fn run(context: &TrueflowContext, request: TuiRunRequest<'_>) -> Result<()> 
             request.pass.is_none() && request.budget.is_none(),
             "--pass and --budget choose block review passes and cannot be used in declaration review mode"
         );
-        return declaration::terminal::run(&config, &request);
+        return declaration::terminal::run(context, &config, &request);
     }
     let scan_options = config.scan.resolve_options();
     let filters = config.review.resolve_filters(request.only, request.exclude);
@@ -1928,11 +1937,13 @@ fn run_tui_review_loop(
     allow_scope_selector: bool,
     pass_defaults: PassDefaults,
 ) -> Result<()> {
+    let store_overrides = context.store_overrides();
     let mut session = TerminalSession::enter()?;
     let run_result = (|| {
         loop {
             let (launch, review) = if let Some(launch) = pending_launches.pop_front() {
-                let review = collect_launch_review(&launch, filters, scan_options)?;
+                let review =
+                    collect_launch_review(&launch, filters, scan_options, &store_overrides)?;
                 (launch, review)
             } else if allow_scope_selector {
                 let loaded = select_loaded_scope(
@@ -1940,7 +1951,7 @@ fn run_tui_review_loop(
                         let LoadedScopeSelector {
                             selector,
                             status_poller,
-                        } = load_scope_selector(filters, scan_options);
+                        } = load_scope_selector(filters, scan_options, &store_overrides);
                         run_scope_selector(
                             session.terminal_mut(),
                             selector.with_load_failure(failure),
@@ -1954,7 +1965,12 @@ fn run_tui_review_loop(
                             request: CliReviewRequest::for_scope(scope.clone())?,
                             pass,
                         };
-                        let review = collect_launch_review(&launch, filters, scan_options)?;
+                        let review = collect_launch_review(
+                            &launch,
+                            filters,
+                            scan_options,
+                            &store_overrides,
+                        )?;
                         Ok((launch, review))
                     },
                 )?;
@@ -3390,6 +3406,7 @@ fn keybind_action_for_key_event(
 fn load_scope_selector(
     filters: &BlockFilters,
     scan_options: &crate::scanner::ScanOptions,
+    store_overrides: &crate::store::StoreOverrides,
 ) -> LoadedScopeSelector {
     let workdir_prefix = workdir_prefix_from_git_root();
     let status_poller = ScopeSelectorStatusPoller::for_review(
@@ -3398,6 +3415,7 @@ fn load_scope_selector(
             scan_options: scan_options.clone(),
             workdir_prefix: workdir_prefix.clone(),
         },
+        store_overrides.clone(),
         ReviewCoverageStatusCacheStore::load(),
     );
     // Outside a git repository there is simply no commit history to offer.
@@ -6040,16 +6058,41 @@ fn fingerprint_and_target_kind_for_node(
     }
 }
 
+fn load_review_state_with_overrides(
+    scope: &ScopePreset,
+    filters: &BlockFilters,
+    scan_options: &crate::scanner::ScanOptions,
+    store_overrides: &crate::store::StoreOverrides,
+) -> Result<CollectedReview> {
+    let request = scope.to_review_request()?;
+    let query = resolve_review_request(request, filters.clone(), scan_options.clone())?;
+    collect_review_with_overrides(&query, store_overrides)
+}
+
+fn load_review_summary_with_overrides(
+    scope: &ScopePreset,
+    filters: &BlockFilters,
+    scan_options: &crate::scanner::ScanOptions,
+    store_overrides: &crate::store::StoreOverrides,
+) -> Result<ReviewSummary> {
+    Ok(load_review_state_with_overrides(scope, filters, scan_options, store_overrides)?.summary)
+}
+
+#[cfg(test)]
 fn load_review_state(
     scope: &ScopePreset,
     filters: &BlockFilters,
     scan_options: &crate::scanner::ScanOptions,
 ) -> Result<CollectedReview> {
-    let request = scope.to_review_request()?;
-    let query = resolve_review_request(request, filters.clone(), scan_options.clone())?;
-    collect_review(&query)
+    load_review_state_with_overrides(
+        scope,
+        filters,
+        scan_options,
+        &crate::store::StoreOverrides::default(),
+    )
 }
 
+#[cfg(test)]
 fn load_review_summary(
     scope: &ScopePreset,
     filters: &BlockFilters,
@@ -13701,7 +13744,7 @@ mod diff_scope_tests {
             crate::scanner::ScanOptions::default(),
         )
         .unwrap();
-        let collected = collect_review(&query).unwrap();
+        let collected = crate::commands::review::collect_review(&query).unwrap();
         let mut state = build_review_state(
             &TrueflowContext::new(Cli::parse_from(["trueflow", "tui"])),
             collected,
