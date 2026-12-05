@@ -26,8 +26,9 @@ exclude = []
 # default_since = "all"
 
 [scan]
-# Read/write the scan cache under the OS user cache directory by default
-# (override with `cache_dir` or `TRUEFLOW_CACHE_DIR`).
+# Read/write the scan cache inside the TursoDB store by default (or at
+# `<cache_dir>/scan-cache.db` when `cache_dir` or `TRUEFLOW_CACHE_DIR` is set).
+# Under `backend = "jsonl"`, uses the OS user cache directory by default.
 use_cache = true
 write_cache = true
 # cache_dir = ".trueflow/cache"

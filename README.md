@@ -10,8 +10,9 @@ Website: <https://trueflow.dev>
 
 It lets you review existing repository content and diffs as semantic **blocks**
 instead of raw diff hunks. It is built for local CLI/TUI/Emacs workflows and
-stores review state in an append-only flat file database, e.g.
-`.trueflow/reviews.jsonl`.
+stores review state in an embedded TursoDB database at
+`.trueflow/cache/trueflow.db` by default (with an optional flat-file JSONL
+adapter at `.trueflow/reviews.jsonl`).
 
 ## What it does
 
@@ -22,7 +23,9 @@ stores review state in an append-only flat file database, e.g.
 - presents review targets in a stable priority order so higher-priority
   material appears first
 - lets you approve, reject, or comment on `blocks`
-- stores review records in `.trueflow/reviews.jsonl`
+- stores review records, cursors, delivery state, and caches in
+  `.trueflow/cache/trueflow.db` (TursoDB default; optional
+  `.trueflow/reviews.jsonl` adapter)
 - exports review feedback for agents and other automation
 
 ## Current model and status
@@ -467,6 +470,15 @@ directory, with closer files overriding earlier defaults key-by-key. CLI flags
 still take precedence over config values.
 
 ```toml
+[store]
+# Storage backend adapter: turso (default) or jsonl.
+# Overridable via --store-backend / TRUEFLOW_STORE_BACKEND.
+backend = "turso"
+# Optional explicit path to the store database file.
+# Defaults to .trueflow/cache/trueflow.db (turso) or .trueflow/reviews.jsonl (jsonl).
+# Overridable via --store-path / TRUEFLOW_STORE_PATH.
+# path = ".trueflow/cache/trueflow.db"
+
 [ai]
 # AI mode: off|review_plan|block_hints|review_plan_and_block_hints.
 mode = "off"
@@ -523,6 +535,31 @@ default_chunk_words = 2
 ```
 
 See `trueflow.example.toml` for the default settings.
+
+### Storage adapters
+
+By default (`[store] backend = "turso"`), Trueflow stores review records, the
+`feedback --since last` cursor, the GitHub PR delivery ledger, the TUI
+scope-selector coverage status cache, and the repository scan cache inside a
+single repo-local embedded TursoDB database at `.trueflow/cache/trueflow.db`
+(runtime diagnostic logs remain plain text under `.trueflow/logs/`).
+
+You can select the legacy flat-file JSONL backend (`backend = "jsonl"`, storing
+records in `.trueflow/reviews.jsonl` alongside `.trueflow/feedback.cursor`,
+`.trueflow/github_delivery.json`, `.trueflow/review_coverage_status.json`, and
+the OS scan cache directory) or redirect the database file path via config,
+environment variables, or global CLI flags (precedence: CLI > env > config >
+default):
+
+```sh
+# Select backend or explicit database path for a single invocation
+trueflow --store-backend jsonl review --json
+trueflow --store-backend turso --store-path /tmp/repo.db log --all
+
+# Or via environment variables
+TRUEFLOW_STORE_BACKEND=jsonl trueflow review --json
+TRUEFLOW_STORE_PATH=/tmp/repo.db trueflow log --all
+```
 
 Adjusting the speed-read speed or chunk size in the TUI saves `default_wpm` and
 `default_chunk_words` to the closest project `trueflow.toml` that already sets
@@ -739,9 +776,10 @@ covering it (of its file, directory, or enclosing block, or of every child
 expanded with `C`) wins over its older comment or rejection. A comment or
 rejection made after such an approval still keeps the block pending.
 
-Malformed or unsupported history records stop review loading with the offending
-line number. Trueflow does not silently discard records or repair truncated
-history: restore or correct the log before relying on its review coverage.
+Corrupted databases, unsupported schema versions, or malformed/unsupported
+history records fail closed rather than silently discarding records or
+repairing history (the `jsonl` backend reports the offending physical line
+number). Restore or correct the store before relying on its review coverage.
 
 ### Inspecting and resetting review history
 
@@ -757,7 +795,8 @@ objects.
 commit (including `block_deletion` and `declaration_deletion` records targeting
 `HEAD`), while preserving historical reviews on earlier commits and records from
 other reviewers. Pass `--dry-run` (and optionally `--json`) to preview what
-would be removed; when `.trueflow/feedback.cursor` is present, `trueflow reset`
+would be removed; when a feedback cursor is present (in TursoDB, or
+`.trueflow/feedback.cursor` under the `jsonl` backend), `trueflow reset`
 reconciles the cursor checkpoint and pending IDs automatically.
 
 ### GitHub pull requests
