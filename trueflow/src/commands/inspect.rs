@@ -97,7 +97,7 @@ pub fn run(
     coverage: bool,
 ) -> Result<()> {
     let config = load_config()?;
-    let scan_options = config.scan.resolve_options();
+    let scan_options = config.resolve_scan_options_for_overrides(&context.store_overrides())?;
     let scan_root =
         crate::vcs::git_root_from_workdir()?.unwrap_or_else(|| std::path::PathBuf::from("."));
     let scan_result = scanner::scan_directory(&scan_root, &scan_options)?;

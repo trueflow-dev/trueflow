@@ -305,10 +305,12 @@ fn commit(repo: &TestRepo, message: &str, date: &str) -> Result<()> {
 fn inventory_and_order(repo: &TestRepo) -> Result<(FocusInventory, Vec<usize>)> {
     let _cwd = WorkingDirectory::enter(&repo.path)?;
     let config = trueflow::config::load()?;
+    let scan_options =
+        config.resolve_scan_options_for_overrides(&trueflow::store::StoreOverrides::default())?;
     let query = resolve_review_request(
         ReviewRequest::AllFiles,
         config.review.resolve_filters(&[], &[]),
-        config.scan.resolve_options(),
+        scan_options,
     )?;
     let review = collect_review(&query)?;
     let inventory = FocusInventory::capture(&review, &FocusScope::Repository)?;

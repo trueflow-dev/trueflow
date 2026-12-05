@@ -20,7 +20,7 @@ use tracing::{debug, warn};
 const DEFAULT_IGNORE_NAMES: &[&str] =
     &[".git", ".trueflow", "target", "node_modules", "mutants.out"];
 const SCAN_CACHE_FORMAT_VERSION: u32 = 4;
-const SCAN_CACHE_DIR_ENV: &str = "TRUEFLOW_CACHE_DIR";
+pub(crate) const SCAN_CACHE_DIR_ENV: &str = "TRUEFLOW_CACHE_DIR";
 const MAX_SCAN_CACHE_FILES: usize = 128;
 const MAX_SCAN_CACHE_BYTES: u64 = 256 * 1024 * 1024;
 const STALE_SCAN_CACHE_TMP_AGE: Duration = Duration::from_secs(60 * 60);
@@ -45,6 +45,13 @@ impl ScanCacheMode {
         }
     }
 
+    pub fn read_only(self) -> Self {
+        match self {
+            Self::ReadOnly | Self::ReadWrite => Self::ReadOnly,
+            Self::Disabled | Self::WriteOnly => Self::Disabled,
+        }
+    }
+
     fn reads_enabled(self) -> bool {
         matches!(self, Self::ReadOnly | Self::ReadWrite)
     }
@@ -54,10 +61,20 @@ impl ScanCacheMode {
     }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum ScanCacheStorage {
+    Turso {
+        db_path: PathBuf,
+    },
+    #[default]
+    JsonFiles,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScanOptions {
     pub cache_mode: ScanCacheMode,
     pub cache_dir: Option<PathBuf>,
+    pub cache_storage: ScanCacheStorage,
     pub ignore_names: Vec<String>,
     pub ignore_globs: Vec<String>,
     pub ignore_path_prefixes: Vec<RepoPath>,
@@ -68,6 +85,7 @@ impl Default for ScanOptions {
         Self {
             cache_mode: ScanCacheMode::ReadWrite,
             cache_dir: None,
+            cache_storage: ScanCacheStorage::JsonFiles,
             ignore_names: DEFAULT_IGNORE_NAMES
                 .iter()
                 .map(|name| (*name).to_string())
@@ -233,24 +251,45 @@ fn finalize_scan_cache_write(
     if !options.cache_mode.writes_enabled() {
         return;
     }
-    let Some(cache_file_path) = cache_path(root, options) else {
-        return;
-    };
-    if should_write_scan_cache(options, cache, cached_entry_count, cache_files.len()) {
-        match write_cache_to_path(&cache_file_path, root, options, cache_files) {
-            Ok(()) => cache.write = ScanCacheWriteStatus::Wrote,
-            Err(err) => {
-                cache.write = ScanCacheWriteStatus::Error;
-                diagnostics.push(ScanDiagnostic::new(
-                    None,
-                    format!("failed to write scan cache: {err}"),
-                ));
-                sort_diagnostics(diagnostics);
-                debug!("failed to write scan cache, continuing: {err}");
+
+    let write_result = match &options.cache_storage {
+        ScanCacheStorage::Turso { db_path } => {
+            if !should_write_scan_cache(options, cache, cached_entry_count, cache_files.len()) {
+                cache.write = ScanCacheWriteStatus::Skipped;
+                return;
             }
+            write_cache_to_turso(
+                db_path,
+                root,
+                options,
+                cache_files,
+                MAX_SCAN_CACHE_FILES,
+                MAX_SCAN_CACHE_BYTES,
+            )
         }
-    } else {
-        cache.write = ScanCacheWriteStatus::Skipped;
+        ScanCacheStorage::JsonFiles => {
+            let Some(cache_file_path) = cache_path(root, options) else {
+                return;
+            };
+            if !should_write_scan_cache(options, cache, cached_entry_count, cache_files.len()) {
+                cache.write = ScanCacheWriteStatus::Skipped;
+                return;
+            }
+            write_cache_to_path(&cache_file_path, root, options, cache_files)
+        }
+    };
+
+    match write_result {
+        Ok(()) => cache.write = ScanCacheWriteStatus::Wrote,
+        Err(err) => {
+            cache.write = ScanCacheWriteStatus::Error;
+            diagnostics.push(ScanDiagnostic::new(
+                None,
+                format!("failed to write scan cache: {err}"),
+            ));
+            sort_diagnostics(diagnostics);
+            debug!("failed to write scan cache, continuing: {err}");
+        }
     }
 }
 
@@ -421,9 +460,16 @@ fn load_scan_cache_for_read(
     if !options.cache_mode.reads_enabled() {
         return None;
     }
-    let cache_file_path = cache_path(root, options)?;
 
-    match load_cache_entry_from_path(&cache_file_path, root, options) {
+    let load_result = match &options.cache_storage {
+        ScanCacheStorage::Turso { db_path } => load_cache_entry_from_turso(db_path, root, options),
+        ScanCacheStorage::JsonFiles => {
+            let cache_file_path = cache_path(root, options)?;
+            load_cache_entry_from_path(&cache_file_path, root, options)
+        }
+    };
+
+    match load_result {
         Ok(Some(entry)) => {
             cache.read = ScanCacheReadStatus::Hit;
             Some(index_cached_files(entry))
@@ -685,6 +731,80 @@ fn write_cache(root: &Path, options: &ScanOptions, files: Vec<CachedFileEntry>) 
     let cache_file_path =
         cache_path(root, options).ok_or_else(|| anyhow!("scan cache path disabled"))?;
     write_cache_to_path(&cache_file_path, root, options, files)
+}
+
+fn load_cache_entry_from_turso(
+    db_path: &Path,
+    root: &Path,
+    options: &ScanOptions,
+) -> Result<Option<CacheEntry>> {
+    let root_hash = cache_root_hash(root);
+    let options_fingerprint = scan_options_fingerprint(options);
+    let backend = crate::store::turso::TursoStoreBackend::new(db_path.to_path_buf());
+    let Some(snapshot) = backend.read_scan_cache_snapshot(
+        &root_hash,
+        SCAN_CACHE_FORMAT_VERSION,
+        &root_hash,
+        &options_fingerprint,
+    )?
+    else {
+        return Ok(None);
+    };
+    let mut files = Vec::with_capacity(snapshot.files.len());
+    for row in snapshot.files {
+        let path = RepoPath::new(row.path)?;
+        let outcome: CachedFileOutcome = serde_json::from_str(&row.outcome_json)?;
+        files.push(CachedFileEntry {
+            path,
+            stamp: FileStamp {
+                modified_at: row.modified_secs,
+                size: row.file_len,
+            },
+            outcome,
+        });
+    }
+    let entry = CacheEntry {
+        format_version: snapshot.format_version,
+        root_hash: snapshot.root_hash,
+        options_fingerprint: snapshot.options_fingerprint,
+        files,
+    };
+    validate_cache_entry(&entry)?;
+    Ok(Some(entry))
+}
+
+fn write_cache_to_turso(
+    db_path: &Path,
+    root: &Path,
+    options: &ScanOptions,
+    mut files: Vec<CachedFileEntry>,
+    max_snapshots: usize,
+    max_bytes: u64,
+) -> Result<()> {
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    let root_hash = cache_root_hash(root);
+    let options_fingerprint = scan_options_fingerprint(options);
+    let mut rows = Vec::with_capacity(files.len());
+    for file in files {
+        let outcome_json = serde_json::to_string(&file.outcome)?;
+        rows.push(crate::store::turso::TursoScanCacheFileRow {
+            path: file.path.as_str().to_string(),
+            file_len: file.stamp.size,
+            modified_secs: file.stamp.modified_at,
+            modified_nanos: 0,
+            outcome_json,
+        });
+    }
+    let backend = crate::store::turso::TursoStoreBackend::new(db_path.to_path_buf());
+    backend.write_scan_cache_snapshot(crate::store::turso::TursoScanCacheWrite {
+        snapshot_key: root_hash.clone(),
+        format_version: SCAN_CACHE_FORMAT_VERSION,
+        root_hash,
+        options_fingerprint,
+        files: rows,
+        max_snapshots,
+        max_bytes,
+    })
 }
 
 fn load_cache_entry_from_path(
@@ -2523,6 +2643,156 @@ mod tests {
         assert_eq!(actual, expected);
 
         let _ = fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn turso_scan_cache_writes_reuses_updates_and_validates_payload_paths() {
+        let repo = temp_test_dir("scanner_turso_cache");
+        let db_path = repo.join(".trueflow/cache/trueflow.db");
+        fs::create_dir_all(repo.join("src")).unwrap_or_else(|error| panic!("create src: {error}"));
+        fs::write(repo.join("src/a.rs"), "pub fn a() -> u32 { 1 }\n")
+            .unwrap_or_else(|error| panic!("write a: {error}"));
+        fs::write(repo.join("src/b.rs"), "pub fn b() -> u32 { 2 }\n")
+            .unwrap_or_else(|error| panic!("write b: {error}"));
+
+        let options = ScanOptions {
+            cache_storage: ScanCacheStorage::Turso {
+                db_path: db_path.clone(),
+            },
+            ..ScanOptions::default()
+        };
+
+        let cold = scan_directory(&repo, &options)
+            .unwrap_or_else(|error| panic!("cold turso scan: {error}"));
+        assert_eq!(cold.cache.read, ScanCacheReadStatus::Miss);
+        assert_eq!(cold.cache.write, ScanCacheWriteStatus::Wrote);
+        assert_eq!(cold.cache.rescanned_files, 2);
+        assert!(db_path.is_file(), "expected scan cache inside TursoDB file");
+
+        let warm = scan_directory(&repo, &options)
+            .unwrap_or_else(|error| panic!("warm turso scan: {error}"));
+        assert_eq!(warm.cache.read, ScanCacheReadStatus::Hit);
+        assert_eq!(warm.cache.write, ScanCacheWriteStatus::Skipped);
+        assert_eq!(warm.cache.reused_files, 2);
+        assert_eq!(warm.cache.rescanned_files, 0);
+
+        fs::write(repo.join("src/a.rs"), "pub fn a() -> u32 { 99 }\n")
+            .unwrap_or_else(|error| panic!("update a: {error}"));
+        let incremental = scan_directory(&repo, &options)
+            .unwrap_or_else(|error| panic!("incremental turso scan: {error}"));
+        assert_eq!(incremental.cache.read, ScanCacheReadStatus::Hit);
+        assert_eq!(incremental.cache.write, ScanCacheWriteStatus::Wrote);
+        assert_eq!(incremental.cache.reused_files, 1);
+        assert_eq!(incremental.cache.rescanned_files, 1);
+
+        // Tamper with a cached row's outcome_json so file_state.path disagrees with path.
+        let backend = crate::store::turso::TursoStoreBackend::new(db_path);
+        let root_hash = cache_root_hash(&canonicalize_or_original(&repo));
+        let tampered_outcome = CachedFileOutcome::Included {
+            file_state: incremental
+                .files
+                .iter()
+                .find(|file| file.path.as_str() == "src/b.rs")
+                .cloned()
+                .unwrap_or_else(|| panic!("expected src/b.rs in incremental scan")),
+            diagnostics: Vec::new(),
+        };
+        let tampered_json = serde_json::to_string(&tampered_outcome)
+            .unwrap_or_else(|error| panic!("serialize tampered outcome: {error}"));
+        backend
+            .with_write(move |conn| async move {
+                conn.execute(
+                    "UPDATE scan_cache_files SET outcome_json = ?1 WHERE snapshot_key = ?2 AND path = 'src/a.rs'",
+                    vec![
+                        turso::Value::Text(tampered_json),
+                        turso::Value::Text(root_hash),
+                    ],
+                )
+                .await?;
+                Ok(())
+            })
+            .unwrap_or_else(|error| panic!("tamper scan cache row: {error}"));
+
+        let recovered = scan_directory(&repo, &options)
+            .unwrap_or_else(|error| panic!("recovered turso scan: {error}"));
+        assert_eq!(recovered.cache.read, ScanCacheReadStatus::Error);
+        assert_eq!(recovered.cache.write, ScanCacheWriteStatus::Wrote);
+        assert_eq!(recovered.cache.rescanned_files, 2);
+        assert!(
+            recovered
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.reason.contains("failed to load scan cache")),
+            "expected scan cache load diagnostic, got {:?}",
+            recovered.diagnostics
+        );
+
+        let _ = fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn turso_scan_cache_evicts_oldest_snapshots_by_count_and_bytes() {
+        let dir = temp_test_dir("scanner_turso_cache_eviction");
+        let db_path = dir.join("scan-cache.db");
+        let backend = crate::store::turso::TursoStoreBackend::new(db_path);
+
+        let write_snapshot =
+            |key: &str, payload_len: usize, max_snapshots: usize, max_bytes: u64| {
+                backend
+                    .write_scan_cache_snapshot(crate::store::turso::TursoScanCacheWrite {
+                        snapshot_key: key.to_string(),
+                        format_version: SCAN_CACHE_FORMAT_VERSION,
+                        root_hash: key.to_string(),
+                        options_fingerprint: "fp".to_string(),
+                        files: vec![crate::store::turso::TursoScanCacheFileRow {
+                            path: "src/lib.rs".to_string(),
+                            file_len: 10,
+                            modified_secs: 100,
+                            modified_nanos: 0,
+                            outcome_json: "x".repeat(payload_len),
+                        }],
+                        max_snapshots,
+                        max_bytes,
+                    })
+                    .unwrap_or_else(|error| panic!("write snapshot {key}: {error}"));
+            };
+
+        write_snapshot("snap-1", 100, 3, 10_000);
+        write_snapshot("snap-2", 100, 3, 10_000);
+        write_snapshot("snap-3", 100, 3, 10_000);
+        write_snapshot("snap-4", 100, 3, 10_000);
+
+        assert!(
+            backend
+                .read_scan_cache_snapshot("snap-1", SCAN_CACHE_FORMAT_VERSION, "snap-1", "fp")
+                .unwrap_or_else(|error| panic!("read snap-1: {error}"))
+                .is_none(),
+            "oldest snapshot should be evicted by max_snapshots"
+        );
+        assert!(
+            backend
+                .read_scan_cache_snapshot("snap-4", SCAN_CACHE_FORMAT_VERSION, "snap-4", "fp")
+                .unwrap_or_else(|error| panic!("read snap-4: {error}"))
+                .is_some(),
+            "newest snapshot must be retained"
+        );
+
+        // Now trigger byte-budget eviction keeping only the newest snapshot.
+        write_snapshot("snap-5", 200, 10, 250);
+        assert!(
+            backend
+                .read_scan_cache_snapshot("snap-2", SCAN_CACHE_FORMAT_VERSION, "snap-2", "fp")
+                .unwrap_or_else(|error| panic!("read snap-2: {error}"))
+                .is_none()
+        );
+        assert!(
+            backend
+                .read_scan_cache_snapshot("snap-5", SCAN_CACHE_FORMAT_VERSION, "snap-5", "fp")
+                .unwrap_or_else(|error| panic!("read snap-5: {error}"))
+                .is_some()
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[cfg(windows)]

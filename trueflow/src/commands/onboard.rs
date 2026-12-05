@@ -14,7 +14,6 @@ use crate::config::{AiMode, TrueflowConfig};
 use crate::context::TrueflowContext;
 use crate::onboarding::{ReviewSpecification, candidate_page, generation_prompt};
 use crate::repo_path::RepoPath;
-use crate::scanner::ScanCacheMode;
 
 /// The agent explores the repository and pages candidates; its event stream is verbose.
 const GENERATION_OUTPUT_BYTE_LIMIT: usize = 16 * 1024 * 1024;
@@ -161,12 +160,9 @@ pub(crate) fn collect_with_database(
     store_overrides: &crate::store::StoreOverrides,
     read_only: bool,
 ) -> Result<(review::CollectedReview, crate::store::ReviewDatabase)> {
-    let mut scan_options = config.scan.resolve_options();
+    let mut scan_options = config.resolve_scan_options_for_overrides(store_overrides)?;
     if read_only {
-        scan_options.cache_mode = match scan_options.cache_mode {
-            ScanCacheMode::ReadOnly | ScanCacheMode::ReadWrite => ScanCacheMode::ReadOnly,
-            ScanCacheMode::Disabled | ScanCacheMode::WriteOnly => ScanCacheMode::Disabled,
-        };
+        scan_options.cache_mode = scan_options.cache_mode.read_only();
     }
     let query = review::resolve_review_request(
         review::ReviewRequest::AllFiles,

@@ -607,6 +607,398 @@ impl TursoStoreBackend {
             Ok(())
         })
     }
+
+    pub(crate) fn read_coverage_status_entries(&self) -> Result<Vec<TursoCoverageStatusEntry>> {
+        let Some(entries) = self.with_existing_read(|conn| async move {
+            let mut rows = conn
+                .query(
+                    "SELECT cache_key, review_db_fingerprint, status_json, updated_unix_ms
+                     FROM review_coverage_status_cache",
+                    (),
+                )
+                .await
+                .context("failed to query review_coverage_status_cache from TursoDB")?;
+            let mut entries = Vec::new();
+            while let Some(row) = rows
+                .next()
+                .await
+                .context("failed to read review_coverage_status_cache row from TursoDB")?
+            {
+                let cache_key = get_required_text(&row, 0, "cache_key")?;
+                let review_db_fingerprint = get_required_text(&row, 1, "review_db_fingerprint")?;
+                let status_json = get_required_text(&row, 2, "status_json")?;
+                let updated_i64 = get_required_i64(&row, 3, "updated_unix_ms")?;
+                let updated_unix_ms = u64::try_from(updated_i64).unwrap_or_default();
+                entries.push(TursoCoverageStatusEntry {
+                    cache_key,
+                    review_db_fingerprint,
+                    status_json,
+                    updated_unix_ms,
+                });
+            }
+            Ok(entries)
+        })?
+        else {
+            return Ok(Vec::new());
+        };
+        Ok(entries)
+    }
+
+    pub(crate) fn replace_coverage_status_entries(
+        &self,
+        entries: &[TursoCoverageStatusEntry],
+    ) -> Result<()> {
+        let rows: Vec<Vec<Value>> = entries
+            .iter()
+            .map(|entry| {
+                let updated = i64::try_from(entry.updated_unix_ms).unwrap_or(i64::MAX);
+                vec![
+                    Value::Text(entry.cache_key.clone()),
+                    Value::Text(entry.review_db_fingerprint.clone()),
+                    Value::Text(entry.status_json.clone()),
+                    Value::Integer(updated),
+                ]
+            })
+            .collect();
+
+        self.with_write(move |mut conn| async move {
+            let tx = conn
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .await
+                .context("failed to start TursoDB coverage status cache transaction")?;
+            tx.execute("DELETE FROM review_coverage_status_cache", ())
+                .await
+                .context("failed to clear review_coverage_status_cache in TursoDB")?;
+            for params in rows {
+                tx.execute(
+                    "INSERT INTO review_coverage_status_cache (
+                        cache_key,
+                        review_db_fingerprint,
+                        status_json,
+                        updated_unix_ms
+                    ) VALUES (?1, ?2, ?3, ?4)",
+                    params,
+                )
+                .await
+                .context("failed to insert review_coverage_status_cache row in TursoDB")?;
+            }
+            tx.commit()
+                .await
+                .context("failed to commit TursoDB coverage status cache transaction")?;
+            Ok(())
+        })
+    }
+
+    pub(crate) fn read_scan_cache_snapshot(
+        &self,
+        snapshot_key: &str,
+        expected_format_version: u32,
+        expected_root_hash: &str,
+        expected_options_fingerprint: &str,
+    ) -> Result<Option<TursoScanCacheSnapshot>> {
+        let snapshot_key = snapshot_key.to_string();
+        let expected_root_hash = expected_root_hash.to_string();
+        let expected_options_fingerprint = expected_options_fingerprint.to_string();
+        let Some(snapshot) = self.with_existing_read(move |conn| async move {
+            let mut rows = conn
+                .query(
+                    "SELECT format_version, root_hash, options_fingerprint
+                     FROM scan_cache_snapshots WHERE snapshot_key = ?1",
+                    vec![Value::Text(snapshot_key.clone())],
+                )
+                .await
+                .context("failed to query scan_cache_snapshots from TursoDB")?;
+            let Some(row) = rows
+                .next()
+                .await
+                .context("failed to read scan_cache_snapshots row from TursoDB")?
+            else {
+                return Ok(None);
+            };
+            drop(rows);
+
+            let format_version_i64 = get_required_i64(&row, 0, "format_version")?;
+            let format_version = u32::try_from(format_version_i64).with_context(|| {
+                format!("invalid scan cache format_version {format_version_i64}")
+            })?;
+            let root_hash = get_required_text(&row, 1, "root_hash")?;
+            let options_fingerprint = get_required_text(&row, 2, "options_fingerprint")?;
+
+            if format_version != expected_format_version
+                || root_hash != expected_root_hash
+                || options_fingerprint != expected_options_fingerprint
+            {
+                return Ok(None);
+            }
+
+            let mut file_rows = conn
+                .query(
+                    "SELECT path, file_len, modified_secs, modified_nanos, outcome_json
+                     FROM scan_cache_files
+                     WHERE snapshot_key = ?1
+                     ORDER BY path ASC",
+                    vec![Value::Text(snapshot_key)],
+                )
+                .await
+                .context("failed to query scan_cache_files from TursoDB")?;
+            let mut files = Vec::new();
+            while let Some(file_row) = file_rows
+                .next()
+                .await
+                .context("failed to read scan_cache_files row from TursoDB")?
+            {
+                let path = get_required_text(&file_row, 0, "path")?;
+                let file_len_i64 = get_required_i64(&file_row, 1, "file_len")?;
+                let file_len = u64::try_from(file_len_i64)
+                    .with_context(|| format!("invalid scan cache file_len {file_len_i64}"))?;
+                let modified_secs_i64 = get_required_i64(&file_row, 2, "modified_secs")?;
+                let modified_secs = u64::try_from(modified_secs_i64).with_context(|| {
+                    format!("invalid scan cache modified_secs {modified_secs_i64}")
+                })?;
+                let modified_nanos_i64 = get_required_i64(&file_row, 3, "modified_nanos")?;
+                let modified_nanos = u32::try_from(modified_nanos_i64).with_context(|| {
+                    format!("invalid scan cache modified_nanos {modified_nanos_i64}")
+                })?;
+                let outcome_json = get_required_text(&file_row, 4, "outcome_json")?;
+                files.push(TursoScanCacheFileRow {
+                    path,
+                    file_len,
+                    modified_secs,
+                    modified_nanos,
+                    outcome_json,
+                });
+            }
+
+            Ok(Some(TursoScanCacheSnapshot {
+                format_version,
+                root_hash,
+                options_fingerprint,
+                files,
+            }))
+        })?
+        else {
+            return Ok(None);
+        };
+        Ok(snapshot)
+    }
+
+    pub(crate) fn write_scan_cache_snapshot(&self, write: TursoScanCacheWrite) -> Result<()> {
+        let mut total_payload_bytes = 0_u64;
+        let mut encoded_files = Vec::with_capacity(write.files.len());
+        for file in write.files {
+            let path_bytes = u64::try_from(file.path.len()).unwrap_or(u64::MAX);
+            let outcome_bytes = u64::try_from(file.outcome_json.len()).unwrap_or(u64::MAX);
+            total_payload_bytes = total_payload_bytes
+                .saturating_add(path_bytes)
+                .saturating_add(outcome_bytes);
+            let file_len = i64::try_from(file.file_len).with_context(|| {
+                format!(
+                    "scan cache file_len {} exceeds SQLite integer range",
+                    file.file_len
+                )
+            })?;
+            let modified_secs = i64::try_from(file.modified_secs).with_context(|| {
+                format!(
+                    "scan cache modified_secs {} exceeds SQLite integer range",
+                    file.modified_secs
+                )
+            })?;
+            encoded_files.push(vec![
+                Value::Text(write.snapshot_key.clone()),
+                Value::Text(file.path),
+                Value::Integer(file_len),
+                Value::Integer(modified_secs),
+                Value::Integer(i64::from(file.modified_nanos)),
+                Value::Text(file.outcome_json),
+            ]);
+        }
+
+        let total_payload_i64 = i64::try_from(total_payload_bytes).unwrap_or(i64::MAX);
+        let format_version = i64::from(write.format_version);
+        let snapshot_key = write.snapshot_key;
+        let root_hash = write.root_hash;
+        let options_fingerprint = write.options_fingerprint;
+        let max_snapshots = write.max_snapshots;
+        let max_bytes = write.max_bytes;
+
+        self.with_write(move |mut conn| async move {
+            let tx = conn
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .await
+                .context("failed to start TursoDB scan cache transaction")?;
+
+            let mut max_ts_rows = tx
+                .query(
+                    "SELECT COALESCE(MAX(updated_unix_ms), 0) FROM scan_cache_snapshots",
+                    (),
+                )
+                .await
+                .context("failed to query scan_cache_snapshots max timestamp")?;
+            let max_existing_ts = match max_ts_rows
+                .next()
+                .await
+                .context("failed to read scan_cache_snapshots max timestamp")?
+            {
+                Some(row) => get_required_i64(&row, 0, "max_updated_unix_ms")?,
+                None => 0,
+            };
+            drop(max_ts_rows);
+            let now_ms = current_unix_ms_i64();
+            let updated_unix_ms = if max_existing_ts > 0 {
+                now_ms.max(max_existing_ts.saturating_add(1))
+            } else {
+                now_ms
+            };
+
+            tx.execute(
+                "DELETE FROM scan_cache_files WHERE snapshot_key = ?1",
+                vec![Value::Text(snapshot_key.clone())],
+            )
+            .await
+            .context("failed to clear existing scan_cache_files rows in TursoDB")?;
+
+            tx.execute(
+                "INSERT OR REPLACE INTO scan_cache_snapshots (
+                    snapshot_key,
+                    format_version,
+                    root_hash,
+                    options_fingerprint,
+                    updated_unix_ms,
+                    total_payload_bytes
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                vec![
+                    Value::Text(snapshot_key.clone()),
+                    Value::Integer(format_version),
+                    Value::Text(root_hash),
+                    Value::Text(options_fingerprint),
+                    Value::Integer(updated_unix_ms),
+                    Value::Integer(total_payload_i64),
+                ],
+            )
+            .await
+            .context("failed to upsert scan_cache_snapshots row in TursoDB")?;
+
+            for params in encoded_files {
+                tx.execute(
+                    "INSERT INTO scan_cache_files (
+                        snapshot_key,
+                        path,
+                        file_len,
+                        modified_secs,
+                        modified_nanos,
+                        outcome_json
+                    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params,
+                )
+                .await
+                .context("failed to insert scan_cache_files row in TursoDB")?;
+            }
+
+            evict_excess_scan_cache_snapshots(&tx, &snapshot_key, max_snapshots, max_bytes).await?;
+
+            tx.commit()
+                .await
+                .context("failed to commit TursoDB scan cache transaction")?;
+            Ok(())
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TursoCoverageStatusEntry {
+    pub(crate) cache_key: String,
+    pub(crate) review_db_fingerprint: String,
+    pub(crate) status_json: String,
+    pub(crate) updated_unix_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TursoScanCacheFileRow {
+    pub(crate) path: String,
+    pub(crate) file_len: u64,
+    pub(crate) modified_secs: u64,
+    pub(crate) modified_nanos: u32,
+    pub(crate) outcome_json: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TursoScanCacheSnapshot {
+    pub(crate) format_version: u32,
+    pub(crate) root_hash: String,
+    pub(crate) options_fingerprint: String,
+    pub(crate) files: Vec<TursoScanCacheFileRow>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct TursoScanCacheWrite {
+    pub(crate) snapshot_key: String,
+    pub(crate) format_version: u32,
+    pub(crate) root_hash: String,
+    pub(crate) options_fingerprint: String,
+    pub(crate) files: Vec<TursoScanCacheFileRow>,
+    pub(crate) max_snapshots: usize,
+    pub(crate) max_bytes: u64,
+}
+
+async fn evict_excess_scan_cache_snapshots(
+    conn: &Connection,
+    keep_snapshot_key: &str,
+    max_snapshots: usize,
+    max_bytes: u64,
+) -> Result<()> {
+    let mut rows = conn
+        .query(
+            "SELECT snapshot_key, total_payload_bytes
+             FROM scan_cache_snapshots
+             ORDER BY updated_unix_ms ASC, snapshot_key ASC",
+            (),
+        )
+        .await
+        .context("failed to query scan_cache_snapshots for eviction")?;
+    let mut snapshots = Vec::new();
+    let mut total_bytes = 0_u64;
+    while let Some(row) = rows
+        .next()
+        .await
+        .context("failed to read scan_cache_snapshots eviction row")?
+    {
+        let key = get_required_text(&row, 0, "snapshot_key")?;
+        let bytes_i64 = get_required_i64(&row, 1, "total_payload_bytes")?;
+        let bytes = u64::try_from(bytes_i64).unwrap_or_default();
+        total_bytes = total_bytes.saturating_add(bytes);
+        snapshots.push((key, bytes));
+    }
+    drop(rows);
+
+    let mut remaining = snapshots.len();
+    if remaining <= max_snapshots && total_bytes <= max_bytes {
+        return Ok(());
+    }
+
+    for (key, bytes) in snapshots {
+        if remaining <= max_snapshots && total_bytes <= max_bytes {
+            break;
+        }
+        if key == keep_snapshot_key {
+            continue;
+        }
+        conn.execute(
+            "DELETE FROM scan_cache_files WHERE snapshot_key = ?1",
+            vec![Value::Text(key.clone())],
+        )
+        .await
+        .context("failed to delete evicted scan_cache_files rows in TursoDB")?;
+        conn.execute(
+            "DELETE FROM scan_cache_snapshots WHERE snapshot_key = ?1",
+            vec![Value::Text(key)],
+        )
+        .await
+        .context("failed to delete evicted scan_cache_snapshots row in TursoDB")?;
+        remaining = remaining.saturating_sub(1);
+        total_bytes = total_bytes.saturating_sub(bytes);
+    }
+
+    Ok(())
 }
 
 pub(crate) fn current_unix_ms_i64() -> i64 {

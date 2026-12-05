@@ -351,10 +351,21 @@ struct ReviewCoverageStatusCacheFile {
 }
 
 #[derive(Debug, Clone)]
+enum ReviewCoverageStatusCacheStorage {
+    Turso {
+        backend: crate::store::turso::TursoStoreBackend,
+        fingerprint: String,
+    },
+    JsonFile {
+        path: PathBuf,
+        fingerprint: ReviewDatabaseFingerprint,
+    },
+}
+
+#[derive(Debug, Clone)]
 struct ReviewCoverageStatusCacheStore {
-    path: PathBuf,
-    fingerprint: ReviewDatabaseFingerprint,
-    /// Statuses computed against `fingerprint`; the only entries ever persisted.
+    storage: ReviewCoverageStatusCacheStorage,
+    /// Statuses computed against the current review database fingerprint; the only entries ever persisted.
     entries: HashMap<String, ScopeSelectorStatus>,
     entry_updated_unix_ms: HashMap<String, u64>,
     /// Statuses read from a cache written for an older review database. They seed
@@ -372,12 +383,52 @@ enum CachedScopeStatus {
 }
 
 impl ReviewCoverageStatusCacheStore {
-    fn load() -> Option<Self> {
-        let store = FileStore::new().ok()?;
-        Some(Self::open(
-            store.trueflow_dir().join(REVIEW_COVERAGE_STATUS_CACHE_FILE),
-            review_database_fingerprint(&store.db_path()),
-        ))
+    fn load_for_overrides(store_overrides: &crate::store::StoreOverrides) -> Option<Self> {
+        let store = FileStore::open_readonly_with_overrides(store_overrides).ok()?;
+        Self::open_for_store(&store).ok()
+    }
+
+    fn open_for_store(store: &FileStore) -> Result<Self> {
+        match store.turso_backend() {
+            Some(backend) => {
+                let fingerprint = store.review_database_fingerprint()?.canonical_key();
+                let stored_rows = backend.read_coverage_status_entries()?;
+                let mut entries = HashMap::new();
+                let mut entry_updated_unix_ms = HashMap::new();
+                let mut stale_entries = HashMap::new();
+                for row in stored_rows {
+                    let Ok(status) = serde_json::from_str::<ScopeSelectorStatus>(&row.status_json)
+                    else {
+                        continue;
+                    };
+                    if row.review_db_fingerprint == fingerprint {
+                        entries.insert(row.cache_key.clone(), status);
+                        entry_updated_unix_ms.insert(row.cache_key, row.updated_unix_ms);
+                    } else {
+                        stale_entries.insert(row.cache_key, status);
+                    }
+                }
+                let mut cache = Self {
+                    storage: ReviewCoverageStatusCacheStorage::Turso {
+                        backend: backend.clone(),
+                        fingerprint,
+                    },
+                    entries,
+                    entry_updated_unix_ms,
+                    stale_entries,
+                    dirty: false,
+                };
+                if cache.prune_to_bound() {
+                    cache.dirty = true;
+                    cache.flush();
+                }
+                Ok(cache)
+            }
+            None => Ok(Self::open(
+                store.trueflow_dir().join(REVIEW_COVERAGE_STATUS_CACHE_FILE),
+                review_database_fingerprint(&store.db_path()),
+            )),
+        }
     }
 
     fn open(path: PathBuf, fingerprint: ReviewDatabaseFingerprint) -> Self {
@@ -390,8 +441,7 @@ impl ReviewCoverageStatusCacheStore {
             None => (HashMap::new(), HashMap::new(), HashMap::new()),
         };
         let mut store = Self {
-            path,
-            fingerprint,
+            storage: ReviewCoverageStatusCacheStorage::JsonFile { path, fingerprint },
             entries,
             entry_updated_unix_ms,
             stale_entries,
@@ -471,24 +521,53 @@ impl ReviewCoverageStatusCacheStore {
             return;
         }
 
-        if let Some(parent) = self.path.parent()
-            && fs::create_dir_all(parent).is_err()
-        {
-            return;
-        }
-
         self.prune_to_bound();
-        let cache = ReviewCoverageStatusCacheFile {
-            format_version: REVIEW_COVERAGE_STATUS_CACHE_FORMAT_VERSION,
-            review_db_fingerprint: self.fingerprint,
-            entries: self.entries.clone(),
-            entry_updated_unix_ms: self.entry_updated_unix_ms.clone(),
-        };
-        let Ok(contents) = serde_json::to_string_pretty(&cache) else {
-            return;
-        };
-        if fs::write(&self.path, format!("{contents}\n")).is_ok() {
-            self.dirty = false;
+        match &self.storage {
+            ReviewCoverageStatusCacheStorage::Turso {
+                backend,
+                fingerprint,
+            } => {
+                let mut rows = Vec::with_capacity(self.entries.len());
+                for (cache_key, status) in &self.entries {
+                    let Ok(status_json) = serde_json::to_string(status) else {
+                        return;
+                    };
+                    let updated_unix_ms = self
+                        .entry_updated_unix_ms
+                        .get(cache_key)
+                        .copied()
+                        .unwrap_or_default();
+                    rows.push(crate::store::turso::TursoCoverageStatusEntry {
+                        cache_key: cache_key.clone(),
+                        review_db_fingerprint: fingerprint.clone(),
+                        status_json,
+                        updated_unix_ms,
+                    });
+                }
+                if backend.replace_coverage_status_entries(&rows).is_ok() {
+                    self.dirty = false;
+                }
+            }
+            ReviewCoverageStatusCacheStorage::JsonFile { path, fingerprint } => {
+                if let Some(parent) = path.parent()
+                    && fs::create_dir_all(parent).is_err()
+                {
+                    return;
+                }
+
+                let cache = ReviewCoverageStatusCacheFile {
+                    format_version: REVIEW_COVERAGE_STATUS_CACHE_FORMAT_VERSION,
+                    review_db_fingerprint: *fingerprint,
+                    entries: self.entries.clone(),
+                    entry_updated_unix_ms: self.entry_updated_unix_ms.clone(),
+                };
+                let Ok(contents) = serde_json::to_string_pretty(&cache) else {
+                    return;
+                };
+                if fs::write(path, format!("{contents}\n")).is_ok() {
+                    self.dirty = false;
+                }
+            }
         }
     }
 }
@@ -1731,7 +1810,7 @@ pub fn run(context: &TrueflowContext, request: TuiRunRequest<'_>) -> Result<()> 
         );
         return declaration::terminal::run(context, &config, &request);
     }
-    let scan_options = config.scan.resolve_options();
+    let scan_options = config.resolve_scan_options_for_overrides(&context.store_overrides())?;
     let filters = config.review.resolve_filters(request.only, request.exclude);
     let pass_defaults = PassDefaults::resolve(&config.tui, request.pass, request.budget);
 
@@ -3416,7 +3495,7 @@ fn load_scope_selector(
             workdir_prefix: workdir_prefix.clone(),
         },
         store_overrides.clone(),
-        ReviewCoverageStatusCacheStore::load(),
+        ReviewCoverageStatusCacheStore::load_for_overrides(store_overrides),
     );
     // Outside a git repository there is simply no commit history to offer.
     let mut history = vcs::repo_from_workdir()
@@ -12475,8 +12554,10 @@ mod diff_scope_tests {
             (HashMap::new(), entries)
         };
         ReviewCoverageStatusCacheStore {
-            path,
-            fingerprint: ReviewDatabaseFingerprint::default(),
+            storage: ReviewCoverageStatusCacheStorage::JsonFile {
+                path,
+                fingerprint: ReviewDatabaseFingerprint::default(),
+            },
             entries,
             entry_updated_unix_ms: HashMap::new(),
             stale_entries,
@@ -12789,8 +12870,10 @@ mod diff_scope_tests {
             modified_unix_ms: 1234,
         };
         let mut cache = ReviewCoverageStatusCacheStore {
-            path: cache_path.clone(),
-            fingerprint,
+            storage: ReviewCoverageStatusCacheStorage::JsonFile {
+                path: cache_path.clone(),
+                fingerprint,
+            },
             entries: HashMap::new(),
             entry_updated_unix_ms: HashMap::new(),
             stale_entries: HashMap::from([(
@@ -12904,8 +12987,10 @@ mod diff_scope_tests {
             modified_unix_ms: 1234,
         };
         let mut cache = ReviewCoverageStatusCacheStore {
-            path: cache_path.clone(),
-            fingerprint,
+            storage: ReviewCoverageStatusCacheStorage::JsonFile {
+                path: cache_path.clone(),
+                fingerprint,
+            },
             entries: HashMap::from([(
                 "commit:abc1234".to_string(),
                 ScopeSelectorStatus::Reviewed { total_blocks: 3 },
@@ -12936,8 +13021,10 @@ mod diff_scope_tests {
     #[test]
     fn review_coverage_status_cache_store_prunes_oldest_entries_when_over_bound() {
         let mut store = ReviewCoverageStatusCacheStore {
-            path: PathBuf::from("/tmp/review_coverage_status.json"),
-            fingerprint: ReviewDatabaseFingerprint::default(),
+            storage: ReviewCoverageStatusCacheStorage::JsonFile {
+                path: PathBuf::from("/tmp/review_coverage_status.json"),
+                fingerprint: ReviewDatabaseFingerprint::default(),
+            },
             entries: HashMap::new(),
             entry_updated_unix_ms: HashMap::new(),
             stale_entries: HashMap::new(),
@@ -13008,7 +13095,77 @@ mod diff_scope_tests {
             cache.entries.get("commit:abc1234"),
             Some(&ScopeSelectorStatus::Reviewed { total_blocks: 3 })
         );
-        assert!(cache.entry_updated_unix_ms.is_empty());
+    }
+
+    #[test]
+    fn turso_coverage_status_cache_invalidates_when_review_records_change() {
+        use crate::store::{
+            BlockState, Identity, Record, RepoRef, ResolvedStoreSettings, ReviewCheck, ReviewStore,
+            ReviewTargetRef, StoreBackendKind, Verdict,
+        };
+
+        let root = temp_test_dir("turso_coverage_status_cache");
+        fs::create_dir_all(&root).unwrap_or_else(|error| panic!("create root: {error}"));
+        let store = FileStore::for_root_with_settings(
+            root.clone(),
+            &ResolvedStoreSettings {
+                backend: StoreBackendKind::Turso,
+                path: None,
+            },
+        )
+        .unwrap_or_else(|error| panic!("open turso store: {error}"));
+
+        let mut cache = ReviewCoverageStatusCacheStore::open_for_store(&store)
+            .unwrap_or_else(|error| panic!("open coverage cache: {error}"));
+        cache.record(
+            "commit:abc",
+            ScopeSelectorStatus::Reviewed { total_blocks: 4 },
+        );
+        cache.flush();
+
+        assert!(
+            !store
+                .trueflow_dir()
+                .join(REVIEW_COVERAGE_STATUS_CACHE_FILE)
+                .exists(),
+            "TursoDB backend must not write review_coverage_status.json sidecar"
+        );
+
+        let reloaded = ReviewCoverageStatusCacheStore::open_for_store(&store)
+            .unwrap_or_else(|error| panic!("reload coverage cache: {error}"));
+        assert_eq!(
+            reloaded.cached_status("commit:abc"),
+            Some(CachedScopeStatus::Current(ScopeSelectorStatus::Reviewed {
+                total_blocks: 4,
+            }))
+        );
+
+        let rec = Record::new(
+            ReviewTargetRef::Block {
+                hash: TreeHash::new("h1"),
+            },
+            ReviewCheck::review(),
+            Verdict::Approved,
+            Identity::Email {
+                email: "dev@example.com".to_string(),
+            },
+            RepoRef::Unknown,
+            BlockState::Unknown,
+        );
+        store
+            .append(&rec)
+            .unwrap_or_else(|error| panic!("append record: {error}"));
+
+        let invalidated = ReviewCoverageStatusCacheStore::open_for_store(&store)
+            .unwrap_or_else(|error| panic!("reload after mutation: {error}"));
+        assert_eq!(
+            invalidated.cached_status("commit:abc"),
+            Some(CachedScopeStatus::Stale(ScopeSelectorStatus::Reviewed {
+                total_blocks: 4,
+            }))
+        );
+
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

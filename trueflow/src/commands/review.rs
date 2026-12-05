@@ -1246,7 +1246,7 @@ pub(crate) fn collect_main_diff_summary_with_overrides(
 ) -> Result<ReviewSummary> {
     let config = load_config()?;
     let filters = config.review.resolve_filters(&[], &[]);
-    let scan_options = config.scan.resolve_options();
+    let scan_options = config.resolve_scan_options_for_overrides(store_overrides)?;
     let query = resolve_review_request(
         ReviewRequest::Targets(vec![ReviewTarget::MainDiff]),
         filters,
@@ -1264,7 +1264,7 @@ pub(crate) fn run_request(
 ) -> Result<()> {
     let config = load_config()?;
     let filters = config.review.resolve_filters(only, exclude);
-    let scan_options = config.scan.resolve_options();
+    let scan_options = config.resolve_scan_options_for_overrides(store_overrides)?;
     let query = resolve_review_request(request, filters, scan_options)?;
     let summary = collect_review_summary_with_overrides(&query, store_overrides)?;
     print_review_summary(summary, json)
@@ -1387,7 +1387,8 @@ fn run_focused_pass(
     let config = load_config()?;
     let budget = budget.unwrap_or(config.tui.pass_budget);
     let filters = config.review.resolve_filters(only, exclude);
-    let query = resolve_review_request(request, filters, config.scan.resolve_options())?;
+    let scan_options = config.resolve_scan_options_for_overrides(store_overrides)?;
+    let query = resolve_review_request(request, filters, scan_options)?;
     let review = collect_review_with_overrides(&query, store_overrides)?;
     for diagnostic in &review.summary.diagnostics {
         eprintln!("warning: {}", diagnostic.display_message());

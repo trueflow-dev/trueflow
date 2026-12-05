@@ -562,7 +562,8 @@ pub fn run_review_summary(
     with_current_dir(path, || {
         let config = trueflow::config::load()?;
         let filters = config.review.resolve_filters(only, exclude);
-        let scan_options = config.scan.resolve_options();
+        let scan_options = config
+            .resolve_scan_options_for_overrides(&trueflow::store::StoreOverrides::default())?;
         let query =
             trueflow::commands::review::resolve_review_request(request, filters, scan_options)?;
 

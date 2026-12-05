@@ -123,12 +123,13 @@ fn prepare_request(
     config: &TrueflowConfig,
     request: ReviewRequest,
 ) -> Result<PreparedDeclarationLaunch> {
+    let store = context.open_store_readonly()?;
     let query = resolve_review_request(
         request,
         BlockFilters::default(),
-        config.scan.resolve_options(),
+        config.resolve_scan_options(&store),
     )?;
-    let records = context.open_store_readonly()?.read_history()?;
+    let records = store.read_history()?;
     prepare_declaration_launch(repo_root, &query, records)
 }
 

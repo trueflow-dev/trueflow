@@ -249,6 +249,7 @@ fn run_batch_with_signing_mode(
     for params in batch {
         records.push(build_mark_record(
             params,
+            &store,
             &identity,
             &repo_ref,
             &mut state_resolver,
@@ -314,6 +315,7 @@ fn validate_mark_params(params: &MarkParams) -> Result<()> {
 
 fn build_mark_record(
     params: MarkParams,
+    store: &crate::store::FileStore,
     identity: &Identity,
     repo_ref: &RepoRef,
     state_resolver: &mut vcs::BatchBlockStateResolver<'_>,
@@ -359,7 +361,8 @@ fn build_mark_record(
             let tree = match inferred_tree {
                 Some(tree) => tree,
                 None => {
-                    let scan_options = load_config()?.scan.resolve_options();
+                    let mut scan_options = load_config()?.resolve_scan_options(store);
+                    scan_options.cache_mode = scan_options.cache_mode.read_only();
                     let scan_result = crate::scanner::scan_directory(".", &scan_options)?;
                     inferred_tree.insert(tree::build_tree_from_files(&scan_result.files))
                 }

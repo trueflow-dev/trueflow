@@ -22,9 +22,9 @@ impl ScanOutputMode {
     }
 }
 
-pub fn run(_context: &TrueflowContext, output_mode: ScanOutputMode) -> Result<()> {
+pub fn run(context: &TrueflowContext, output_mode: ScanOutputMode) -> Result<()> {
     let config = load_config()?;
-    let scan_options = config.scan.resolve_options();
+    let scan_options = config.resolve_scan_options_for_overrides(&context.store_overrides())?;
     let result = scanner::scan_directory(".", &scan_options)?;
     match output_mode {
         ScanOutputMode::JsonTree => {

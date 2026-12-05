@@ -184,10 +184,10 @@ fn collect_local_feedback_with_overrides(
     validate_feedback_command_args(targets, None)?;
     let config = load_config()?;
     let filters = config.feedback.filters.resolve_filters(only, exclude);
-    let scan_options = config.scan.resolve_options();
     let effective_since = since.unwrap_or(&config.feedback.default_since);
     let resolved_targets = resolve_local_feedback_targets(targets)?;
     let store = crate::store::FileStore::open_with_overrides(store_overrides)?;
+    let scan_options = config.resolve_scan_options(&store);
     let since_mode = effective_since.resolve()?;
     let cursor_update_guard = match since_mode {
         ParsedFeedbackSince::Last => Some(FeedbackCursorUpdateGuard::acquire_for_store(&store)?),

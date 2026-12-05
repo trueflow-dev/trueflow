@@ -12,8 +12,10 @@ use crate::feedback_since::FeedbackSinceExpr;
 use crate::focus::ReviewDuration;
 use crate::repo_path::RepoPath;
 use crate::review_pass::{DEFAULT_PASS_BUDGET, ReviewPass};
-use crate::scanner::{ScanCacheMode, ScanOptions};
-use crate::store::StoreBackendKind;
+use crate::scanner::{SCAN_CACHE_DIR_ENV, ScanCacheMode, ScanCacheStorage, ScanOptions};
+use crate::store::{
+    FileStore, ResolvedStoreSettings, StoreBackendKind, StoreLocation, StoreOverrides,
+};
 
 const CONFIG_FILE_NAME: &str = "trueflow.toml";
 const GLOBAL_CONFIG_FILE_NAME: &str = ".trueflow.toml";
@@ -816,6 +818,57 @@ impl ScanConfig {
         options.ignore_path_prefixes.dedup();
         options
     }
+}
+
+impl TrueflowConfig {
+    pub fn resolve_scan_options(&self, store: &FileStore) -> ScanOptions {
+        resolve_scan_options_for_backend(
+            &self.scan,
+            store.backend_kind(),
+            store.db_path(),
+            std::env::var_os(SCAN_CACHE_DIR_ENV)
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from),
+        )
+    }
+
+    pub fn resolve_scan_options_for_overrides(
+        &self,
+        store_overrides: &StoreOverrides,
+    ) -> Result<ScanOptions> {
+        let location = StoreLocation::discover_readonly()?;
+        let settings = ResolvedStoreSettings::resolve(store_overrides, &self.store)?;
+        let db_path = location.resolve_db_path(&settings)?;
+        Ok(resolve_scan_options_for_backend(
+            &self.scan,
+            settings.backend,
+            db_path,
+            std::env::var_os(SCAN_CACHE_DIR_ENV)
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from),
+        ))
+    }
+}
+
+fn resolve_scan_options_for_backend(
+    scan: &ScanConfig,
+    backend: StoreBackendKind,
+    store_db_path: PathBuf,
+    env_cache_dir: Option<PathBuf>,
+) -> ScanOptions {
+    let mut options = scan.resolve_options();
+    options.cache_storage = match backend {
+        StoreBackendKind::Turso => {
+            let explicit_dir = options.cache_dir.clone().or(env_cache_dir);
+            let db_path = match explicit_dir {
+                Some(dir) => dir.join("scan-cache.db"),
+                None => store_db_path,
+            };
+            ScanCacheStorage::Turso { db_path }
+        }
+        StoreBackendKind::Jsonl => ScanCacheStorage::JsonFiles,
+    };
+    options
 }
 
 const DEFAULT_EXCLUDED_BLOCK_KINDS: &[BlockKind] = &[BlockKind::Gap];
@@ -2263,5 +2316,62 @@ max_chunk_words = 5
             .unwrap_err()
             .to_string();
         assert!(err.contains("unknown variant"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn resolve_scan_options_routes_turso_to_db_or_cache_dir_and_jsonl_to_json_files() {
+        let default_scan = ScanConfig::default();
+        let store_db = PathBuf::from("/repo/.trueflow/cache/trueflow.db");
+
+        let turso_default = resolve_scan_options_for_backend(
+            &default_scan,
+            StoreBackendKind::Turso,
+            store_db.clone(),
+            None,
+        );
+        assert_eq!(
+            turso_default.cache_storage,
+            ScanCacheStorage::Turso {
+                db_path: store_db.clone(),
+            }
+        );
+
+        let turso_env = resolve_scan_options_for_backend(
+            &default_scan,
+            StoreBackendKind::Turso,
+            store_db.clone(),
+            Some(PathBuf::from("/tmp/shared-cache")),
+        );
+        assert_eq!(
+            turso_env.cache_storage,
+            ScanCacheStorage::Turso {
+                db_path: PathBuf::from("/tmp/shared-cache/scan-cache.db"),
+            }
+        );
+
+        let explicit_scan = ScanConfig {
+            cache_dir: Some(PathBuf::from("/custom/cache")),
+            ..ScanConfig::default()
+        };
+        let turso_explicit = resolve_scan_options_for_backend(
+            &explicit_scan,
+            StoreBackendKind::Turso,
+            store_db.clone(),
+            Some(PathBuf::from("/tmp/shared-cache")),
+        );
+        assert_eq!(
+            turso_explicit.cache_storage,
+            ScanCacheStorage::Turso {
+                db_path: PathBuf::from("/custom/cache/scan-cache.db"),
+            }
+        );
+
+        let jsonl = resolve_scan_options_for_backend(
+            &default_scan,
+            StoreBackendKind::Jsonl,
+            store_db,
+            None,
+        );
+        assert_eq!(jsonl.cache_storage, ScanCacheStorage::JsonFiles);
     }
 }
