@@ -839,4 +839,16 @@ is preserved when new notes are appended in the same invocation.
 
 ## Contributing
 
+Run the fast lint and formatting checks from the repository root:
+
+```sh
+nix develop .#fast -c just check-fast
+```
+
+To apply automatic fixes to the working tree, run:
+
+```sh
+nix develop .#fast -c just fix
+```
+
 Contributor/developer workflow docs live in `CONTRIBUTING.md`.
