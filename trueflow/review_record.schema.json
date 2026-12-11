@@ -32,7 +32,7 @@
     },
     "BlockDeletion": {
       "additionalProperties": false,
-      "description": "Marks a block record as reviewing the deletion of the hinted block: the block exists on the\nbase of the reviewed comparison and `head_revision`, the comparison's head, removes it. For a\nworktree review the head is the commit the worktree changes.",
+      "description": "Marks a block record as reviewing the deletion of the hinted block: the\nblock exists on the base of the reviewed comparison and `head_revision`, the\ncomparison's head, removes it. For a worktree review the head is the commit\nthe worktree changes.",
       "properties": {
         "head_revision": {
           "type": "string"
@@ -210,7 +210,7 @@
     },
     "DeclarationDeletion": {
       "additionalProperties": false,
-      "description": "Marks a declaration record as reviewing the deletion of the located surface. The locator\nthen names the comparison's base snapshot, where the surface last existed, and\n`head_revision` is the head of the reviewed comparison that deleted it.",
+      "description": "Marks a declaration record as reviewing the deletion of the located surface.\nThe locator then names the comparison's base snapshot, where the surface\nlast existed, and `head_revision` is the head of the reviewed comparison\nthat deleted it.",
       "properties": {
         "head_revision": {
           "type": "string"
