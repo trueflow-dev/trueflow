@@ -53,14 +53,17 @@ impl Projector<'_> {
     fn collect(&mut self) -> Result<()> {
         let mut pending = Vec::<Attachment>::new();
         let mut index = 0usize;
+
         while index < self.lines.len() {
             let line = self.lines[index];
             let trimmed = line.text.trim();
+
             if trimmed.is_empty() {
                 pending.clear();
                 index += 1;
                 continue;
             }
+
             if line
                 .text
                 .as_bytes()
@@ -71,6 +74,7 @@ impl Projector<'_> {
                 index += 1;
                 continue;
             }
+
             if trimmed.starts_with('#') {
                 pending.push(Attachment {
                     range: line.start..line.content_end,
@@ -79,6 +83,7 @@ impl Projector<'_> {
                 index += 1;
                 continue;
             }
+
             if is_attribute_line(trimmed) {
                 pending.push(Attachment {
                     range: line.start..line.content_end,
@@ -132,9 +137,11 @@ impl Projector<'_> {
                     line.start
                 )));
             }
+
             pending.clear();
             index += 1;
         }
+
         Ok(())
     }
 
@@ -186,6 +193,7 @@ impl Projector<'_> {
             children: Vec::<DeclarationId>::new(),
             type_use_sites: Vec::new(),
         });
+
         Ok(())
     }
 }
@@ -193,14 +201,18 @@ impl Projector<'_> {
 fn source_lines(source: &str) -> Vec<SourceLine<'_>> {
     let mut lines = Vec::new();
     let mut start = 0usize;
+
     for segment in source.split_inclusive('\n') {
         let mut content_end = start + segment.len();
+
         if segment.ends_with('\n') {
             content_end -= 1;
+
             if source.as_bytes().get(content_end.wrapping_sub(1)) == Some(&b'\r') {
                 content_end -= 1;
             }
         }
+
         lines.push(SourceLine {
             start,
             content_end,
@@ -208,6 +220,7 @@ fn source_lines(source: &str) -> Vec<SourceLine<'_>> {
         });
         start += segment.len();
     }
+
     if start < source.len() {
         lines.push(SourceLine {
             start,
@@ -215,6 +228,7 @@ fn source_lines(source: &str) -> Vec<SourceLine<'_>> {
             text: &source[start..],
         });
     }
+
     lines
 }
 
@@ -224,14 +238,18 @@ fn is_attribute_line(line: &str) -> bool {
 
 fn alias_name(line: &str) -> Option<String> {
     let rest = line.strip_prefix("alias")?;
+
     if !rest.as_bytes().first().is_some_and(u8::is_ascii_whitespace) {
         return None;
     }
+
     let (name, target) = rest.trim_start().split_once(":=")?;
     let name = name.trim();
+
     if !valid_name(name) || target.trim().is_empty() {
         return None;
     }
+
     Some(name.to_owned())
 }
 
@@ -242,9 +260,11 @@ fn recipe_name(line: &str) -> Option<String> {
         .iter()
         .position(|byte| !is_name_byte(*byte))
         .map_or(bytes.len(), |offset| name_start + offset);
+
     if name_end == name_start {
         return None;
     }
+
     let name = line.get(name_start..name_end)?;
     let separator = recipe_separator(line, name_end)?;
     (separator > name_end || line.as_bytes().get(separator) == Some(&b':')).then(|| name.to_owned())
@@ -254,44 +274,56 @@ fn recipe_separator(line: &str, start: usize) -> Option<usize> {
     let bytes = line.as_bytes();
     let mut quote = None;
     let mut escaped = false;
+
     for (offset, byte) in bytes.get(start..)?.iter().copied().enumerate() {
         let index = start + offset;
+
         if escaped {
             escaped = false;
             continue;
         }
+
         if byte == b'\\' && quote.is_some() {
             escaped = true;
             continue;
         }
+
         if let Some(active) = quote {
             if byte == active {
                 quote = None;
             }
+
             continue;
         }
+
         if matches!(byte, b'\'' | b'"' | b'`') {
             quote = Some(byte);
             continue;
         }
+
         if byte == b':' && bytes.get(index + 1) != Some(&b'=') {
             return Some(index);
         }
     }
+
     None
 }
 
 fn variable_name(line: &str) -> Option<String> {
     let line = line.strip_prefix("export ").unwrap_or(line);
+
     for operator in [":=", "+=", "?=", "="] {
         let Some((left, right)) = line.split_once(operator) else {
             continue;
         };
+
         let name = left.trim();
+
         if valid_name(name) && !right.trim().is_empty() {
             return Some(name.to_owned());
         }
     }
+
     None
 }
 
@@ -316,6 +348,7 @@ fn declaration_visibility(name: &str, attachments: &[Attachment], source: &str) 
                 .get(attachment.range.clone())
                 .is_some_and(|text| text.contains("private"))
     });
+
     if name.starts_with('_') || explicitly_private {
         Visibility::Private
     } else {
@@ -327,11 +360,13 @@ fn recipe_extent(lines: &[SourceLine<'_>], header_index: usize) -> (usize, usize
     let header = lines[header_index];
     let mut source_end = header.content_end;
     let mut index = header_index + 1;
+
     while let Some(line) = lines.get(index) {
         if line.text.trim().is_empty() {
             index += 1;
             continue;
         }
+
         if line
             .text
             .as_bytes()
@@ -342,8 +377,10 @@ fn recipe_extent(lines: &[SourceLine<'_>], header_index: usize) -> (usize, usize
             index += 1;
             continue;
         }
+
         break;
     }
+
     (source_end, index)
 }
 
@@ -360,6 +397,7 @@ fn take_attached(
                     && gap.bytes().filter(|byte| *byte == b'\n').count() <= 1
             })
     });
+
     if attached {
         std::mem::take(pending)
     } else {
@@ -378,6 +416,7 @@ fn declaration_components(
     let mut cursor = attachments
         .first()
         .map_or(item.start, |attachment| attachment.range.start);
+
     for attachment in attachments {
         push_component(
             &mut components,
@@ -393,6 +432,7 @@ fn declaration_components(
         )?;
         cursor = attachment.range.end;
     }
+
     push_component(
         &mut components,
         source,
@@ -412,6 +452,7 @@ fn push_component(
     if range.is_empty() {
         return Ok(());
     }
+
     let text = source
         .get(range.clone())
         .context("Just declaration component was not on UTF-8 boundaries")?;
@@ -420,5 +461,6 @@ fn push_component(
         source_range: range,
         text: text.to_owned(),
     });
+
     Ok(())
 }

@@ -19,7 +19,8 @@ use tree_sitter_md;
 pub enum SubSplitSemantics {
     /// The returned blocks are the direct review units for the parent block.
     ReviewUnits,
-    /// The returned blocks are semantic children that may themselves be split further.
+    /// The returned blocks are semantic children that may themselves be split
+    /// further.
     StructuralChildren,
 }
 
@@ -124,6 +125,7 @@ pub fn split_result_for_child_navigation(block: &Block, lang: Language) -> Resul
 pub fn child_navigation_split(block: &Block, lang: Language) -> Result<SubSplitResult> {
     let parent_span = block.byte_span();
     let SubSplitResult { blocks, semantics } = split_result_for_child_navigation(block, lang)?;
+
     Ok(SubSplitResult {
         blocks: blocks
             .into_iter()
@@ -146,10 +148,13 @@ pub fn may_split_into_review_units(block: &Block, lang: Language) -> bool {
             languages::LanguageSubSplitSemantics::ReviewUnits
         ) && block.line_span().len() > MAX_REVIEW_UNIT_SPAN_LINES;
     }
+
     if is_toml_structural_kind(lang, block.kind) {
         return false;
     }
+
     let plan = determine_split_plan(block.kind, lang);
+
     !matches!(plan, SplitPlan::IdentityReviewUnit)
         && !should_keep_parent_review_unit(plan, block)
         && plan.semantics() == SubSplitSemantics::ReviewUnits
@@ -159,10 +164,13 @@ pub fn review_unit_spans(block: &Block, lang: Language) -> Option<Box<[ReviewUni
     if !may_split_into_review_units(block, lang) {
         return None;
     }
+
     let split = split_result(block, lang).ok()?;
+
     if split.semantics != SubSplitSemantics::ReviewUnits {
         return None;
     }
+
     Some(
         split
             .blocks
@@ -206,6 +214,7 @@ fn split_result_with_options(
 
     if let Some(language_registration) = languages::registration(lang) {
         let registration = (language_registration.sub_split)(block.kind);
+
         if !options.force_expand_children
             && matches!(
                 registration.semantics,
@@ -273,6 +282,7 @@ fn split_result_with_options(
     }
 
     let plan = determine_split_plan(block.kind, lang);
+
     if !options.force_expand_children && should_keep_parent_review_unit(plan, block) {
         let result = SubSplitResult {
             blocks: vec![block.clone()],
@@ -285,6 +295,7 @@ fn split_result_with_options(
         );
         return Ok(result);
     }
+
     let blocks = match plan {
         SplitPlan::IdentityReviewUnit => vec![block.clone()],
         SplitPlan::MarkdownChildren => split_markdown_tree(parent)?,
@@ -322,6 +333,7 @@ fn split_result_with_options(
         result.blocks.len(),
         result.semantics
     );
+
     Ok(result)
 }
 
@@ -453,6 +465,7 @@ fn determine_split_plan(kind: BlockKind, lang: Language) -> SplitPlan {
 pub(crate) fn split_code_review_units(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
     let content = &block.content;
     let mut tracker = code_comments::BlockCommentTracker::new();
+
     Ok(collect_valid_paragraph_blocks(
         content,
         |chunk, start, end, is_gap| {
@@ -462,6 +475,7 @@ pub(crate) fn split_code_review_units(block: &ParentBlock<'_>) -> Result<Vec<Blo
                 // Language-agnostic default splitter: keep `#` comments.
                 classify_code_chunk_tracked(chunk, CommentSyntax::CStyleOrHash, &mut tracker)
             };
+
             create_sub_block_with_kind(block, chunk, start, end, block_kind).ok()
         },
     ))
@@ -477,6 +491,7 @@ where
 
     for mat in re.find_iter(content) {
         let end_offset = mat.start();
+
         if start_offset < end_offset
             && let Some(chunk) = content.get(start_offset..end_offset)
             && !chunk.is_empty()
@@ -523,6 +538,7 @@ fn split_nix_structural_children(block: &ParentBlock<'_>) -> Result<Option<Vec<B
     let Some(spans) = nix_blocks::split_structural_children(&block.content, block.kind)? else {
         return Ok(None);
     };
+
     Ok(Some(spans_to_sub_blocks(block, &spans)?))
 }
 
@@ -598,20 +614,25 @@ fn split_markdown_tree(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
 
     let child_sections =
         immediate_markdown_child_sections(&headings, root_heading.level, content.len());
+
     if child_sections.is_empty() {
         let body = content.get(root_heading.end..).unwrap_or_default();
+
         if body.trim().is_empty() {
             return Ok(vec![block.block().clone()]);
         }
+
         let attached_blocks = split_markdown_flat_range_attaching_heading(
             block,
             root_heading.start,
             root_heading.end,
             content.len(),
         )?;
+
         if attached_blocks.len() == 1 && attached_blocks[0].content == block.content {
             return split_markdown_flat_range(block, root_heading.end, content.len());
         }
+
         return Ok(attached_blocks);
     }
 
@@ -622,6 +643,7 @@ fn split_markdown_tree(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
     let root_intro_body = content
         .get(root_heading.end..content_end)
         .unwrap_or_default();
+
     if !root_intro_body.trim().is_empty() {
         blocks.push(create_sub_block_with_kind(
             block,
@@ -708,6 +730,7 @@ fn split_markdown_flat_range_with_attached_heading(
 
     let mut parts = Vec::new();
     let mut last_end = 0;
+
     for span in spans {
         if span.start > last_end {
             push_markdown_unstructured_part(slice, start, last_end, span.start, &mut parts);
@@ -749,9 +772,11 @@ fn push_markdown_unstructured_part(
     parts: &mut Vec<MarkdownFlatPart>,
 ) {
     let chunk = &slice[start..end];
+
     if chunk.is_empty() {
         return;
     }
+
     let kind = if chunk.trim().is_empty() {
         BlockKind::Gap
     } else {
@@ -772,6 +797,7 @@ fn attach_markdown_heading_to_first_content(
     let Some(heading_start) = attached_heading_start else {
         return;
     };
+
     let Some(first_content_index) = parts.iter().position(|part| {
         part.kind != BlockKind::Gap && !content[part.start..part.end].trim().is_empty()
     }) else {
@@ -779,6 +805,7 @@ fn attach_markdown_heading_to_first_content(
     };
 
     parts.drain(..first_content_index);
+
     if let Some(first) = parts.first_mut() {
         first.start = heading_start;
     }
@@ -790,6 +817,7 @@ fn collect_markdown_heading_spans(
     headings: &mut Vec<MarkdownHeadingSpan>,
 ) {
     let mut pending = vec![node];
+
     while let Some(current) = pending.pop() {
         if let Some(level) = markdown_heading_level(current, content) {
             headings.push(MarkdownHeadingSpan {
@@ -823,10 +851,12 @@ fn immediate_markdown_child_sections(
         }
 
         let parent_level = level_stack.last().copied().unwrap_or(root_level);
+
         if parent_level == root_level {
             if let Some(previous) = sections.last_mut() {
                 previous.end = heading.start;
             }
+
             sections.push(MarkdownSectionSpan {
                 start: heading.start,
                 end: content_len,
@@ -848,16 +878,20 @@ fn split_markdown_sentences(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
 
     while idx < bytes.len() {
         let ch = bytes[idx] as char;
+
         if matches!(ch, '.' | '!' | '?') {
             let mut end = idx + 1;
+
             while end < bytes.len() && bytes[end].is_ascii_whitespace() {
                 end += 1;
             }
+
             spans.push((start, end));
             start = end;
             idx = end;
             continue;
         }
+
         idx += 1;
     }
 
@@ -866,11 +900,14 @@ fn split_markdown_sentences(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
     }
 
     let mut blocks = Vec::new();
+
     for (start, end) in spans {
         let chunk = &content[start..end];
+
         if chunk.trim().is_empty() {
             continue;
         }
+
         blocks.push(create_sub_block_with_kind(
             block,
             chunk,
@@ -930,6 +967,7 @@ fn split_rust_impl(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
         .context("Failed to parse impl")?;
     let root = tree.root_node();
     let mut cursor = root.walk();
+
     let Some(impl_node) = root
         .children(&mut cursor)
         .find(|child| child.kind() == "impl_item")
@@ -949,6 +987,7 @@ fn split_elisp_function(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
     let tree = parse_with_language(content, &tree_sitter_elisp::LANGUAGE.into())
         .context("Failed to parse elisp function")?;
     let root = tree.root_node();
+
     let Some(form_node) =
         find_named_descendant_any(root, &["function_definition", "macro_definition", "list"])
     else {
@@ -960,9 +999,11 @@ fn split_elisp_function(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
         "list" => elisp_ert_test_signature_end(form_node, content),
         _ => None,
     };
+
     let Some(signature_end) = signature_end else {
         return split_code(block);
     };
+
     if signature_end >= content.len() {
         return split_code(block);
     }
@@ -983,6 +1024,7 @@ fn split_elisp_function(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
             } else {
                 classify_code_chunk_tracked(chunk, CommentSyntax::of(Language::Elisp), &mut tracker)
             };
+
             create_sub_block_with_kind(
                 block,
                 chunk,
@@ -1001,6 +1043,7 @@ fn elisp_definition_signature_end(node: tree_sitter::Node<'_>) -> Option<usize> 
     let name = node.child_by_field_name("name")?;
     let parameters = node.child_by_field_name("parameters");
     let docstring = node.child_by_field_name("docstring");
+
     collect_elisp_form_items(node, |child| {
         same_tree_sitter_node(child, name)
             || parameters.is_some_and(|parameters| same_tree_sitter_node(child, parameters))
@@ -1019,6 +1062,7 @@ fn elisp_ert_test_signature_end(node: tree_sitter::Node<'_>, content: &str) -> O
     let name = node.named_child(1)?;
     let parameters = node.named_child(2)?;
     let docstring = node.named_child(3).filter(|node| node.kind() == "string");
+
     collect_elisp_form_items(node, |child| {
         same_tree_sitter_node(child, head)
             || same_tree_sitter_node(child, name)
@@ -1038,11 +1082,13 @@ where
 {
     let mut items = Vec::new();
     let mut cursor = node.walk();
+
     for child in node.children(&mut cursor) {
         if (child.is_named() || child.kind() == "comment") && !should_skip(child) {
             items.push(child);
         }
     }
+
     items
 }
 
@@ -1100,6 +1146,7 @@ fn split_js_function(block: &ParentBlock<'_>, lang: Language) -> Result<Vec<Bloc
         Language::TypeScript => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
         _ => tree_sitter_javascript::LANGUAGE.into(),
     };
+
     split_function_with_parser(
         block,
         &FunctionSplitConfig {
@@ -1138,12 +1185,15 @@ fn split_swift_type(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
     let root = tree.root_node();
     let type_node = find_named_descendant(root, "class_declaration")
         .or_else(|| find_named_descendant(root, "protocol_declaration"));
+
     let Some(type_node) = type_node else {
         return split_code(block);
     };
+
     let Some(body) = type_node.child_by_field_name("body") else {
         return split_code(block);
     };
+
     if !swift::body_is_non_trivial(body, content) {
         return split_code(block);
     }
@@ -1177,9 +1227,11 @@ fn split_kotlin_type(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
         .context("Failed to parse kotlin type")?;
     let root = tree.root_node();
     let type_node = find_named_descendant_any(root, &["class_declaration", "object_declaration"]);
+
     let Some(type_node) = type_node else {
         return split_code(block);
     };
+
     let Some(body) = kotlin_type_body(type_node) else {
         return split_code(block);
     };
@@ -1226,9 +1278,11 @@ fn split_java_type(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
             "annotation_type_declaration",
         ],
     );
+
     let Some(type_node) = type_node else {
         return split_code(block);
     };
+
     let Some(body) = type_node.child_by_field_name("body") else {
         return split_code(block);
     };
@@ -1242,11 +1296,13 @@ fn split_java_type(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
 
 fn split_csharp_function(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
     let content = block.content.as_str();
+
     let Some(body_start) = content.find('{') else {
         return split_code(block);
     };
 
     let signature_end = signature_end_offset(content, body_start);
+
     if signature_end == 0 || signature_end > content.len() {
         return split_code(block);
     }
@@ -1283,6 +1339,7 @@ fn split_csharp_function(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
             )?);
 
             let remainder = &chunk[comment_end..];
+
             if !remainder.trim().is_empty() {
                 blocks.push(create_sub_block_with_kind(
                     block,
@@ -1292,6 +1349,7 @@ fn split_csharp_function(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
                     BlockKind::CodeParagraph,
                 )?);
             }
+
             return Ok(());
         }
 
@@ -1303,14 +1361,17 @@ fn split_csharp_function(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
             signature_end + end,
             kind,
         )?);
+
         Ok(())
     };
 
     let re = paragraph_break_regex();
     let mut start = 0;
+
     for mat in re.find_iter(rest) {
         if start < mat.start() {
             let chunk = &rest[start..mat.start()];
+
             if !chunk.is_empty() {
                 push_chunk(chunk, start, mat.start(), false)?;
             }
@@ -1323,6 +1384,7 @@ fn split_csharp_function(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
 
     if start < rest.len() {
         let chunk = &rest[start..];
+
         if !chunk.is_empty() {
             push_chunk(chunk, start, rest.len(), false)?;
         }
@@ -1346,9 +1408,11 @@ fn split_csharp_type(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
             "struct_declaration",
         ],
     );
+
     let Some(type_node) = type_node else {
         return split_code(block);
     };
+
     let Some(body) = type_node.child_by_field_name("body") else {
         return split_code(block);
     };
@@ -1366,6 +1430,7 @@ fn split_ruby_scope(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
         .context("Failed to parse ruby scope")?;
     let root = tree.root_node();
     let scope_node = find_named_descendant_any(root, &["module", "class"]);
+
     let Some(scope_node) = scope_node else {
         return split_code(block);
     };
@@ -1407,9 +1472,11 @@ fn split_php_type(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
             "enum_declaration",
         ],
     );
+
     let Some(type_node) = type_node else {
         return split_code(block);
     };
+
     let Some(body) = type_node.child_by_field_name("body") else {
         return split_code(block);
     };
@@ -1451,6 +1518,7 @@ fn split_c_type(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
             "enum_specifier",
         ],
     );
+
     let Some(type_node) = type_node else {
         return split_code(block);
     };
@@ -1469,12 +1537,15 @@ fn split_function_with_parser(
     let tree = parse_with_language(&block.content, &config.language)
         .context("Failed to parse function block")?;
     let root = tree.root_node();
+
     let Some(function_node) = find_named_descendant_any(root, config.function_kinds) else {
         return split_code(block);
     };
+
     let Some(body_node) = find_named_descendant(function_node, config.body_kind) else {
         return split_code(block);
     };
+
     let split_node = config
         .body_statement_kind
         .and_then(|kind| find_named_descendant(body_node, kind))
@@ -1483,6 +1554,7 @@ fn split_function_with_parser(
     let mut blocks = Vec::new();
     let content = block.content.as_str();
     let signature_end = (config.signature_end)(content, body_node.start_byte());
+
     if signature_end > 0 {
         blocks.push(create_sub_block_with_kind(
             block,
@@ -1494,6 +1566,7 @@ fn split_function_with_parser(
     }
 
     let nodes = collect_body_nodes(split_node, config.comment_kinds);
+
     if nodes.is_empty() {
         return split_code(block);
     }
@@ -1519,6 +1592,7 @@ fn split_function_with_parser(
         let leading_start = last_end + gap_prefix_len;
 
         let mut end = node.end_byte();
+
         if idx == nodes.len().saturating_sub(1)
             && config
                 .trailing_delimiters
@@ -1596,6 +1670,7 @@ fn split_function_with_parser(
     if last_end < content.len() {
         let tail = &content[last_end..];
         let kind = classify_code_chunk(tail, config.comment_syntax);
+
         if !tail.is_empty() && kind != BlockKind::Gap {
             blocks.push(create_sub_block_with_kind(
                 block,
@@ -1619,6 +1694,7 @@ struct MarkdownSpan {
 
 fn collect_markdown_spans(node: tree_sitter::Node<'_>, spans: &mut Vec<MarkdownSpan>) {
     let mut pending = vec![node];
+
     while let Some(current) = pending.pop() {
         if let Some(kind) = markdown_kind(current.kind()) {
             spans.push(MarkdownSpan {
@@ -1652,11 +1728,13 @@ fn markdown_kind(kind: &str) -> Option<BlockKind> {
 
 fn signature_end_offset(content: &str, block_start: usize) -> usize {
     let bytes = content.as_bytes();
+
     if block_start >= bytes.len() {
         return bytes.len();
     }
 
     let mut end = block_start.saturating_add(1);
+
     if bytes.get(block_start + 1) == Some(&b'\r') && bytes.get(block_start + 2) == Some(&b'\n') {
         end = block_start + 3;
     } else if bytes.get(block_start + 1) == Some(&b'\n') {
@@ -1681,11 +1759,13 @@ fn collect_body_nodes<'a>(
 ) -> Vec<tree_sitter::Node<'a>> {
     let mut nodes = Vec::new();
     let mut cursor = body_node.walk();
+
     for child in body_node.children(&mut cursor) {
         if child.is_named() || comment_kinds.iter().any(|kind| *kind == child.kind()) {
             nodes.push(child);
         }
     }
+
     nodes
 }
 
@@ -1736,6 +1816,7 @@ fn review_unit_blocks_from_member_spans(
     let content = parent.content.as_str();
     let mut blocks = Vec::with_capacity(members.len() * 2 + 1);
     let mut cursor = 0;
+
     for member in members {
         if cursor < member.start_byte {
             let chunk = &content[cursor..member.start_byte];
@@ -1747,6 +1828,7 @@ fn review_unit_blocks_from_member_spans(
                 classify_code_chunk(chunk, syntax),
             )?);
         }
+
         blocks.push(create_sub_block_with_kind(
             parent,
             &content[member.start_byte..member.end_byte],
@@ -1773,6 +1855,7 @@ fn review_unit_blocks_from_member_spans(
 
 fn collect_java_type_items(body: tree_sitter::Node<'_>) -> Vec<MemberSpan> {
     let mut cursor = body.walk();
+
     body.named_children(&mut cursor)
         .filter_map(|child| {
             let kind = match child.kind() {
@@ -1788,6 +1871,7 @@ fn collect_java_type_items(body: tree_sitter::Node<'_>) -> Vec<MemberSpan> {
                 "annotation_type_declaration" => BlockKind::Type,
                 _ => return None,
             };
+
             Some(MemberSpan::of_node(child, kind))
         })
         .collect()
@@ -1795,6 +1879,7 @@ fn collect_java_type_items(body: tree_sitter::Node<'_>) -> Vec<MemberSpan> {
 
 fn collect_kotlin_type_items(body: tree_sitter::Node<'_>, content: &str) -> Vec<MemberSpan> {
     let mut cursor = body.walk();
+
     body.named_children(&mut cursor)
         .filter_map(|child| {
             let kind = match child.kind() {
@@ -1813,6 +1898,7 @@ fn collect_kotlin_type_items(body: tree_sitter::Node<'_>, content: &str) -> Vec<
                 "secondary_constructor" => BlockKind::Method,
                 _ => return None,
             };
+
             Some(MemberSpan::of_node(child, kind))
         })
         .collect()
@@ -1820,6 +1906,7 @@ fn collect_kotlin_type_items(body: tree_sitter::Node<'_>, content: &str) -> Vec<
 
 fn collect_csharp_type_items(body: tree_sitter::Node<'_>) -> Vec<MemberSpan> {
     let mut cursor = body.walk();
+
     body.named_children(&mut cursor)
         .filter_map(|child| {
             let kind = match child.kind() {
@@ -1833,6 +1920,7 @@ fn collect_csharp_type_items(body: tree_sitter::Node<'_>) -> Vec<MemberSpan> {
                 "record_declaration" | "struct_declaration" => BlockKind::Struct,
                 _ => return None,
             };
+
             Some(MemberSpan::of_node(child, kind))
         })
         .collect()
@@ -1850,6 +1938,7 @@ fn collect_ruby_scope_items(scope_node: tree_sitter::Node<'_>, content: &str) ->
     };
 
     let mut cursor = body.walk();
+
     body.named_children(&mut cursor)
         .filter_map(|child| {
             let kind = match child.kind() {
@@ -1860,6 +1949,7 @@ fn collect_ruby_scope_items(scope_node: tree_sitter::Node<'_>, content: &str) ->
                 "call" if ruby_call_is_import(child, content) => BlockKind::Import,
                 _ => return None,
             };
+
             Some(MemberSpan::of_node(child, kind))
         })
         .collect()
@@ -1874,6 +1964,7 @@ fn ruby_call_is_import(node: tree_sitter::Node<'_>, content: &str) -> bool {
 
 fn collect_php_type_items(body: tree_sitter::Node<'_>) -> Vec<MemberSpan> {
     let mut cursor = body.walk();
+
     body.named_children(&mut cursor)
         .filter_map(|child| {
             let kind = match child.kind() {
@@ -1883,6 +1974,7 @@ fn collect_php_type_items(body: tree_sitter::Node<'_>) -> Vec<MemberSpan> {
                 "use_declaration" => BlockKind::Impl,
                 _ => return None,
             };
+
             Some(MemberSpan::of_node(child, kind))
         })
         .collect()
@@ -1900,6 +1992,7 @@ fn collect_c_type_items(type_node: tree_sitter::Node<'_>) -> Vec<MemberSpan> {
     };
 
     let mut cursor = body.walk();
+
     body.children(&mut cursor)
         .filter_map(|child| {
             let kind = match child.kind() {
@@ -1908,6 +2001,7 @@ fn collect_c_type_items(type_node: tree_sitter::Node<'_>) -> Vec<MemberSpan> {
                 "comment" => BlockKind::Comment,
                 _ => return None,
             };
+
             Some(MemberSpan::of_node(child, kind))
         })
         .collect()
@@ -1932,6 +2026,7 @@ fn classify_code_chunk_tracked(
     tracker: &mut code_comments::BlockCommentTracker,
 ) -> BlockKind {
     let trimmed = chunk.trim();
+
     if trimmed.is_empty() {
         return BlockKind::Gap;
     }
@@ -2065,15 +2160,19 @@ mod tests {
             let content = (0..line_count)
                 .map(|line| if line % 2 == 0 { "x = 1.\n" } else { "\n" })
                 .collect::<String>();
+
             for kind in KINDS {
                 let block = make_block(&content, kind);
+
                 for lang in LANGUAGES {
                     if may_split_into_review_units(&block, lang) {
                         continue;
                     }
+
                     let Ok(result) = split_result(&block, lang) else {
                         continue;
                     };
+
                     let only_itself = matches!(
                         result.blocks.as_slice(),
                         [unit] if unit.content == block.content
@@ -2585,6 +2684,7 @@ mod tests {
         let result = split_result(&block, lang).unwrap();
         assert_eq!(result.semantics, SubSplitSemantics::ReviewUnits);
         let mut cursor = block.start_byte;
+
         for unit in &result.blocks {
             assert_eq!(
                 unit.start_byte, cursor,
@@ -2593,6 +2693,7 @@ mod tests {
             );
             cursor = unit.end_byte;
         }
+
         assert_eq!(cursor, block.end_byte);
         assert_eq!(merge_blocks(result.blocks.clone()), content);
         result.blocks
@@ -2803,6 +2904,7 @@ mod tests {
         assert!(chunks.len() > 1);
         assert!(chunks.iter().all(|chunk| chunk.complexity.is_none()));
     }
+
     #[test]
     fn sub_blocks_translate_relative_offsets_to_absolute_byte_spans() {
         let source = "prefix α\nimpl Outer {\n    const FLAG: bool = true;\n\n    fn nested() {\n        let β = 1;\n\n        let gamma = 2;\n    }\n}\n";
@@ -2818,6 +2920,7 @@ mod tests {
             .unwrap()
             .blocks;
         assert!(first_level.len() > 1);
+
         for child in &first_level {
             assert!(source.is_char_boundary(child.start_byte));
             assert!(source.is_char_boundary(child.end_byte));
@@ -2836,6 +2939,7 @@ mod tests {
             .unwrap()
             .blocks;
         assert!(second_level.len() > 1);
+
         for child in second_level {
             assert!(source.is_char_boundary(child.start_byte));
             assert!(source.is_char_boundary(child.end_byte));

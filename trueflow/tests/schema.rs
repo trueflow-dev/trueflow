@@ -20,6 +20,7 @@ fn review_record_schema_matches_snapshot() -> Result<()> {
         schema_value, expected_json,
         "schema mismatch at {expected_path:?}"
     );
+
     Ok(())
 }
 
@@ -46,6 +47,7 @@ fn declaration_shape_implications_require_v5_and_a_complete_declaration_shape() 
                 "{signal}=declaration must require a declaration target"
             );
         }
+
         if signal != "check" {
             assert_eq!(
                 consequence.pointer("/properties/check/const"),
@@ -53,6 +55,7 @@ fn declaration_shape_implications_require_v5_and_a_complete_declaration_shape() 
                 "{signal}=declaration must require the declaration check"
             );
         }
+
         if signal != "declaration_locator" {
             assert_eq!(
                 consequence.pointer("/properties/declaration_locator/$ref"),
@@ -65,6 +68,7 @@ fn declaration_shape_implications_require_v5_and_a_complete_declaration_shape() 
             );
         }
     }
+
     Ok(())
 }
 
@@ -120,6 +124,7 @@ fn generated_schema_keeps_ordinary_v2_v3_v4_records_compatible() -> Result<()> {
         }),
         "ordinary block targets must remain allowed"
     );
+
     Ok(())
 }
 
@@ -128,6 +133,7 @@ fn generated_record_schema() -> Result<Value> {
         .for_serialize()
         .into_generator()
         .into_root_schema_for::<trueflow::store::Record>();
+
     Ok(serde_json::to_value(schema)?)
 }
 

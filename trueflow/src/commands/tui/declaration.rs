@@ -1,7 +1,8 @@
 //! Dedicated Declaration Review controller and renderer.
 //!
-//! This module deliberately consumes only explicit projection fragments. It never derives
-//! display or comment text from the enclosing declaration span, which may include a body.
+//! This module deliberately consumes only explicit projection fragments. It
+//! never derives display or comment text from the enclosing declaration span,
+//! which may include a body.
 
 pub mod graph;
 mod relationship_bridge;
@@ -74,8 +75,9 @@ impl DeclarationReviewStatus {
     }
 }
 
-/// One exact-source outline row. `declaration_range` is identity/navigation metadata only;
-/// rendering is always sourced from `display_range` and comments from `anchor_ranges`.
+/// One exact-source outline row. `declaration_range` is identity/navigation
+/// metadata only; rendering is always sourced from `display_range` and comments
+/// from `anchor_ranges`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OutlineRow {
     pub id: String,
@@ -96,6 +98,7 @@ impl OutlineRow {
         anchor_ranges: Vec<Range<usize>>,
     ) -> Self {
         let id = id.into();
+
         Self {
             review_owner: id.clone(),
             id,
@@ -114,6 +117,7 @@ impl OutlineRow {
         source_range: Range<usize>,
     ) -> Self {
         let review_owner = review_owner.into();
+
         Self {
             id: id.into(),
             review_owner: review_owner.clone(),
@@ -152,6 +156,7 @@ impl DeclarationDocument {
             "declaration snapshot path cannot be empty"
         );
         let mut ids = BTreeSet::new();
+
         for row in &self.outline_rows {
             ensure!(!row.id.is_empty(), "outline row id cannot be empty");
             ensure!(
@@ -172,6 +177,7 @@ impl DeclarationDocument {
                 row.id
             );
             let mut previous_end = 0;
+
             for range in &row.anchor_ranges {
                 validate_range(&self.exact_source, range, &row.id, "anchor")?;
                 ensure!(
@@ -182,6 +188,7 @@ impl DeclarationDocument {
                 previous_end = range.end;
             }
         }
+
         for row in &self.outline_rows {
             ensure!(
                 ids.contains(row.review_owner.as_str()),
@@ -189,6 +196,7 @@ impl DeclarationDocument {
                 row.id,
                 row.review_owner
             );
+
             if let Some(parent) = &row.parent {
                 ensure!(
                     ids.contains(parent.as_str()),
@@ -197,7 +205,9 @@ impl DeclarationDocument {
                 );
             }
         }
+
         let mut canonical = BTreeSet::new();
+
         for id in &self.canonical_order {
             ensure!(
                 canonical.insert(id.as_str()),
@@ -209,22 +219,26 @@ impl DeclarationDocument {
                 "canonical declaration {id} is not a review target"
             );
         }
+
         ensure!(
             !self.canonical_order.is_empty(),
             "canonical declaration order cannot be empty"
         );
+
         if let Some(selection) = &self.initial_outline_selection {
             ensure!(
                 ids.contains(selection.as_str()),
                 "initial outline selection {selection} does not exist"
             );
         }
+
         for expanded in &self.initial_expanded {
             ensure!(
                 ids.contains(expanded.as_str()),
                 "initial expanded row {expanded} does not exist"
             );
         }
+
         for (source_id, state) in &self.relationships {
             ensure!(
                 canonical.contains(source_id.as_str()),
@@ -232,6 +246,7 @@ impl DeclarationDocument {
             );
             let mut group_labels = BTreeSet::new();
             let mut relationship_ids = BTreeSet::new();
+
             for group in state.groups() {
                 ensure!(
                     !group.label.is_empty(),
@@ -242,6 +257,7 @@ impl DeclarationDocument {
                     "duplicate relationship group label {} for {source_id}",
                     group.label
                 );
+
                 for relationship in &group.relationships {
                     ensure!(
                         !relationship.id.is_empty(),
@@ -256,6 +272,7 @@ impl DeclarationDocument {
                         !relationship.label.is_empty(),
                         "relationship label cannot be empty"
                     );
+
                     if let RelationshipDestination::InReview { declaration_id } =
                         &relationship.destination
                     {
@@ -268,6 +285,7 @@ impl DeclarationDocument {
                 }
             }
         }
+
         Ok(())
     }
 
@@ -302,6 +320,7 @@ fn validate_range(source: &str, range: &Range<usize>, id: &str, role: &str) -> R
         source.is_char_boundary(range.start) && source.is_char_boundary(range.end),
         "outline row {id} has a non-UTF-8-boundary {role} range"
     );
+
     Ok(())
 }
 
@@ -383,7 +402,8 @@ pub enum DeclarationReviewActionKind {
     Reject,
 }
 
-/// Structured intent emitted by the reducer. Persistence remains the launch integration's job.
+/// Structured intent emitted by the reducer. Persistence remains the launch
+/// integration's job.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeclarationReviewAction {
     pub kind: DeclarationReviewActionKind,
@@ -467,6 +487,7 @@ impl DeclarationController {
             .row(&outline_selection)
             .map(|row| row.review_owner.clone())
             .unwrap_or_else(|| document.canonical_order[0].clone());
+
         Self::from_document_catalog(
             vec![document],
             active_declaration,
@@ -496,6 +517,7 @@ impl DeclarationController {
             .row(&active_declaration)
             .map(|row| row.id.clone())
             .context("active declaration has no review-target outline row")?;
+
         Self::from_document_catalog(
             documents,
             active_declaration.clone(),
@@ -520,6 +542,7 @@ impl DeclarationController {
         );
         let mut identities = BTreeSet::new();
         let mut declarations = BTreeSet::new();
+
         for document in &documents {
             document.validate()?;
             ensure!(
@@ -528,6 +551,7 @@ impl DeclarationController {
                 document.snapshot_id,
                 document.path
             );
+
             for declaration_id in &document.canonical_order {
                 ensure!(
                     declarations.insert(declaration_id.as_str()),
@@ -535,6 +559,7 @@ impl DeclarationController {
                 );
             }
         }
+
         let active_document = documents
             .iter()
             .position(|document| {
@@ -577,12 +602,14 @@ impl DeclarationController {
         controller.normalize_view_state();
         Ok(controller)
     }
+
     fn document(&self) -> &DeclarationDocument {
         &self.documents[self.active_document]
     }
 
     fn document_identity(&self) -> DocumentIdentity {
         let document = self.document();
+
         DocumentIdentity {
             snapshot_id: document.snapshot_id.clone(),
             path: document.path.clone(),
@@ -692,6 +719,7 @@ impl DeclarationController {
         self.documents[document_index]
             .relationships
             .insert(declaration_id.to_owned(), state);
+
         if self.active_declaration == declaration_id {
             let state = self.current_relationship_state();
             normalize_graph_selection(&mut self.relationships, &state);
@@ -701,6 +729,7 @@ impl DeclarationController {
                 usize::from(self.inner_height),
             );
         }
+
         Ok(())
     }
 
@@ -708,14 +737,16 @@ impl DeclarationController {
         std::mem::take(&mut self.pending_actions)
     }
 
-    /// A failed save must not lose the reviewer's work: a comment or rejection note returns to
-    /// the editor for retry, and the error stays visible until the next key press.
+    /// A failed save must not lose the reviewer's work: a comment or rejection
+    /// note returns to the editor for retry, and the error stays visible until
+    /// the next key press.
     pub(crate) fn report_failed_save(
         &mut self,
         action: DeclarationReviewAction,
         error: &anyhow::Error,
     ) {
         self.save_error = Some(format!("Save failed: {}", single_line_error(error)));
+
         if let Some(note) = action.comment_body {
             self.rejection_draft = action.kind == DeclarationReviewActionKind::Reject;
             self.comment_draft = Some(note);
@@ -724,9 +755,11 @@ impl DeclarationController {
 
     pub fn handle_key(&mut self, key: KeyCode) -> Result<()> {
         self.save_error = None;
+
         if self.comment_draft.is_some() {
             return self.handle_editor_key(key);
         }
+
         match key {
             KeyCode::Char('j') | KeyCode::Down => self.move_active_selection(1),
             KeyCode::Char('k') | KeyCode::Up => self.move_active_selection(-1),
@@ -769,6 +802,7 @@ impl DeclarationController {
             }
             _ => {}
         }
+
         Ok(())
     }
 
@@ -868,6 +902,7 @@ impl DeclarationController {
             })
             .collect::<Vec<_>>();
         let mut active_selections = Vec::with_capacity(1);
+
         match self.active_pane {
             DeclarationPane::Outline => active_selections.push(ActiveSelection {
                 pane: DeclarationPane::Outline,
@@ -887,7 +922,9 @@ impl DeclarationController {
                 }
             }
         }
+
         let visible_text = self.visible_text(&layout, &outline_rows, &relationship_rows);
+
         DeclarationRenderModel {
             layout,
             outline_rows,
@@ -953,6 +990,7 @@ impl DeclarationController {
     fn ensure_outline_visible(&mut self) {
         let (selected_index, line_counts, first_id) = {
             let visible = self.visible_outline_rows();
+
             (
                 visible
                     .iter()
@@ -961,13 +999,16 @@ impl DeclarationController {
                 visible.first().map(|row| row.id.clone()),
             )
         };
+
         let Some(index) = selected_index else {
             if let Some(first) = first_id {
                 self.outline.selection = first;
                 self.outline.scroll = 0;
             }
+
             return;
         };
+
         self.outline.scroll = window_start(
             self.outline.scroll,
             Some(index),
@@ -986,12 +1027,15 @@ impl DeclarationController {
     fn select_outline_index(&mut self, index: usize) {
         let (id, owner) = {
             let visible = self.visible_outline_rows();
+
             let Some(row) = visible.get(index) else {
                 return;
             };
+
             (row.id.clone(), row.review_owner.clone())
         };
         self.outline.selection = id;
+
         if self.active_declaration != owner {
             self.active_declaration = owner;
             self.relationships.scroll = 0;
@@ -999,6 +1043,7 @@ impl DeclarationController {
             let state = self.current_relationship_state();
             normalize_graph_selection(&mut self.relationships, &state);
         }
+
         self.ensure_outline_visible();
         let state = self.current_relationship_state();
         ensure_graph_selection_visible(
@@ -1020,6 +1065,7 @@ impl DeclarationController {
             self.inspected_relationship = None;
             return;
         }
+
         let visible = self.visible_outline_rows();
         let current = visible
             .iter()
@@ -1097,6 +1143,7 @@ impl DeclarationController {
         if self.replacement_restore.is_none() {
             self.replacement_restore = Some(Box::new(self.navigation_snapshot()));
         }
+
         self.active_pane = DeclarationPane::Relationships;
         self.inspected_relationship = None;
     }
@@ -1107,6 +1154,7 @@ impl DeclarationController {
         } else if let Some(snapshot) = self.replacement_restore.take() {
             self.restore_navigation(*snapshot)?;
         }
+
         Ok(())
     }
 
@@ -1114,18 +1162,23 @@ impl DeclarationController {
         let Some(GraphSelection::Relationship(id)) = self.relationships.selection.clone() else {
             return;
         };
+
         let state = self.current_relationship_state();
+
         let Some(relationship) = state.relationship(&id) else {
             return;
         };
+
         match &relationship.destination {
             RelationshipDestination::InReview { declaration_id } => {
                 let Some(document_index) = self.declaration_document_index(declaration_id) else {
                     return;
                 };
+
                 let Some(target) = self.documents[document_index].row(declaration_id) else {
                     return;
                 };
+
                 let owner = target.review_owner.clone();
                 let selected_id = target.id.clone();
                 let expanded = self.documents[document_index].initial_expanded.clone();
@@ -1135,19 +1188,24 @@ impl DeclarationController {
                     .or(Some(GraphSelection::Status));
                 self.back_stack.push(self.navigation_snapshot());
                 self.active_document = document_index;
+
                 if self.outline_scope.is_some() {
                     self.outline_scope = Some(owner.clone());
                 }
+
                 self.active_declaration = owner;
                 self.outline.selection = selected_id;
                 self.outline.scroll = 0;
                 self.outline.expanded = expanded;
                 self.inspected_relationship = None;
+
                 if !self.is_wide() {
-                    // A single-pane layout must show the destination's source so its review
-                    // actions are visible and actionable; Backspace restores the graph.
+                    // A single-pane layout must show the destination's source
+                    // so its review actions are visible and actionable;
+                    // Backspace restores the graph.
                     self.active_pane = DeclarationPane::Outline;
                 }
+
                 self.relationships.selection = graph_selection;
                 self.relationships.scroll = 0;
                 self.relationships.collapsed_groups.clear();
@@ -1193,11 +1251,13 @@ impl DeclarationController {
         if self.active_pane != DeclarationPane::Outline {
             return None;
         }
+
         self.document().row(&self.outline.selection)
     }
 
     fn anchor_for_row(&self, row: &OutlineRow) -> DeclarationAnchor {
         let document = self.document();
+
         DeclarationAnchor::new(
             document.snapshot_id.clone(),
             document.path.clone(),
@@ -1211,6 +1271,7 @@ impl DeclarationController {
         let Some(row) = self.selected_source_row() else {
             return;
         };
+
         let owner_id = row.review_owner.clone();
         let anchor = self.anchor_for_row(row);
         self.pending_actions.push(DeclarationReviewAction {
@@ -1239,12 +1300,15 @@ impl DeclarationController {
         match key {
             KeyCode::Enter => {
                 let body = self.comment_draft.take().unwrap_or_default();
+
                 if body.trim().is_empty() {
                     return Ok(());
                 }
+
                 let Some(row) = self.document().row(&self.outline.selection).cloned() else {
                     bail!("comment source row disappeared")
                 };
+
                 let anchor = self.anchor_for_row(&row);
                 let kind = if self.rejection_draft {
                     DeclarationReviewActionKind::Reject
@@ -1275,11 +1339,13 @@ impl DeclarationController {
             }
             _ => {}
         }
+
         Ok(())
     }
 
     fn collapse_selected(&mut self) {
         let selected = self.outline.selection.clone();
+
         if self.outline.expanded.remove(&selected) {
             self.ensure_outline_visible();
         } else if let Some(parent) = self
@@ -1297,6 +1363,7 @@ impl DeclarationController {
 
     fn expand_selected(&mut self) {
         let selected = self.outline.selection.clone();
+
         if self
             .document()
             .outline_rows
@@ -1320,9 +1387,11 @@ impl DeclarationController {
                 _ => None,
             })
             .collect::<Vec<_>>();
+
         if groups.is_empty() {
             return;
         }
+
         let current = self
             .relationships
             .selection
@@ -1367,6 +1436,7 @@ impl DeclarationController {
                     ..
                 }
             );
+
         if show_outline {
             lines.push("OUTLINE".to_owned());
             lines.extend(
@@ -1375,10 +1445,12 @@ impl DeclarationController {
                     .map(|row| format!("{}{}", row.source_text, row.status.marker())),
             );
         }
+
         if show_graph {
             lines.push("RELATIONSHIPS".to_owned());
             lines.extend(relationship_rows.iter().map(|row| row.text.clone()));
         }
+
         if let Some(draft) = &self.comment_draft {
             let label = if self.rejection_draft {
                 "Reject"
@@ -1387,9 +1459,11 @@ impl DeclarationController {
             };
             lines.push(format!("{label}: {draft}"));
         }
+
         if let Some(error) = &self.save_error {
             lines.push(error.clone());
         }
+
         lines.push(
             "[a]pprove [c]omment [r]eject [Space]skip [Tab]pane [o]relations [Backspace]back [q]uit"
                 .to_owned(),
@@ -1399,9 +1473,10 @@ impl DeclarationController {
     }
 }
 
-/// First row of a `height`-line window that keeps `selection` visible, where row `index`
-/// occupies `row_lines(index)` terminal lines. The window starts from `saved_scroll` and never
-/// leaves avoidable blank lines below the last row.
+/// First row of a `height`-line window that keeps `selection` visible, where
+/// row `index` occupies `row_lines(index)` terminal lines. The window starts
+/// from `saved_scroll` and never leaves avoidable blank lines below the last
+/// row.
 fn window_start(
     saved_scroll: usize,
     selection: Option<usize>,
@@ -1412,20 +1487,26 @@ fn window_start(
     if height == 0 || row_count == 0 {
         return saved_scroll.min(row_count);
     }
+
     let mut start = saved_scroll.min(row_count - 1);
+
     if let Some(selection) = selection {
         start = start.min(selection);
         let mut used = (start..=selection).map(&row_lines).sum::<usize>();
+
         while start < selection && used > height {
             used -= row_lines(start);
             start += 1;
         }
     }
+
     let mut used = (start..row_count).map(&row_lines).sum::<usize>();
+
     while start > 0 && used + row_lines(start - 1) <= height {
         start -= 1;
         used += row_lines(start);
     }
+
     start
 }
 
@@ -1441,8 +1522,10 @@ pub fn layout_for(inner_width: u16, active_pane: DeclarationPane) -> Declaration
             width: inner_width,
         };
     }
+
     let available = inner_width.saturating_sub(1);
     let outline_width = u16::try_from((u32::from(available) * 58) / 100).unwrap_or(available);
+
     DeclarationLayout::Split {
         outline_width,
         divider_width: 1,
@@ -1460,7 +1543,8 @@ pub(in crate::commands::tui::declaration) fn declaration_pane_row_height(
     }
 }
 
-/// Renders the complete declaration surface, including its body-free title, footer, and banner.
+/// Renders the complete declaration surface, including its body-free title,
+/// footer, and banner.
 pub fn render_declaration_review(
     frame: &mut Frame<'_>,
     area: Rect,
@@ -1468,10 +1552,12 @@ pub fn render_declaration_review(
 ) {
     let row_height = declaration_pane_row_height(area.height);
     let model = controller.render_model_for(area.width, row_height);
+
     if area.height < 4 {
         render_model(area, frame.buffer_mut(), &model);
         return;
     }
+
     let header = Rect::new(area.x, area.y, area.width, 1);
     let panes = Rect::new(
         area.x,
@@ -1547,11 +1633,13 @@ pub fn render_model(area: Rect, buffer: &mut Buffer, model: &DeclarationRenderMo
                 &model.outline_rows,
                 true_if_active(model, DeclarationPane::Outline),
             );
+
             if divider.width > 0 {
                 Paragraph::new(vec![Line::from("│"); usize::from(area.height)])
                     .style(Style::default().fg(Color::DarkGray))
                     .render(divider, buffer);
             }
+
             graph::render_relationship_pane(
                 relationship,
                 buffer,
@@ -1586,6 +1674,7 @@ pub fn render_outline_pane(
     if area.height == 0 || area.width == 0 {
         return;
     }
+
     let heading_style = if active {
         Style::default()
             .fg(Color::Cyan)
@@ -1614,6 +1703,7 @@ pub fn render_outline_pane(
         .bg(Color::Cyan)
         .add_modifier(Modifier::BOLD);
     let mut lines = Vec::new();
+
     for row in rows {
         let row_style = if active && row.selected {
             selected
@@ -1623,20 +1713,25 @@ pub fn render_outline_pane(
         let prefix = if active && row.selected { "> " } else { "  " };
         let indent = "  ".repeat(row.depth);
         let last = source_line_count(&row.source_text) - 1;
-        // Spans drop control characters, so every source line becomes its own terminal line
-        // and tabs are expanded; otherwise multi-line surfaces flatten and lose text.
+
+        // Spans drop control characters, so every source line becomes its own
+        // terminal line and tabs are expanded; otherwise multi-line surfaces
+        // flatten and lose text.
         for (index, source_line) in row.source_text.lines().enumerate() {
             let mut spans = vec![
                 Span::styled(if index == 0 { prefix } else { "  " }, row_style),
                 Span::styled(indent.clone(), row_style),
                 Span::styled(source_line.replace('\t', TAB_EXPANSION), row_style),
             ];
+
             if index == last {
                 spans.push(Span::styled(row.status.marker(), normal));
             }
+
             lines.push(Line::from(spans));
         }
     }
+
     Paragraph::new(lines).render(content, buffer);
 }
 
@@ -1757,6 +1852,7 @@ pub mod tui_test_support {
             self.document
                 .relationships
                 .insert(declaration_id.into(), state);
+
             self
         }
 
@@ -1821,7 +1917,8 @@ pub mod tui_test_support {
             Ok(self.controller.render_model())
         }
 
-        /// Draws the complete declaration surface exactly as the terminal runtime does.
+        /// Draws the complete declaration surface exactly as the terminal
+        /// runtime does.
         pub fn draw(&self, frame: &mut Frame<'_>, area: Rect) {
             render_declaration_review(frame, area, &self.controller);
         }

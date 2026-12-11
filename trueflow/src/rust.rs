@@ -21,16 +21,19 @@ pub(crate) fn collect_impl_member_spans(container_node: Node<'_>) -> Vec<ImplMem
 
     for child in body.children(&mut cursor) {
         let ts_kind = child.kind();
+
         if matches!(ts_kind, "{" | "}") {
             continue;
         }
 
         let start_byte = child.start_byte();
         let end_byte = child.end_byte();
+
         if is_attribute_node(ts_kind) {
             if pending_start.is_none() {
                 pending_start = Some(start_byte);
             }
+
             pending_end = end_byte;
             continue;
         }
@@ -51,6 +54,7 @@ pub(crate) fn collect_impl_member_spans(container_node: Node<'_>) -> Vec<ImplMem
 
     if let Some(start) = pending_start {
         let end = pending_end.max(start);
+
         if end > start {
             members.push(ImplMemberSpan {
                 start_byte: start,
@@ -110,6 +114,7 @@ mod tests {
         parser
             .set_language(&tree_sitter_rust::LANGUAGE.into())
             .unwrap_or_else(|error| panic!("load rust grammar: {error}"));
+
         parser
             .parse(source, None)
             .unwrap_or_else(|| panic!("parse rust"))
@@ -121,6 +126,7 @@ mod tests {
         }
 
         let mut cursor = node.walk();
+
         for child in node.named_children(&mut cursor) {
             if let Some(found) = find_named_descendant(child, kind) {
                 return Some(found);

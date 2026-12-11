@@ -169,6 +169,7 @@ impl AiSuggestionRequest {
             max_context_lines,
             max_response_chars,
         );
+
         Self {
             key,
             review_set,
@@ -253,7 +254,9 @@ impl AiReviewPlanRequest {
             .collect::<Vec<_>>();
         let mut allowances = vec![0; selected.len()];
         let mut remaining = max_context_lines;
-        // Water-fill: every presented block gets a line before any gets a second.
+
+        // Water-fill: every presented block gets a line before any gets a
+        // second.
         for depth in 0..12 {
             let eligible = sources
                 .iter()
@@ -261,6 +264,7 @@ impl AiReviewPlanRequest {
                 .filter_map(|(index, source)| (source.line_count() > depth).then_some(index))
                 .collect::<Vec<_>>();
             let count = remaining.min(eligible.len());
+
             for slot in 0..count {
                 let offset = if count <= 1 {
                     eligible.len() - 1
@@ -269,11 +273,14 @@ impl AiReviewPlanRequest {
                 };
                 allowances[eligible[offset]] += 1;
             }
+
             remaining -= count;
+
             if remaining == 0 {
                 break;
             }
         }
+
         let mut coverage = AiReviewPlanCoverage {
             total_blocks: blocks.len(),
             presented_blocks: selected.len(),
@@ -288,6 +295,7 @@ impl AiReviewPlanRequest {
             .map(|((&index, source), allowance)| {
                 coverage.excerpted_blocks += usize::from(allowance > 0);
                 coverage.fully_excerpted_blocks += usize::from(allowance == source.line_count());
+
                 (
                     &blocks[index],
                     format!("B{:04}", index + 1),
@@ -318,6 +326,7 @@ pub(crate) fn review_plan_manifest_indices(
     let mut groups: [Vec<Vec<usize>>; 2] = [Vec::new(), Vec::new()];
     let mut files = HashMap::new();
     let mut totals = [0usize; 2];
+
     for (index, block) in blocks.iter().enumerate() {
         let group = usize::from(block.is_test);
         let file = *files
@@ -329,7 +338,9 @@ pub(crate) fn review_plan_manifest_indices(
         groups[group][file].push(index);
         totals[group] += 1;
     }
+
     let mut quotas = [0usize; 2];
+
     for _ in 0..limit.min(blocks.len()) {
         let group = if quotas[0] < totals[0] && (quotas[0] <= quotas[1] || quotas[1] == totals[1]) {
             0
@@ -338,17 +349,22 @@ pub(crate) fn review_plan_manifest_indices(
         };
         quotas[group] += 1;
     }
+
     let mut selections: [Vec<usize>; 2] = [Vec::new(), Vec::new()];
+
     for group in 0..2 {
         let mut depth = 0;
+
         while selections[group].len() < quotas[group] {
             let round = groups[group]
                 .iter()
                 .filter_map(|file| file.get(depth).copied())
                 .collect::<Vec<_>>();
             let count = round.len().min(quotas[group] - selections[group].len());
+
             for slot in 0..count {
-                // Sample the whole file range, not a prefix, when the manifest is full.
+                // Sample the whole file range, not a prefix, when the manifest
+                // is full.
                 let offset = if count <= 1 {
                     round.len() - 1
                 } else {
@@ -356,10 +372,13 @@ pub(crate) fn review_plan_manifest_indices(
                 };
                 selections[group].push(round[offset]);
             }
+
             depth += 1;
         }
     }
+
     let mut selected = Vec::with_capacity(limit.min(blocks.len()));
+
     for index in 0..selections[0].len().max(selections[1].len()) {
         for group in &selections {
             if let Some(&block) = group.get(index) {
@@ -367,6 +386,7 @@ pub(crate) fn review_plan_manifest_indices(
             }
         }
     }
+
     selected
 }
 
@@ -417,6 +437,7 @@ impl<'a> PlanSource<'a> {
         if allowance == 0 {
             return Vec::new();
         }
+
         let Some(base) = &self.base else {
             let mut lines = self
                 .head
@@ -424,14 +445,18 @@ impl<'a> PlanSource<'a> {
                 .take(allowance)
                 .map(|line| (*line).to_string())
                 .collect::<Vec<_>>();
+
             if let Some(label) = self.single_side_label {
                 lines.insert(0, format!("[{label}]"));
             }
+
             if allowance < self.head.len() {
                 lines.push("[source partial; remaining lines omitted]".to_string());
             }
+
             return lines;
         };
+
         let head_count = self.head.len().min(allowance.div_ceil(2));
         let base_count = base.len().min(allowance - head_count);
         let head_count = self.head.len().min(allowance - base_count);
@@ -441,30 +466,36 @@ impl<'a> PlanSource<'a> {
             .take_while(|(old, new)| old == new)
             .count();
         let mut lines = Vec::new();
+
         for (label, source, count) in [("base", base, base_count), ("head", &self.head, head_count)]
         {
             lines.push(format!("[{label}]"));
+
             if source.is_empty() {
                 lines.push(format!("[{label} empty]"));
             } else if count == 0 {
                 lines.push(format!("[{label} omitted by context budget]"));
             } else {
                 let start = change.saturating_sub(count / 3).min(source.len() - count);
+
                 if start > 0 {
                     lines.push(format!(
                         "[{label} partial; {start} preceding lines omitted]"
                     ));
                 }
+
                 lines.extend(
                     source[start..start + count]
                         .iter()
                         .map(|line| (*line).to_string()),
                 );
+
                 if start + count < source.len() {
                     lines.push(format!("[{label} partial; remaining lines omitted]"));
                 }
             }
         }
+
         lines
     }
 }
@@ -488,43 +519,55 @@ impl AiReviewPlan {
         let wire: AiReviewPlanWire = serde_json::from_str(raw.trim())
             .map_err(|error| anyhow!("AI review plan must be exactly one JSON object: {error}"))?;
         let summary = normalize_plan_value(&wire.summary, 240);
+
         if summary.is_empty() {
             return Err(anyhow!("AI review plan returned a blank summary"));
         }
 
         let mut global_checks = Vec::new();
+
         for check in wire.global_checks {
             let check = normalize_plan_value(&check, 160);
+
             if !check.is_empty() && !global_checks.contains(&check) {
                 global_checks.push(check);
             }
+
             if global_checks.len() == 6 {
                 break;
             }
         }
 
         let mut priority_blocks = Vec::new();
+
         for priority in wire.priority_blocks {
             let block_id = normalize_plan_value(&priority.block_id, 160);
             let reason = normalize_plan_value(&priority.reason, 160);
+
             if block_id.is_empty() || reason.is_empty() {
                 continue;
             }
+
             let mut checks = Vec::new();
+
             for check in priority.checks {
                 let check = normalize_plan_value(&check, 160);
+
                 if !check.is_empty() && !checks.contains(&check) {
                     checks.push(check);
                 }
+
                 if checks.len() == 3 {
                     break;
                 }
             }
+
             priority_blocks.push(AiReviewPlanPriority {
                 block_id,
                 reason,
                 checks,
             });
+
             if priority_blocks.len() == 8 {
                 break;
             }
@@ -573,6 +616,7 @@ fn build_review_plan_prompt(
         " (all)"
     };
     let mut manifest = String::new();
+
     for (block, block_id, excerpt) in presented {
         let line_start = block.start_line.saturating_add(1);
         let line_end = block.end_line.max(block.start_line.saturating_add(1));
@@ -585,17 +629,21 @@ fn build_review_plan_prompt(
             block.block_hash,
             format_reading_estimate(block.estimated_seconds),
         ));
+
         if let Some(reason) = block.focused_pass.ineligible_reason() {
             manifest.push_str(&format!("  Focused pass: not eligible ({reason})\n"));
         }
+
         if excerpt.is_empty() {
             manifest.push_str("  Excerpt: (excerpt omitted by context budget)\n");
         } else {
             manifest.push_str("  Excerpt:\n```\n");
+
             for line in excerpt {
                 manifest.push_str(line);
                 manifest.push('\n');
             }
+
             manifest.push_str("```\n");
         }
     }
@@ -652,6 +700,7 @@ impl CommandAiReviewPlanProvider {
                 provider.label()
             ));
         }
+
         Ok(Self { provider, model })
     }
 
@@ -662,6 +711,7 @@ impl CommandAiReviewPlanProvider {
     ) -> Result<String> {
         let invocation =
             cli_invocation_for_generation(self.provider, &self.model, prompt.to_string())?;
+
         Ok(run_cli_invocation_with_options(&invocation, options)?.text)
     }
 
@@ -693,8 +743,8 @@ fn restrict_evidence_generation_tools(
 ) -> Result<()> {
     match provider {
         AiProvider::ClaudeCli => {
-            // Official print-mode controls: no built-ins, configured MCP servers,
-            // customizations, slash commands, or browser integration.
+            // Official print-mode controls: no built-ins, configured MCP
+            // servers, customizations, slash commands, or browser integration.
             invocation.args.extend(
                 [
                     "--tools",
@@ -706,12 +756,14 @@ fn restrict_evidence_generation_tools(
                 ]
                 .map(str::to_string),
             );
+
             Ok(())
         }
         AiProvider::CodexCli => {
-            // Explicitly weaker than Claude's tools-off mode: retain the existing
-            // read-only sandbox and remove supported execution/integration features.
-            // Ignore user configuration so MCP servers, hooks and rules cannot widen it.
+            // Explicitly weaker than Claude's tools-off mode: retain the
+            // existing read-only sandbox and remove supported
+            // execution/integration features. Ignore user configuration so MCP
+            // servers, hooks and rules cannot widen it.
             invocation.args.extend(
                 [
                     "--ignore-user-config",
@@ -723,6 +775,7 @@ fn restrict_evidence_generation_tools(
                 ]
                 .map(str::to_string),
             );
+
             for feature in [
                 "shell_tool",
                 "unified_exec",
@@ -745,6 +798,7 @@ fn restrict_evidence_generation_tools(
                     .args
                     .extend(["--disable".to_string(), feature.to_string()]);
             }
+
             Ok(())
         }
         AiProvider::Anthropic | AiProvider::OpenAi => Err(anyhow!(
@@ -775,6 +829,7 @@ pub struct AiSuggestion {
 impl AiSuggestion {
     pub fn from_provider_text(raw: &str) -> Result<Self> {
         let collapsed = collapse_whitespace(raw);
+
         if collapsed.is_empty() {
             return Err(anyhow!("AI provider returned an empty suggestion"));
         }
@@ -866,6 +921,7 @@ impl CommandAiSuggestionProvider {
                 provider.label()
             ));
         }
+
         Ok(Self {
             provider,
             model,
@@ -890,6 +946,7 @@ impl CommandAiSuggestionProvider {
         if session_id.trim().is_empty() {
             return;
         }
+
         if let Ok(mut cache) = self.conversations.lock() {
             cache.insert(key, AiConversationState { session_id });
         }
@@ -931,6 +988,7 @@ impl AiSuggestionProvider for CommandAiSuggestionProvider {
                     None,
                 )?;
                 options.timeout = options.timeout.saturating_sub(started.elapsed());
+
                 run_cli_invocation_with_options(&fresh_invocation, &options)
                     .with_context(|| format!("failed to resume cached AI conversation ({error})"))?
             }
@@ -983,6 +1041,7 @@ fn cli_invocation_for_request_with_session(
     session_id: Option<&str>,
 ) -> Result<AiCliInvocation> {
     let prompt = cli_prompt_for_request(request, session_id.is_none());
+
     match provider {
         AiProvider::CodexCli => Ok(codex_invocation(model, prompt, session_id)),
         AiProvider::ClaudeCli => Ok(claude_invocation(model, prompt, session_id)),
@@ -1045,10 +1104,13 @@ fn codex_invocation(model: &str, prompt: String, session_id: Option<&str>) -> Ai
     };
     args.push("--model".to_string());
     args.push(effective_model_for_provider(AiProvider::CodexCli, model));
+
     if let Some(session_id) = session_id {
         args.push(session_id.to_string());
     }
+
     args.push("-".to_string());
+
     AiCliInvocation {
         program: "codex".to_string(),
         args,
@@ -1076,6 +1138,7 @@ fn codex_review_plan_invocation(model: &str, prompt: String) -> AiCliInvocation 
     args.push("--model".to_string());
     args.push(effective_model_for_provider(AiProvider::CodexCli, model));
     args.push("-".to_string());
+
     AiCliInvocation {
         program: "codex".to_string(),
         args,
@@ -1094,6 +1157,7 @@ fn temporary_codex_final_message_path_with_prefix(prefix: &str) -> PathBuf {
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_nanos())
         .unwrap_or_default();
+
     std::env::temp_dir().join(format!(
         "trueflow-codex-{prefix}-{}-{now}.txt",
         std::process::id()
@@ -1106,14 +1170,17 @@ fn claude_invocation(model: &str, prompt: String, session_id: Option<&str>) -> A
         "--output-format".to_string(),
         "json".to_string(),
     ];
+
     if let Some(session_id) = session_id {
         args.push("--resume".to_string());
         args.push(session_id.to_string());
     }
+
     if model != "auto" {
         args.push("--model".to_string());
         args.push(model.to_string());
     }
+
     AiCliInvocation {
         program: "claude".to_string(),
         args,
@@ -1145,8 +1212,9 @@ impl AiCancellationToken {
         self.0.load(Ordering::Acquire)
     }
 
-    /// Keep this guard in the owning UI scope so errors and early returns cancel
-    /// the worker too. Dropping a receiver alone does not stop a provider.
+    /// Keep this guard in the owning UI scope so errors and early returns
+    /// cancel the worker too. Dropping a receiver alone does not stop a
+    /// provider.
     pub fn cancel_on_drop(&self) -> AiCancellationGuard {
         AiCancellationGuard(self.clone())
     }
@@ -1219,6 +1287,7 @@ impl DeferredSignals {
             received: Vec::new(),
             handlers: Vec::new(),
         };
+
         for signal in [SIGINT, SIGTERM, SIGHUP] {
             let flag = Arc::new(AtomicBool::new(false));
             // Registered first, so the first signal only arms it.
@@ -1233,6 +1302,7 @@ impl DeferredSignals {
                 .push(signal_hook::flag::register(signal, Arc::clone(&flag))?);
             deferred.received.push((signal, flag));
         }
+
         Ok(deferred)
     }
 
@@ -1243,15 +1313,18 @@ impl DeferredSignals {
             .map(|(signal, _)| *signal)
     }
 
-    /// Restores prior signal handling, then performs any deferred default action.
+    /// Restores prior signal handling, then performs any deferred default
+    /// action.
     fn finish(mut self) -> Result<()> {
         let received = self.received();
         self.unregister();
+
         if let Some(signal) = received {
             signal_hook::low_level::emulate_default_handler(signal)?;
             // Only reached when the signal's default action does not terminate.
             return Err(AiExecutionStopped::Interrupted.into());
         }
+
         Ok(())
     }
 
@@ -1286,12 +1359,14 @@ impl ProviderProcess {
         if !self.1 {
             return;
         }
+
         self.1 = false;
         #[cfg(unix)]
         {
             unsafe extern "C" {
                 fn kill(pid: i32, signal: i32) -> i32;
             }
+
             if let Ok(pid) = i32::try_from(self.0.id()) {
                 // The child starts its own process group. Negative PID targets
                 // that group, including grandchildren retaining our pipes.
@@ -1326,15 +1401,19 @@ fn read_bounded_output(
 ) -> std::io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     let mut buffer = [0; 8192];
+
     loop {
         let count = pipe.read(&mut buffer)?;
+
         if count == 0 {
             return Ok(bytes);
         }
+
         if count > limit.saturating_sub(bytes.len()) {
             overflow.store(true, Ordering::Release);
             return Ok(bytes);
         }
+
         bytes.extend_from_slice(&buffer[..count]);
     }
 }
@@ -1352,6 +1431,7 @@ fn run_cli_invocation_with_options(
         signals.finish()?;
         output
     }
+
     #[cfg(not(unix))]
     {
         run_cli_invocation_until(invocation, options, || false)
@@ -1364,12 +1444,15 @@ fn run_cli_invocation_until(
     interrupted: impl Fn() -> bool,
 ) -> Result<AiCliRunOutput> {
     let _cleanup = FinalMessageCleanup(invocation.final_message_path.as_ref());
+
     if options.cancellation.is_cancelled() {
         return Err(AiExecutionStopped::Cancelled.into());
     }
+
     if options.timeout.is_zero() {
         return Err(AiExecutionStopped::Timeout.into());
     }
+
     let started = Instant::now();
     let mut command = Command::new(&invocation.program);
     command
@@ -1396,8 +1479,9 @@ fn run_cli_invocation_until(
         // Drop inside the scope, before it joins any workers, even if starting
         // another worker panics. Otherwise a live provider can keep pipes open.
         let mut process = process;
-        // Concurrent drains avoid both large-prompt and full-output pipe deadlocks.
-        // Moving stdin into the writer ensures EOF as soon as the prompt is sent.
+        // Concurrent drains avoid both large-prompt and full-output pipe
+        // deadlocks. Moving stdin into the writer ensures EOF as soon as the
+        // prompt is sent.
         let writer = scope.spawn(move || stdin.write_all(invocation.stdin.as_bytes()));
         let stdout_reader =
             scope.spawn(|| read_bounded_output(stdout, options.max_output_bytes, &overflow));
@@ -1409,18 +1493,23 @@ fn run_cli_invocation_until(
                 .as_ref()
                 .and_then(|path| fs::metadata(path).ok())
                 .is_some_and(|metadata| metadata.len() > options.max_output_bytes as u64);
+
             if options.cancellation.is_cancelled() {
                 break Err(AiExecutionStopped::Cancelled.into());
             }
+
             if interrupted() {
                 break Err(AiExecutionStopped::Interrupted.into());
             }
+
             if overflow.load(Ordering::Acquire) || file_overflow {
                 break Err(AiExecutionStopped::OutputLimit.into());
             }
+
             if started.elapsed() >= options.timeout {
                 break Err(AiExecutionStopped::Timeout.into());
             }
+
             match process.0.try_wait() {
                 Ok(Some(status)) => break Ok(status),
                 Ok(None) => std::thread::sleep(Duration::from_millis(5)),
@@ -1428,7 +1517,8 @@ fn run_cli_invocation_until(
             }
         };
         // Also stop descendants after a successful leader exits; otherwise they
-        // could retain output/stdin pipes forever. Always reap before joining I/O.
+        // could retain output/stdin pipes forever. Always reap before joining
+        // I/O.
         process.terminate();
         let write_result = writer
             .join()
@@ -1440,16 +1530,20 @@ fn run_cli_invocation_until(
             .join()
             .map_err(|_panic| anyhow!("provider stderr worker panicked"))?;
         let status = status?;
+
         if overflow.load(Ordering::Acquire) {
             return Err(AiExecutionStopped::OutputLimit.into());
         }
+
         if status.success() {
             write_result.context("failed to send AI prompt")?;
         }
+
         Ok((status, stdout_result?, stderr_result?))
     })?;
     let stdout = String::from_utf8(stdout)
         .with_context(|| format!("{} returned non-UTF-8 stdout", invocation.program))?;
+
     if !status.success() {
         let diagnostic = match invocation.output_format {
             AiCliOutputFormat::ClaudeJson => serde_json::from_str(&stdout)
@@ -1465,6 +1559,7 @@ fn run_cli_invocation_until(
             diagnostic.unwrap_or_else(|| collapse_whitespace(&String::from_utf8_lossy(&stderr)))
         ));
     }
+
     let session_id = match invocation.output_format {
         AiCliOutputFormat::Text => None,
         AiCliOutputFormat::CodexJson | AiCliOutputFormat::ClaudeJson => {
@@ -1480,9 +1575,11 @@ fn run_cli_invocation_until(
             )
         })?;
         let bytes = read_bounded_output(file, options.max_output_bytes, &overflow)?;
+
         if overflow.load(Ordering::Acquire) {
             return Err(AiExecutionStopped::OutputLimit.into());
         }
+
         String::from_utf8(bytes).context("provider final message is not UTF-8")?
     } else {
         match invocation.output_format {
@@ -1490,6 +1587,7 @@ fn run_cli_invocation_until(
             AiCliOutputFormat::ClaudeJson => parse_claude_json_result(&stdout)?,
         }
     };
+
     Ok(AiCliRunOutput { text, session_id })
 }
 
@@ -1516,6 +1614,7 @@ fn build_review_block_prompt(
     let review_set_line = review_set_hash
         .map(|hash| format!("Review set hash: {hash}\n"))
         .unwrap_or_default();
+
     format!(
         "Review this block in the context of the full review set.\n{review_set_line}Return exactly two concise lines; keep each value after the label within {max_response_chars} visible characters:\nEXPLANATION: one sentence explaining what this block is/does in context; if no change is needed, include a brief LGTM-style reassurance in the same sentence.\nCHANGE: one sentence with a concrete requested change, or NONE if there is no reasonable change to propose.\nBe conservative: do not propose style-only or speculative changes.\n\nPath: {}\nLanguage: {:?}\nBlock kind: {}\nLines: {line_start}-{line_end}\n\n```\n{block_content}\n```",
         context.path,
@@ -1526,12 +1625,15 @@ fn build_review_block_prompt(
 
 fn collapse_whitespace(raw: &str) -> String {
     let mut out = String::new();
+
     for part in raw.split_whitespace() {
         if !out.is_empty() {
             out.push(' ');
         }
+
         out.push_str(part);
     }
+
     out
 }
 
@@ -1542,15 +1644,19 @@ fn collapse_whitespace(raw: &str) -> String {
 fn first_sentence(text: &str) -> &str {
     let mut previous = None;
     let mut chars = text.char_indices().peekable();
+
     while let Some((index, ch)) = chars.next() {
         let ends_sentence = matches!(ch, '.' | '!' | '?')
             && previous.is_some_and(|previous: char| !previous.is_whitespace())
             && chars.peek().is_none_or(|(_, next)| next.is_whitespace());
+
         if ends_sentence {
             return &text[..index + ch.len_utf8()];
         }
+
         previous = Some(ch);
     }
+
     text
 }
 
@@ -1558,6 +1664,7 @@ fn truncate_for_modeline(text: &str, max_chars: usize) -> String {
     if text.chars().count() <= max_chars {
         return text.to_string();
     }
+
     let take_chars = max_chars.saturating_sub(1);
     let mut truncated = text.chars().take(take_chars).collect::<String>();
     truncated.push('…');
@@ -1582,14 +1689,17 @@ fn parse_structured_provider_text(raw: &str) -> ParsedProviderText {
 
     for line in raw.lines() {
         let trimmed = line.trim();
+
         if trimmed.is_empty() {
             continue;
         }
+
         if let Some(rest) = strip_provider_label(trimmed, "EXPLANATION") {
             parsed.explanation = Some(rest.to_string());
             current_field = Some(ProviderField::Explanation);
             continue;
         }
+
         if let Some(rest) = strip_provider_label(trimmed, "CHANGE") {
             parsed.change = Some(rest.to_string());
             current_field = Some(ProviderField::Change);
@@ -1613,13 +1723,17 @@ fn strip_provider_label<'a>(line: &'a str, label: &str) -> Option<&'a str> {
         .trim_start_matches(|ch: char| ch == '-' || ch == '*' || ch.is_whitespace())
         .trim_start();
     let prefix = trimmed.get(..label.len())?;
+
     if !prefix.eq_ignore_ascii_case(label) {
         return None;
     }
+
     let rest = trimmed.get(label.len()..)?.trim_start();
+
     if rest.is_empty() {
         return Some(rest);
     }
+
     let rest = rest.strip_prefix(':')?.trim_start();
     Some(rest)
 }
@@ -1629,25 +1743,31 @@ fn append_provider_field(field: &mut Option<String>, line: &str) {
         *field = Some(line.to_string());
         return;
     };
+
     if !existing.is_empty() {
         existing.push(' ');
     }
+
     existing.push_str(line);
 }
 
 fn normalize_optional_sentence(raw: &str) -> Option<String> {
     let collapsed = collapse_whitespace(raw);
+
     if collapsed.is_empty() {
         return None;
     }
+
     Some(truncate_for_modeline(first_sentence(&collapsed), 180))
 }
 
 fn normalize_proposed_change(raw: &str) -> Option<String> {
     let collapsed = collapse_whitespace(raw);
+
     if collapsed.is_empty() || is_no_change_text(&collapsed) {
         return None;
     }
+
     Some(truncate_for_modeline(first_sentence(&collapsed), 180))
 }
 
@@ -1655,6 +1775,7 @@ fn normalize_unstructured_proposed_change(collapsed: &str) -> Option<String> {
     if is_no_change_text(collapsed) {
         return None;
     }
+
     Some(truncate_for_modeline(first_sentence(collapsed), 180))
 }
 
@@ -1663,6 +1784,7 @@ fn is_no_change_text(text: &str) -> bool {
         .trim()
         .trim_matches(|ch: char| ch == '.' || ch == '!' || ch == '?' || ch == '`')
         .to_ascii_lowercase();
+
     matches!(
         lower.as_str(),
         "none" | "no" | "no change" | "no changes" | "no proposed change" | "no proposed changes"
@@ -1682,6 +1804,7 @@ fn claude_error_message(value: &serde_json::Value) -> Option<String> {
     {
         return None;
     }
+
     let result = value
         .get("result")
         .and_then(serde_json::Value::as_str)
@@ -1704,15 +1827,18 @@ fn claude_error_message(value: &serde_json::Value) -> Option<String> {
     let message = result
         .or_else(errors)
         .unwrap_or_else(|| "Claude reported an error without details".to_string());
+
     Some(collapse_whitespace(&message).chars().take(2000).collect())
 }
 
 fn parse_claude_json_result(stdout: &str) -> Result<String> {
     let value: serde_json::Value = serde_json::from_str(stdout.trim())
         .with_context(|| "failed to parse claude JSON output")?;
+
     if let Some(message) = claude_error_message(&value) {
         return Err(anyhow!("{message}"));
     }
+
     value
         .get("result")
         .or_else(|| value.get("message"))
@@ -1745,6 +1871,7 @@ fn extract_session_id_from_json_value(value: &serde_json::Value) -> Option<Strin
                     return Some(session_id.to_string());
                 }
             }
+
             if let Some(thread_id) = map
                 .get("thread")
                 .and_then(|thread| thread.get("id"))
@@ -1753,6 +1880,7 @@ fn extract_session_id_from_json_value(value: &serde_json::Value) -> Option<Strin
             {
                 return Some(thread_id.to_string());
             }
+
             map.values().find_map(extract_session_id_from_json_value)
         }
         serde_json::Value::Array(items) => {
@@ -1780,6 +1908,7 @@ impl AiEnvironment {
             .filter(|name| executable_exists(name))
             .map(str::to_string)
             .collect();
+
         Self {
             anthropic_api_key,
             openai_api_key,
@@ -1811,6 +1940,7 @@ impl AiEnvironment {
 
     pub fn detected_providers(&self) -> Vec<AiProvider> {
         let mut providers = Vec::new();
+
         for provider in [
             AiProvider::Anthropic,
             AiProvider::OpenAi,
@@ -1821,12 +1951,14 @@ impl AiEnvironment {
                 providers.push(provider);
             }
         }
+
         providers
     }
 }
 
 pub fn resolve_ai_availability(config: &AiConfig, env: &AiEnvironment) -> AiAvailability {
     let detected = env.detected_providers();
+
     if !config.mode.review_plan_enabled() && !config.mode.block_hints_enabled() {
         return AiAvailability::Disabled { detected };
     }
@@ -1895,6 +2027,7 @@ pub fn effective_model_for_provider(provider: AiProvider, configured_model: &str
     if configured_model != "auto" {
         return configured_model.to_string();
     }
+
     default_model_for_provider(provider).to_string()
 }
 
@@ -1919,6 +2052,7 @@ fn executable_exists(name: &str) -> bool {
     let Some(paths) = std::env::var_os("PATH") else {
         return false;
     };
+
     std::env::split_paths(&paths).any(|directory| executable_candidate_exists(&directory, name))
 }
 
@@ -1927,18 +2061,22 @@ fn executable_candidate_exists(directory: &Path, name: &str) -> bool {
     use std::os::unix::fs::PermissionsExt;
 
     let path = directory.join(name);
+
     let Ok(metadata) = std::fs::metadata(path) else {
         return false;
     };
+
     metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
 }
 
 #[cfg(windows)]
 fn executable_candidate_exists(directory: &Path, name: &str) -> bool {
     let path = directory.join(name);
+
     if path.is_file() {
         return true;
     }
+
     std::env::var_os("PATHEXT")
         .map(|pathext| {
             pathext
@@ -2186,6 +2324,7 @@ mod tests {
         different_start.start_line += 1;
         let mut different_end = base_context.clone();
         different_end.end_line += 1;
+
         for context in [
             &different_path,
             &different_content,
@@ -2204,6 +2343,7 @@ mod tests {
                 )
             );
         }
+
         assert_ne!(
             base,
             key_for(
@@ -2380,6 +2520,7 @@ mod tests {
             })
             .collect::<Vec<_>>();
         let request = review_plan_request(&blocks, 6);
+
         for index in 0..3 {
             assert!(
                 request
@@ -2388,6 +2529,7 @@ mod tests {
             );
             assert!(!request.prompt.contains(&format!("third_{index}")));
         }
+
         assert_eq!(request.coverage.excerpt_lines, 6);
         assert_eq!(request.coverage.excerpted_blocks, 3);
         assert!(request.coverage.is_partial());
@@ -2489,15 +2631,18 @@ mod tests {
             let pid = fs::read_to_string(&marker).unwrap();
             let _ = fs::remove_file(marker);
             let deadline = Instant::now() + Duration::from_secs(1);
+
             loop {
                 let output = Command::new("ps")
                     .args(["-o", "stat=", "-p", pid.trim()])
                     .output()
                     .unwrap();
                 let state = String::from_utf8_lossy(&output.stdout);
+
                 if state.trim().is_empty() || state.trim().starts_with('Z') {
                     break;
                 }
+
                 assert!(
                     Instant::now() < deadline,
                     "descendant remains alive: {state}"
@@ -2522,6 +2667,7 @@ mod tests {
             assert!(error.to_string().contains("output limit"));
             assert!(start.elapsed() < Duration::from_secs(1));
         }
+
         let path = temporary_codex_final_message_path_with_prefix("overflow");
         let mut invocation = fake_invocation(&format!(
             "dd if=/dev/zero of='{}' bs=2048 count=1 2>/dev/null; sleep 30",
@@ -2569,6 +2715,7 @@ mod tests {
         let request = review_plan_request(&blocks, 100);
         assert_eq!(request.coverage.excerpt_lines, 12);
         assert!(request.coverage.is_partial());
+
         for side in ["base", "head"] {
             let blocks = [review_plan_block(0, format!("[{side}]\nchanged();"))];
             let request = review_plan_request(&blocks, 1);
@@ -2665,12 +2812,14 @@ mod tests {
         );
 
         let api_keys_only = AiEnvironment::for_tests(true, true, []);
+
         let AiAvailability::Unavailable { reason, detected } = resolve_ai_availability(
             &config(AiMode::ReviewPlan, AiProviderConfig::Auto),
             &api_keys_only,
         ) else {
             panic!("auto must not select an unimplemented direct API provider");
         };
+
         assert!(reason.contains("claude"), "{reason}");
         assert_eq!(detected, vec![AiProvider::Anthropic, AiProvider::OpenAi]);
     }
@@ -2678,6 +2827,7 @@ mod tests {
     #[test]
     fn explicit_direct_api_provider_is_unavailable_even_with_credentials() {
         let env = AiEnvironment::for_tests(true, true, ["claude", "codex"]);
+
         for (provider_config, label) in [
             (AiProviderConfig::Anthropic, "Anthropic"),
             (AiProviderConfig::OpenAi, "OpenAI"),
@@ -2687,6 +2837,7 @@ mod tests {
             else {
                 panic!("{label} direct API provider must not resolve as ready");
             };
+
             assert!(reason.contains(label), "{reason}");
             assert!(reason.contains("not implemented"), "{reason}");
         }
@@ -2734,10 +2885,12 @@ mod tests {
         );
 
         let missing = AiEnvironment::for_tests(true, true, ["claude"]);
+
         let AiAvailability::Unavailable { reason, .. } = resolve_ai_availability(&config, &missing)
         else {
             panic!("missing Codex must not silently select another available provider");
         };
+
         assert!(reason.contains("Codex"));
     }
 
@@ -2750,10 +2903,12 @@ mod tests {
             model: "claude-custom".to_string(),
             ..AiConfig::default()
         };
+
         let AiAvailability::Ready { provider, model } = resolve_ai_availability(&config, &env)
         else {
             panic!("explicit available Claude provider must remain available");
         };
+
         assert_eq!(provider, AiProvider::ClaudeCli);
         assert_eq!(model, "claude-custom");
     }

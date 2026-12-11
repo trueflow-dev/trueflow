@@ -64,9 +64,10 @@ enum CandidateMatch {
     Ambiguous,
 }
 
-/// Which change a declaration review covers. A record never binds an occurrence of the other
-/// kind: approving a surface when it was added or changed says nothing about removing it, and
-/// approving its removal says nothing about a later re-addition.
+/// Which change a declaration review covers. A record never binds an occurrence
+/// of the other kind: approving a surface when it was added or changed says
+/// nothing about removing it, and approving its removal says nothing about a
+/// later re-addition.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum ReviewedChange {
     Surface,
@@ -89,7 +90,8 @@ impl ReviewedChange {
     }
 }
 
-/// One surface at one path, by semantic key and projection: the `SamePathKeyHash` tier.
+/// One surface at one path, by semantic key and projection: the
+/// `SamePathKeyHash` tier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct SurfaceKey<'a> {
     path: &'a RepoPath,
@@ -107,10 +109,11 @@ impl<'a> SurfaceKey<'a> {
     }
 }
 
-/// Revision-independent identity of a declaration review: the surface coverage binds at its
-/// `SamePathKeyHash` tier plus the reviewed change kind coverage requires to match. Feedback
-/// export keys latest verdicts on it, so a later approval resolves an earlier comment exactly
-/// when the TUI treats it as reviewed, whichever snapshot either record was captured from.
+/// Revision-independent identity of a declaration review: the surface coverage
+/// binds at its `SamePathKeyHash` tier plus the reviewed change kind coverage
+/// requires to match. Feedback export keys latest verdicts on it, so a later
+/// approval resolves an earlier comment exactly when the TUI treats it as
+/// reviewed, whichever snapshot either record was captured from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct DeclarationSurfaceIdentity<'a> {
     change: ReviewedChange,
@@ -144,6 +147,7 @@ impl<'a> CandidateLookup<'a> {
             key_hash: HashMap::with_capacity(candidates.len()),
             hash: HashMap::with_capacity(candidates.len()),
         };
+
         for (index, candidate) in candidates.iter().enumerate() {
             let locator = &candidate.locator;
             insert_match(&mut lookup.exact, locator, index);
@@ -152,9 +156,11 @@ impl<'a> CandidateLookup<'a> {
                 SurfaceKey::of_locator(locator),
                 index,
             );
+
             for source in &candidate.rename_sources {
                 insert_match(&mut lookup.rename, SurfaceKey::of_locator(source), index);
             }
+
             insert_match(
                 &mut lookup.key_hash,
                 (&locator.declaration_key, &locator.projection_hash),
@@ -162,16 +168,19 @@ impl<'a> CandidateLookup<'a> {
             );
             insert_match(&mut lookup.hash, &locator.projection_hash, index);
         }
+
         lookup
     }
 
-    /// Records are validated first, so the locator's projection hash is the target hash.
+    /// Records are validated first, so the locator's projection hash is the
+    /// target hash.
     fn find(
         &self,
         locator: &DeclarationRecordLocator,
     ) -> Option<(CoverageBindingKind, CandidateMatch)> {
         let surface = SurfaceKey::of_locator(locator);
         let hash = &locator.projection_hash;
+
         // An ambiguous stronger tier is still a match: never fall through it.
         self.exact
             .get(locator)
@@ -207,7 +216,8 @@ fn insert_match<K: Eq + std::hash::Hash>(
     index
         .entry(key)
         .and_modify(|matched| {
-            // Distinct rename locators can share a relaxed key for one occurrence.
+            // Distinct rename locators can share a relaxed key for one
+            // occurrence.
             if *matched != CandidateMatch::Unique(candidate_index) {
                 *matched = CandidateMatch::Ambiguous;
             }
@@ -231,15 +241,18 @@ impl DeclarationCoverageIndex {
             if !matches!(record.target, ReviewTargetRef::Declaration { .. }) {
                 continue;
             }
+
             record
                 .validate()
                 .with_context(|| format!("invalid declaration coverage record {}", record.id))?;
+
             if record.check.as_str() != ReviewCheck::declaration().as_str() {
                 bail!(
                     "declaration coverage record {} does not use the declaration review check",
                     record.id
                 );
             }
+
             let locator = record.declaration_locator.as_ref().ok_or_else(|| {
                 anyhow::anyhow!(
                     "declaration coverage record {} has no declaration locator",
@@ -250,12 +263,16 @@ impl DeclarationCoverageIndex {
             let Some((kind, CandidateMatch::Unique(candidate_index))) = lookup.find(locator) else {
                 continue;
             };
+
             let candidate = &candidates[candidate_index];
-            // The record still identifies its strongest occurrence, so it never falls through
-            // to a weaker tier; it just covers nothing when that occurrence is the other change.
+
+            // The record still identifies its strongest occurrence, so it never
+            // falls through to a weaker tier; it just covers nothing when that
+            // occurrence is the other change.
             if candidate.change != ReviewedChange::of_record(record) {
                 continue;
             }
+
             let replacement = DeclarationCoverageBinding {
                 record_index,
                 kind,
@@ -263,16 +280,19 @@ impl DeclarationCoverageIndex {
             };
             let should_replace = bindings.get(&candidate.key).is_none_or(|current| {
                 let current_record = &records[current.record_index];
+
                 record.timestamp > current_record.timestamp
                     || (record.timestamp == current_record.timestamp
                         && record_index > current.record_index)
             });
+
             if should_replace {
                 bindings.insert(candidate.key.clone(), replacement);
             }
         }
 
         let mut public_keys = HashMap::<(SnapshotPairId, DeclarationId), Vec<OccurrenceKey>>::new();
+
         for candidate in &candidates {
             public_keys
                 .entry((
@@ -297,9 +317,11 @@ impl DeclarationCoverageIndex {
         let occurrences = self
             .public_keys
             .get(&(snapshot_pair_id.clone(), declaration_id.clone()))?;
+
         if occurrences.len() != 1 {
             return None;
         }
+
         self.bindings.get(&occurrences[0])
     }
 }
@@ -329,6 +351,7 @@ fn collect_candidates(batches: &[DeclarationReviewDiffBatch]) -> Result<Vec<Cand
             })?;
             let mut candidate =
                 candidate_occurrence(pair, ReviewedChange::Surface, head, &declaration_match.head)?;
+
             if is_conservative_file_rename(pair, declaration_match) {
                 let base = pair.base.as_ref().ok_or_else(|| {
                     anyhow::anyhow!(
@@ -340,6 +363,7 @@ fn collect_candidates(batches: &[DeclarationReviewDiffBatch]) -> Result<Vec<Cand
                     .rename_sources
                     .push(locator_for(base, &declaration_match.base)?);
             }
+
             insert_candidate(&mut candidates, &mut candidate_indices, candidate)?;
         }
     }
@@ -354,6 +378,7 @@ fn insert_candidate(
 ) -> Result<()> {
     if let Some(index) = indices.get(&candidate.key).copied() {
         let existing = &mut candidates[index];
+
         if existing.change != candidate.change || existing.locator != candidate.locator {
             bail!(
                 "declaration occurrence {} for pair {} has conflicting projections",
@@ -361,11 +386,13 @@ fn insert_candidate(
                 candidate.key.snapshot_pair_id.as_str()
             );
         }
+
         for source in candidate.rename_sources {
             if !existing.rename_sources.contains(&source) {
                 existing.rename_sources.push(source);
             }
         }
+
         return Ok(());
     }
 
@@ -462,18 +489,21 @@ fn resolve_exact_pair<'a>(
     let mut matches = pairs
         .iter()
         .filter(|pair| pair.id == *pair_id && endpoints_match(pair));
+
     let Some(pair) = matches.next() else {
         bail!(
             "declaration coverage input in batch {batch_index} references missing exact snapshot pair {}",
             pair_id.as_str()
         );
     };
+
     if matches.next().is_some() {
         bail!(
             "declaration coverage input in batch {batch_index} ambiguously references snapshot pair {}",
             pair_id.as_str()
         );
     }
+
     Ok(pair)
 }
 
@@ -511,6 +541,7 @@ fn is_conservative_file_rename(pair: &SnapshotPair, declaration_match: &Declarat
     let (Some(base), Some(head)) = (&pair.base, &pair.head) else {
         return false;
     };
+
     pair.path_evidence == PathPairEvidence::ExplicitRename
         && declaration_match.path_evidence == PathPairEvidence::ExplicitRename
         && base.path != head.path

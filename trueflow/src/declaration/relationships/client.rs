@@ -247,6 +247,7 @@ impl LspServerLauncher for AsyncLspLauncher {
         if self.provider.is_some() {
             return Err(LaunchError::new("an LSP provider is already active"));
         }
+
         let provider = RelationshipProvider::launch(
             profile,
             language,
@@ -260,8 +261,9 @@ impl LspServerLauncher for AsyncLspLauncher {
     }
 }
 
-/// Kills every language server launched with it, including one that is still initializing
-/// or answering a request. Graceful shutdown stays the normal path; this bounds it.
+/// Kills every language server launched with it, including one that is still
+/// initializing or answering a request. Graceful shutdown stays the normal
+/// path; this bounds it.
 #[derive(Debug, Clone, Default)]
 pub struct ProviderKillSwitch(CancellationToken);
 
@@ -324,6 +326,7 @@ impl RelationshipProvider {
         if trust != WorkspaceTrust::TrustedForInvocation {
             return Err(ProviderError::Untrusted);
         }
+
         if LspServerProfile::for_language(language) != Some(profile)
             || profile.language_id(language).is_none()
         {
@@ -336,12 +339,14 @@ impl RelationshipProvider {
                 workspace_root.display()
             ))
         })?;
+
         if !root.is_dir() {
             return Err(ProviderError::InvalidWorkspace(format!(
                 "workspace {} is not a directory",
                 root.display()
             )));
         }
+
         let executable = resolve_fixed_executable(profile, &root)?;
         Self::launch_executable(profile, language, root, executable, kill_switch)
     }
@@ -368,8 +373,8 @@ impl RelationshipProvider {
                         return;
                     }
                 };
-                // Killing drops the session mid-await; its child was spawned with
-                // `kill_on_drop`, so the server process is killed with it.
+                // Killing drops the session mid-await; its child was spawned
+                // with `kill_on_drop`, so the server process is killed with it.
                 runtime.block_on(worker_kill_switch.0.run_until_cancelled(worker_main(
                     profile, language, root, executable, command_rx, startup_tx,
                 )));
@@ -440,6 +445,7 @@ impl RelationshipProvider {
         position: Position,
     ) -> ProviderCallHierarchyState {
         let failure_key = key.clone();
+
         match self.worker_request(|reply| WorkerCommand::CallHierarchy {
             key,
             position,
@@ -457,14 +463,18 @@ impl RelationshipProvider {
         if self.closed {
             return Ok(());
         }
+
         self.closed = true;
+
         if self.kill_switch.is_killed() {
-            // The worker dropped the session, killing its server; only the thread remains.
+            // The worker dropped the session, killing its server; only the
+            // thread remains.
             return match self.thread.take().map(JoinHandle::join) {
                 Some(Err(_)) => Err(ProviderError::Protocol("LSP worker panicked".to_owned())),
                 Some(Ok(())) | None => Ok(()),
             };
         }
+
         let reply = self.request_even_if_closing(|reply| WorkerCommand::Shutdown { reply });
         let should_join =
             reply.is_ok() || self.thread.as_ref().is_some_and(JoinHandle::is_finished);
@@ -473,9 +483,11 @@ impl RelationshipProvider {
         } else {
             None
         };
+
         if let Some(Err(_)) = join_result {
             return Err(ProviderError::Protocol("LSP worker panicked".to_owned()));
         }
+
         reply?
     }
 
@@ -486,6 +498,7 @@ impl RelationshipProvider {
         if self.closed || !self.healthy.load(Ordering::Acquire) {
             return Err(ProviderError::SessionClosed);
         }
+
         self.request_even_if_closing(command)
     }
 
@@ -494,10 +507,12 @@ impl RelationshipProvider {
         command: impl FnOnce(std_mpsc::SyncSender<T>) -> WorkerCommand,
     ) -> Result<T, ProviderError> {
         let (reply_tx, reply_rx) = std_mpsc::sync_channel(1);
+
         if self.command_tx.blocking_send(command(reply_tx)).is_err() {
             self.healthy.store(false, Ordering::Release);
             return Err(ProviderError::SessionClosed);
         }
+
         match reply_rx.recv_timeout(COMMAND_REPLY_TIMEOUT) {
             Ok(reply) => Ok(reply),
             Err(std_mpsc::RecvTimeoutError::Timeout) => {
@@ -518,11 +533,13 @@ impl RelationshipBackend for RelationshipProvider {
 
     fn request(&mut self, request: RelationshipRequest) -> Result<Vec<Location>, ProviderError> {
         let capability = relationship_request_capability(&request);
+
         if !self.supports(capability) {
             return Err(ProviderError::Protocol(format!(
                 "LSP server does not advertise {capability:?} support"
             )));
         }
+
         self.worker_request(|reply| WorkerCommand::Relationship { request, reply })?
     }
 }
@@ -635,6 +652,7 @@ async fn worker_main(
                 let execution = session.call_hierarchy(key, position).await;
                 let poison = execution.poison_session;
                 let _ = reply.send(execution.state);
+
                 if poison {
                     break;
                 }
@@ -643,6 +661,7 @@ async fn worker_main(
                 let execution = session.relationship(request).await;
                 let poison = execution.poison_session;
                 let _ = reply.send(execution.result);
+
                 if poison {
                     break;
                 }
@@ -654,6 +673,7 @@ async fn worker_main(
             }
         }
     }
+
     let _ = session.stop().await;
 }
 
@@ -834,40 +854,50 @@ impl WorkerSession {
         if !self.text_sync.open_close {
             return Err(ProviderError::DocumentSynchronizationUnsupported);
         }
+
         if document.language != self.language
             || self.profile.language_id(document.language).is_none()
         {
             return Err(ProviderError::ProfileLanguageMismatch);
         }
+
         validate_document_uri(&self.root, &document.uri)?;
+
         if document.text.len() > MAX_DOCUMENT_BYTES {
             return Err(ProviderError::ResourceLimit(format!(
                 "document exceeds the {MAX_DOCUMENT_BYTES}-byte synchronization limit"
             )));
         }
+
         let hash = document.hash();
+
         if let Some(open) = self.documents.get(&document.uri) {
             if open.version == document.version && open.hash == hash {
                 return Ok(());
             }
+
             return Err(ProviderError::SessionReplacementRequired);
         }
+
         if self.documents.len() >= MAX_DOCUMENTS {
             return Err(ProviderError::ResourceLimit(format!(
                 "session already has the maximum {MAX_DOCUMENTS} open documents"
             )));
         }
+
         let new_total = self
             .document_bytes
             .checked_add(document.text.len())
             .ok_or_else(|| {
                 ProviderError::ResourceLimit("document byte count overflow".to_owned())
             })?;
+
         if new_total > MAX_DOCUMENT_BYTES {
             return Err(ProviderError::ResourceLimit(format!(
                 "open documents exceed the {MAX_DOCUMENT_BYTES}-byte session limit"
             )));
         }
+
         let language_id = self
             .profile
             .language_id(document.language)
@@ -905,6 +935,7 @@ impl WorkerSession {
                 })?;
             self.document_bytes = self.document_bytes.saturating_sub(open.byte_len);
         }
+
         Ok(())
     }
 
@@ -916,9 +947,11 @@ impl WorkerSession {
         if key.server_profile != self.profile || key.document_uri.scheme() != "file" {
             return QueryExecution::failed(key, "request key does not belong to this LSP session");
         }
+
         let Some(document) = self.documents.get(&key.document_uri) else {
             return QueryExecution::failed(key, "the exact request document is not synchronized");
         };
+
         if document.version != key.document_version || document.hash != key.document_hash {
             let received = RelationshipRequestKey {
                 document_version: document.version,
@@ -933,6 +966,7 @@ impl WorkerSession {
                 poison_session: false,
             };
         }
+
         if !self.capabilities.call_hierarchy {
             return QueryExecution {
                 state: ProviderCallHierarchyState::Unsupported {
@@ -984,6 +1018,7 @@ impl WorkerSession {
                 Err(_) => return QueryExecution::timed_out(key),
             }
         };
+
         if prepared.len() > MAX_PREPARED_ITEMS {
             prepared.truncate(MAX_PREPARED_ITEMS);
             return QueryExecution::partial(
@@ -997,6 +1032,7 @@ impl WorkerSession {
 
         let mut incoming = Vec::new();
         let mut outgoing = Vec::new();
+
         for index in 0..prepared.len() {
             let item = prepared[index].clone();
             let incoming_result = timeout_at(
@@ -1005,6 +1041,7 @@ impl WorkerSession {
                     .request::<CallHierarchyIncomingCalls>(incoming_calls_params(item.clone())),
             )
             .await;
+
             match incoming_result {
                 Ok(Ok(calls)) => incoming.extend(calls.unwrap_or_default()),
                 Ok(Err(Error::Response(response)))
@@ -1020,6 +1057,7 @@ impl WorkerSession {
                 }
                 Err(_) => return QueryExecution::timed_out(key),
             }
+
             if incoming.len() > MAX_HIERARCHY_ITEMS {
                 incoming.truncate(MAX_HIERARCHY_ITEMS);
                 return QueryExecution::partial(
@@ -1037,6 +1075,7 @@ impl WorkerSession {
                     .request::<CallHierarchyOutgoingCalls>(outgoing_calls_params(item)),
             )
             .await;
+
             match outgoing_result {
                 Ok(Ok(calls)) => outgoing.extend(calls.unwrap_or_default()),
                 Ok(Err(Error::Response(response)))
@@ -1052,6 +1091,7 @@ impl WorkerSession {
                 }
                 Err(_) => return QueryExecution::timed_out(key),
             }
+
             if outgoing.len() > MAX_HIERARCHY_ITEMS {
                 outgoing.truncate(MAX_HIERARCHY_ITEMS);
                 return QueryExecution::partial(
@@ -1077,12 +1117,15 @@ impl WorkerSession {
 
     async fn relationship(&self, request: RelationshipRequest) -> RelationshipQueryExecution {
         let capability = relationship_request_capability(&request);
+
         if !self.capabilities.supports(capability) {
             return RelationshipQueryExecution::failed(ProviderError::Protocol(format!(
                 "LSP server does not advertise {capability:?} support"
             )));
         }
+
         let document_uri = relationship_request_uri(&request);
+
         if document_uri.scheme() != "file" || !self.documents.contains_key(document_uri) {
             return RelationshipQueryExecution::failed(ProviderError::InvalidDocument(
                 "the exact relationship request document is not synchronized".to_owned(),
@@ -1096,6 +1139,7 @@ impl WorkerSession {
                     work_done_progress_params: WorkDoneProgressParams::default(),
                     partial_result_params: PartialResultParams::default(),
                 };
+
                 match method {
                     RelationshipMethod::Declaration => {
                         self.goto_relationship::<GotoDeclaration>(params, method)
@@ -1132,6 +1176,7 @@ impl WorkerSession {
             >,
     {
         let deadline = Instant::now() + REQUEST_TIMEOUT;
+
         loop {
             match timeout_at(deadline, self.server.request::<R>(params.clone())).await {
                 Ok(Ok(response)) => {
@@ -1157,6 +1202,7 @@ impl WorkerSession {
         params: async_lsp::lsp_types::ReferenceParams,
     ) -> RelationshipQueryExecution {
         let deadline = Instant::now() + REQUEST_TIMEOUT;
+
         loop {
             match timeout_at(deadline, self.server.request::<References>(params.clone())).await {
                 Ok(Ok(locations)) => {
@@ -1180,6 +1226,7 @@ impl WorkerSession {
     async fn stop(&mut self) -> Result<(), ProviderError> {
         let mut cleanup_failures = Vec::new();
         let uris: Vec<_> = self.documents.keys().cloned().collect();
+
         for uri in uris {
             if let Err(error) = self.close_document(&uri) {
                 cleanup_failures.push(error.to_string());
@@ -1192,6 +1239,7 @@ impl WorkerSession {
                 .request::<async_lsp::lsp_types::request::Shutdown>(()),
         )
         .await;
+
         if matches!(&shutdown_result, Ok(Ok(())))
             && let Err(error) = self
                 .server
@@ -1230,12 +1278,15 @@ impl WorkerSession {
             Ok(Err(error)) => cleanup_failures.push(format!("LSP worker join failed: {error}")),
             Err(_) => {
                 self.mainloop.abort();
+
                 if timeout(SHUTDOWN_TIMEOUT, &mut self.mainloop).await.is_err() {
                     cleanup_failures.push("timed out while aborting the LSP main loop".to_owned());
                 }
             }
         }
+
         self.stderr_drain.abort();
+
         if timeout(SHUTDOWN_TIMEOUT, &mut self.stderr_drain)
             .await
             .is_err()
@@ -1268,6 +1319,7 @@ impl RelationshipQueryExecution {
         } else {
             Ok(locations)
         };
+
         Self {
             result,
             poison_session: false,
@@ -1383,9 +1435,11 @@ fn resolve_fixed_executable(
     workspace_root: &Path,
 ) -> Result<PathBuf, ProviderError> {
     let executable = profile.executable();
+
     let Some(path) = env::var_os("PATH") else {
         return Err(ProviderError::ExecutableNotFound(executable.to_owned()));
     };
+
     let search_directories = env::split_paths(&path).collect::<Vec<_>>();
     resolve_fixed_executable_from_search_directories(profile, workspace_root, &search_directories)
 }
@@ -1396,12 +1450,15 @@ fn resolve_fixed_executable_from_search_directories(
     search_directories: &[PathBuf],
 ) -> Result<PathBuf, ProviderError> {
     let executable = profile.executable();
+
     if !workspace_root.is_absolute() {
         return Err(ProviderError::ExecutableNotFound(executable.to_owned()));
     }
+
     let Ok(canonical_workspace_root) = workspace_root.canonicalize() else {
         return Err(ProviderError::ExecutableNotFound(executable.to_owned()));
     };
+
     if !canonical_workspace_root.is_dir() {
         return Err(ProviderError::ExecutableNotFound(executable.to_owned()));
     }
@@ -1411,18 +1468,24 @@ fn resolve_fixed_executable_from_search_directories(
         {
             continue;
         }
+
         let candidate = directory.join(executable);
+
         if candidate.starts_with(workspace_root) {
             continue;
         }
+
         let Ok(resolved) = candidate.canonicalize() else {
             continue;
         };
+
         if !resolved.is_file() || resolved.starts_with(&canonical_workspace_root) {
             continue;
         }
+
         return Ok(resolved);
     }
+
     Err(ProviderError::ExecutableNotFound(executable.to_owned()))
 }
 
@@ -1434,12 +1497,14 @@ fn build_initialize_params(workspace_root: &Path) -> Result<InitializeParams, Pr
             workspace_root.display()
         ))
     })?;
+
     if !root.is_dir() {
         return Err(ProviderError::InvalidWorkspace(format!(
             "workspace {} is not a directory",
             root.display()
         )));
     }
+
     let workspace_uri = Url::from_directory_path(&root).map_err(|_error| {
         ProviderError::InvalidWorkspace(format!("workspace {} is not a file URI", root.display()))
     })?;
@@ -1486,6 +1551,7 @@ fn build_initialize_params(workspace_root: &Path) -> Result<InitializeParams, Pr
         }),
         ..ClientCapabilities::default()
     };
+
     Ok(InitializeParams {
         root_uri: Some(workspace_uri),
         capabilities,
@@ -1504,9 +1570,11 @@ fn validate_document_uri(root: &Path, uri: &Url) -> Result<(), ProviderError> {
             "only file: document URIs are accepted".to_owned(),
         ));
     }
+
     let path = uri.to_file_path().map_err(|_error| {
         ProviderError::InvalidDocument(format!("document URI {uri} is not a local file"))
     })?;
+
     if path
         .components()
         .any(|component| component == Component::ParentDir)
@@ -1516,6 +1584,7 @@ fn validate_document_uri(root: &Path, uri: &Url) -> Result<(), ProviderError> {
             "document URI {uri} is outside the trusted workspace"
         )));
     }
+
     Ok(())
 }
 
@@ -1529,9 +1598,11 @@ fn record_diagnostics(state: &mut RouterState, params: PublishDiagnosticsParams)
         existing.count = params.diagnostics.len();
         return;
     }
+
     if state.diagnostics.len() == MAX_DIAGNOSTIC_DOCUMENTS {
         state.diagnostics.pop_front();
     }
+
     state.diagnostics.push_back(DiagnosticSummary {
         uri: params.uri,
         version: params.version,
@@ -1542,14 +1613,18 @@ fn record_diagnostics(state: &mut RouterState, params: PublishDiagnosticsParams)
 fn record_message(state: &mut RouterState, mut message: String) {
     if message.len() > MAX_MESSAGE_TEXT_BYTES {
         let mut boundary = MAX_MESSAGE_TEXT_BYTES;
+
         while !message.is_char_boundary(boundary) {
             boundary -= 1;
         }
+
         message.truncate(boundary);
     }
+
     if state.messages.len() == MAX_MESSAGES {
         state.messages.pop_front();
     }
+
     state.messages.push_back(message);
 }
 
@@ -1580,6 +1655,7 @@ async fn terminate_uninitialized(
                 .to_owned()
         })
         .filter(|message| !message.is_empty());
+
     match (mainloop_failure, stderr) {
         (None, None) => String::new(),
         (Some(protocol), None) => format!("; protocol worker: {protocol}"),
@@ -1592,18 +1668,22 @@ async fn terminate_uninitialized(
 
 async fn drain_stderr(mut stderr: tokio::process::ChildStderr, buffer: Arc<Mutex<VecDeque<u8>>>) {
     let mut chunk = [0u8; 4096];
+
     loop {
         let count = match stderr.read(&mut chunk).await {
             Ok(0) | Err(_) => return,
             Ok(count) => count,
         };
+
         let Ok(mut buffer) = buffer.lock() else {
             return;
         };
+
         for byte in &chunk[..count] {
             if buffer.len() == MAX_STDERR_BYTES {
                 buffer.pop_front();
             }
+
             buffer.push_back(*byte);
         }
     }
@@ -1635,24 +1715,29 @@ impl<R> BoundedLspReader<R> {
             }
 
             self.header.push(*byte);
+
             if self.header.len() > MAX_HEADER_BYTES {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     "LSP header exceeds the configured limit",
                 ));
             }
+
             if self.header.ends_with(b"\r\n\r\n") {
                 let content_length = parse_content_length(&self.header)?;
+
                 if content_length > MAX_MESSAGE_BYTES {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
                         "LSP message exceeds the configured limit",
                     ));
                 }
+
                 self.ready.extend(self.header.drain(..));
                 self.body_remaining = content_length;
             }
         }
+
         Ok(())
     }
 }
@@ -1668,14 +1753,17 @@ impl<R: AsyncRead + Unpin> AsyncRead for BoundedLspReader<R> {
                 let Some(byte) = self.ready.pop_front() else {
                     break;
                 };
+
                 output.put_slice(&[byte]);
             }
+
             if !output.filled().is_empty() {
                 return Poll::Ready(Ok(()));
             }
 
             let mut storage = [0u8; 8192];
             let mut input = ReadBuf::new(&mut storage);
+
             match Pin::new(&mut self.inner).poll_read(context, &mut input) {
                 Poll::Pending => return Poll::Pending,
                 Poll::Ready(Err(error)) => return Poll::Ready(Err(error)),
@@ -1695,10 +1783,12 @@ fn parse_content_length(header: &[u8]) -> io::Result<usize> {
         io::Error::new(io::ErrorKind::InvalidData, "LSP header is not valid UTF-8")
     })?;
     let mut content_length = None;
+
     for line in header.split("\r\n") {
         let Some((name, value)) = line.split_once(':') else {
             continue;
         };
+
         if name.eq_ignore_ascii_case("Content-Length") {
             if content_length.is_some() {
                 return Err(io::Error::new(
@@ -1706,6 +1796,7 @@ fn parse_content_length(header: &[u8]) -> io::Result<usize> {
                     "duplicate LSP Content-Length header",
                 ));
             }
+
             content_length = Some(value.trim().parse::<usize>().map_err(|_error| {
                 io::Error::new(
                     io::ErrorKind::InvalidData,
@@ -1714,6 +1805,7 @@ fn parse_content_length(header: &[u8]) -> io::Result<usize> {
             })?);
         }
     }
+
     content_length.ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidData,
@@ -1743,6 +1835,7 @@ mod tests {
             fs::create_dir_all(&path).unwrap_or_else(|error| {
                 panic!("create test directory {}: {error}", path.display())
             });
+
             Self { path }
         }
 
@@ -1768,6 +1861,7 @@ mod tests {
         let external_target_dir = fixture.path().join("external-target");
         let external_selector_dir = fixture.path().join("external-selector");
         let vetted_external_dir = fixture.path().join("vetted-external");
+
         for directory in [
             &workspace_bin,
             &workspace_toolchain,
@@ -1783,6 +1877,7 @@ mod tests {
         let external_target = external_target_dir.join("actual-rust-analyzer");
         let workspace_target = workspace_toolchain.join("actual-rust-analyzer");
         let vetted_external = vetted_external_dir.join("rust-analyzer");
+
         for executable in [&external_target, &workspace_target, &vetted_external] {
             fs::write(executable, "#!/bin/sh\nexit 0\n").unwrap_or_else(|error| {
                 panic!("write fixture executable {}: {error}", executable.display())
@@ -1906,6 +2001,7 @@ mod tests {
             .output()
             .is_ok_and(|output| {
                 let state = String::from_utf8_lossy(&output.stdout);
+
                 output.status.success()
                     && !state.trim().is_empty()
                     && !state.trim().starts_with('Z')
@@ -1938,13 +2034,16 @@ mod tests {
         let killer = {
             let kill_switch = kill_switch.clone();
             let pid_file = pid_file.clone();
+
             thread::spawn(move || {
                 let deadline = std::time::Instant::now() + Duration::from_secs(10);
+
                 while fs::read_to_string(&pid_file).map_or(true, |pid| !pid.ends_with('\n'))
                     && std::time::Instant::now() < deadline
                 {
                     thread::sleep(Duration::from_millis(10));
                 }
+
                 kill_switch.kill();
             })
         };

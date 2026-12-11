@@ -17,7 +17,8 @@ use crate::repo_path::RepoPath;
 
 #[derive(Debug, Args)]
 pub struct FocusArgs {
-    /// Requested reading estimate, e.g. 5m or 10m (interactive prompt if omitted)
+    /// Requested reading estimate, e.g. 5m or 10m (interactive prompt if
+    /// omitted)
     #[arg(long)]
     pub duration: Option<ReviewDuration>,
     /// Load and revalidate a portable focus specification without an LLM
@@ -52,22 +53,26 @@ pub fn run(context: &TrueflowContext, args: &FocusArgs) -> Result<()> {
                 .with_context(|| format!("failed to open focus plan {}", path.display()))?
                 .take(crate::focus::MAX_SPECIFICATION_BYTES as u64 + 1)
                 .read_to_string(&mut text)?;
+
             FocusSpecification::from_json(&text)
         })
         .transpose()?;
     let interactive = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+
     if !args.candidates && !args.json {
         ensure!(
             interactive,
             "focus review needs an interactive terminal; use --json with --duration or --plan"
         );
     }
+
     let duration = match (&loaded, args.duration, args.candidates) {
         (Some(plan), requested, _) => {
             ensure!(
                 requested.is_none_or(|duration| duration == plan.duration()),
                 "--duration disagrees with the saved plan duration; generate a new plan"
             );
+
             Some(plan.duration())
         }
         (None, requested, true) => requested,
@@ -84,9 +89,11 @@ pub fn run(context: &TrueflowContext, args: &FocusArgs) -> Result<()> {
             Some(input.trim().parse()?)
         }
     };
+
     if let Some(root) = crate::vcs::git_root_from_workdir()? {
         std::env::set_current_dir(root).context("failed to enter repository root for focus")?;
     }
+
     let config = crate::config::load()?;
     let store_overrides = context.store_overrides();
     let (collected, database) = onboard::collect_with_database(&config, &store_overrides, true)?;
@@ -105,6 +112,7 @@ pub fn run(context: &TrueflowContext, args: &FocusArgs) -> Result<()> {
         &database,
         &referenced_evidence,
     )?;
+
     if args.candidates {
         let page: Vec<_> = inventory
             .candidates
@@ -127,36 +135,43 @@ pub fn run(context: &TrueflowContext, args: &FocusArgs) -> Result<()> {
         );
         return Ok(());
     }
+
     if !inventory.diagnostics.is_empty() {
         eprintln!(
             "warning: evidence limitations: {}",
             LimitationSummary::of(&inventory.diagnostics)
         );
     }
+
     let duration = duration.context("missing focus duration")?;
     let oversized = inventory
         .candidates
         .iter()
         .filter(|candidate| candidate.estimated_seconds > duration.seconds())
         .count();
+
     if oversized > 0 {
         eprintln!(
             "{oversized} complete blocks exceed the requested reading estimate; inspect --candidates or choose a longer duration."
         );
     }
+
     let (specification, collected, inventory) = match loaded {
         Some(plan) => (plan, collected, inventory),
         None => {
-            // An empty scope or budget is the answer; don't ask for an LLM first.
+            // An empty scope or budget is the answer; don't ask for an LLM
+            // first.
             crate::focus::eligible_candidates(&inventory, duration)?;
             let mut ai = config.ai.clone();
             ai.mode = AiMode::ReviewPlan;
             let availability = resolve_ai_availability(&ai, &AiEnvironment::detect_current());
+
             let AiAvailability::Ready { provider, model } = availability else {
                 bail!(
                     "focus requires an available LLM CLI: {availability:?}; authenticate codex or configure [ai].provider and [ai].model"
                 );
             };
+
             let generator = CommandAiReviewPlanProvider::new(provider, model.clone())?;
             eprintln!(
                 "Selecting a grounded {}s focus review with {} ({model}); reading estimate, not a time guarantee...",
@@ -169,6 +184,7 @@ pub fn run(context: &TrueflowContext, args: &FocusArgs) -> Result<()> {
                     .checked_duration_since(Instant::now())
                     .filter(|d| !d.is_zero())
                     .context("focus generation timed out; no partial plan generated")?;
+
                 generator.generate_from_evidence(prompt, remaining)
             })?;
             drop(collected);
@@ -181,23 +197,28 @@ pub fn run(context: &TrueflowContext, args: &FocusArgs) -> Result<()> {
                 fresh_inventory.snapshot_hash == inventory.snapshot_hash,
                 "source, review state or evidence changed during focus generation; regenerate the plan"
             );
+
             (specification, fresh, fresh_inventory)
         }
     };
     let prepared = specification.prepare(collected, &inventory)?;
+
     if args.json {
         println!("{}", serde_json::to_string_pretty(&specification)?);
         return Ok(());
     }
+
     if prepared.cards.is_empty() {
         eprintln!("No eligible unreviewed cards remain in this focus plan.");
         return Ok(());
     }
+
     eprintln!(
         "Starting {} focus cards (estimated {}s of requested {}s; actual pace varies). F1 shows evidence and inspection questions.",
         prepared.cards.len(),
         specification.estimated_seconds(),
         duration.seconds()
     );
+
     tui::run_onboarding(context, &config, prepared)
 }

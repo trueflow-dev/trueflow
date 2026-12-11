@@ -120,17 +120,21 @@ struct ConcurrentFeedbackWorkers {
 impl ConcurrentFeedbackWorkers {
     fn wait_for_ready(&mut self, ready: &Path) -> Result<()> {
         let deadline = Instant::now() + CONCURRENT_SIGNAL_TIMEOUT;
+
         loop {
             if ready.exists() {
                 return Ok(());
             }
+
             ensure_worker_running(&mut self.first, "first feedback worker")?;
+
             if Instant::now() >= deadline {
                 bail!(
                     "timed out waiting for first fake-gh append to signal {}",
                     ready.display()
                 );
             }
+
             sleep(CONCURRENT_SIGNAL_POLL_INTERVAL);
         }
     }
@@ -152,6 +156,7 @@ impl ConcurrentFeedbackWorkers {
             if !matches!(worker.try_wait(), Ok(Some(_))) {
                 let _ = worker.kill();
             }
+
             let _ = worker.wait();
         }
     }
@@ -159,7 +164,8 @@ impl ConcurrentFeedbackWorkers {
 
 impl Drop for ConcurrentFeedbackWorkers {
     fn drop(&mut self) {
-        // Any assertion or setup failure must unblock the fake gh before reaping its CLI.
+        // Any assertion or setup failure must unblock the fake gh before
+        // reaping its CLI.
         let _ = fs::write(&self.release, b"release\n");
         Self::stop(&mut self.first);
         Self::stop(&mut self.second);
@@ -181,6 +187,7 @@ fn ensure_worker_running(worker: &mut Option<Child>, description: &str) -> Resul
         .try_wait()
         .with_context(|| format!("failed to inspect {description}"))?
         .is_some();
+
     if !exited {
         return Ok(());
     }
@@ -232,6 +239,7 @@ impl PendingReviewFixture {
                 "TRUEFLOW_FAKE_GH_SEEDED_PENDING_REVIEW",
                 if self.seeded_pending_review { "1" } else { "0" },
             );
+
         Ok(command)
     }
 
@@ -242,6 +250,7 @@ impl PendingReviewFixture {
                 self.stdin_log.display()
             )
         })?;
+
         raw.lines()
             .filter(|line| !line.trim().is_empty())
             .map(|line| serde_json::from_str(line).context("fake gh captured invalid request JSON"))
@@ -255,6 +264,7 @@ impl PendingReviewFixture {
                 self.argv_log.display()
             )
         })?;
+
         raw.split(|byte| *byte == ARGV_CALL_SEPARATOR)
             .filter(|call| !call.is_empty())
             .map(|call| {
@@ -273,6 +283,7 @@ impl PendingReviewFixture {
         let store = trueflow::store::FileStore::open_readonly_for_root(&self.scenario.repo().path)?;
         let ledger = trueflow::github_delivery::GitHubDeliveryLedgerStore::for_store(&store)
             .read_snapshot()?;
+
         serde_json::to_value(ledger).context("delivery ledger must serialize to JSON")
     }
 
@@ -286,6 +297,7 @@ impl PendingReviewFixture {
 
     fn pending_review_body(&self) -> Result<String> {
         let head = self.head_sha()?;
+
         Ok(format!(
             "Pending trueflow feedback\n<!-- trueflow:pending-review -->\n<!-- trueflow:delivery:v1 kind=create-pending-review operation={PENDING_REVIEW_OPERATION} head={head} -->"
         ))
@@ -327,6 +339,7 @@ fn gh_fresh_pending_review_delivers_general_only_declaration_feedback() -> TestR
         1,
         "fresh pending-review creation must send the general declaration note exactly once"
     );
+
     Ok(())
 }
 
@@ -348,6 +361,7 @@ fn gh_existing_pending_review_delivers_general_only_declaration_feedback() -> Te
         1,
         "appending general declaration feedback must perform one observable delivery mutation"
     );
+
     Ok(())
 }
 
@@ -375,6 +389,7 @@ fn gh_successful_general_only_delivery_is_idempotent() -> TestResult {
         delivered_after_second, delivered_after_first,
         "a delivered general declaration record must not be replanned or redelivered"
     );
+
     Ok(())
 }
 
@@ -499,11 +514,13 @@ fn concurrent_feedback_command(
         .env("TRUEFLOW_FAKE_GH_SECOND_APPEND_GATE", second_append)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+
     Ok(command)
 }
 
 fn assert_second_append_is_absent(second_append: &Path, worker: &mut Option<Child>) -> TestResult {
     let deadline = Instant::now() + CONCURRENT_EXCLUSION_WINDOW;
+
     loop {
         assert!(
             !second_append.exists(),
@@ -511,9 +528,11 @@ fn assert_second_append_is_absent(second_append: &Path, worker: &mut Option<Chil
             second_append.display()
         );
         ensure_worker_running(worker, "second feedback worker")?;
+
         if Instant::now() >= deadline {
             return Ok(());
         }
+
         sleep(CONCURRENT_SIGNAL_POLL_INTERVAL);
     }
 }
@@ -702,6 +721,7 @@ fn general_declaration_fixture(name: &str, seed_pending: bool) -> Result<Pending
             .source()
             .get(component.source_range.clone())
             .context("declaration component must be an exact source slice")?;
+
         Ok(DeclarationAnchorRange {
             start_byte: component.source_range.start,
             end_byte: component.source_range.end,
@@ -746,6 +766,7 @@ fn general_declaration_fixture(name: &str, seed_pending: bool) -> Result<Pending
     scenario.write_reviews(&[record])?;
 
     configure_github_shaped_origin(&scenario, &base_sha, &head_sha, &https_origin())?;
+
     if seed_pending {
         seed_pending_review_ledger(&scenario, &head_sha)?;
     }
@@ -795,6 +816,7 @@ fn configure_github_shaped_origin(
         &["remote", "add", "origin", origin_url],
     )?;
     let rewrite_key = format!("url.{bare_url}.insteadOf");
+
     run_git(
         &scenario.repo().path,
         &["config", "--local", rewrite_key.as_str(), origin_url],
@@ -802,7 +824,8 @@ fn configure_github_shaped_origin(
 }
 
 fn write_fake_ssh(path: &Path) -> Result<()> {
-    // Mirrors `ssh -G` for a multi-account alias that reaches GitHub over port 443.
+    // Mirrors `ssh -G` for a multi-account alias that reaches GitHub over port
+    // 443.
     let script = r#"#!/bin/sh
 if [ "$#" -ne 3 ] || [ "$1" != "-G" ] || [ "$2" != "--" ] || [ "$3" != "github-work" ]; then
   printf 'fake ssh received unexpected arguments: %s\n' "$*" >&2
@@ -814,6 +837,7 @@ printf 'user git\nhostname ssh.github.com\nport 443\n'
         .with_context(|| format!("failed to write fake ssh executable {}", path.display()))?;
     let mut permissions = fs::metadata(path)?.permissions();
     permissions.set_mode(0o755);
+
     fs::set_permissions(path, permissions)
         .with_context(|| format!("failed to make fake ssh executable {}", path.display()))
 }
@@ -856,16 +880,17 @@ fn seed_pending_review_ledger(scenario: &FeedbackScenario, head_sha: &str) -> Re
     session
         .save()
         .context("failed to persist seeded delivery ledger")?;
-    // Keep this string materialized above so the fixture's remote snapshot and its durable
-    // receipt use the exact same marker grammar.
+    // Keep this string materialized above so the fixture's remote snapshot and
+    // its durable receipt use the exact same marker grammar.
     let _ = review_body;
     Ok(())
 }
 
 fn write_fake_gh(path: &Path) -> Result<()> {
-    // Each invocation records argv as NUL-delimited arguments terminated by byte 0x01 and
-    // records every JSON stdin body on one line. The shell only routes known endpoints; Rust
-    // parses the captured JSON and enforces the documented GraphQL schema below.
+    // Each invocation records argv as NUL-delimited arguments terminated by
+    // byte 0x01 and records every JSON stdin body on one line. The shell only
+    // routes known endpoints; Rust parses the captured JSON and enforces the
+    // documented GraphQL schema below.
     let script = r#"#!/bin/sh
 set -eu
 
@@ -990,6 +1015,7 @@ esac
         .with_context(|| format!("failed to write fake gh executable {}", path.display()))?;
     let mut permissions = fs::metadata(path)?.permissions();
     permissions.set_mode(0o755);
+
     fs::set_permissions(path, permissions)
         .with_context(|| format!("failed to make fake gh executable {}", path.display()))
 }
@@ -1016,6 +1042,7 @@ fn assert_general_feedback_receipt(fixture: &PendingReviewFixture, record_id: &s
         "the general declaration receipt must retain its delivery operation: {}",
         receipts[0]
     );
+
     Ok(())
 }
 
@@ -1074,10 +1101,12 @@ fn assert_captured_thread_request(fixture: &PendingReviewFixture) -> TestResult 
         "side",
         "subjectType",
     ]);
+
     if fixture.expected.start_line.is_some() {
         expected_fields.insert("startLine");
         expected_fields.insert("startSide");
     }
+
     assert_eq!(
         fields, expected_fields,
         "thread input must use exactly the documented schema fields"
@@ -1145,6 +1174,7 @@ fn assert_success(output: &Output) -> TestResult {
     if output.status.success() {
         return Ok(());
     }
+
     Err(anyhow!(
         "trueflow feedback failed: stdout={} stderr={}",
         String::from_utf8_lossy(&output.stdout),
@@ -1158,9 +1188,11 @@ fn run_git(path: &Path, args: &[&str]) -> Result<()> {
         .current_dir(path)
         .output()
         .with_context(|| format!("failed to execute git {args:?}"))?;
+
     if output.status.success() {
         return Ok(());
     }
+
     bail!(
         "git {args:?} failed in {}: {}{}",
         path.display(),
@@ -1175,6 +1207,7 @@ fn git_stdout(path: &Path, args: &[&str]) -> Result<String> {
         .current_dir(path)
         .output()
         .with_context(|| format!("failed to execute git {args:?}"))?;
+
     if !output.status.success() {
         bail!(
             "git {args:?} failed in {}: {}{}",
@@ -1183,6 +1216,7 @@ fn git_stdout(path: &Path, args: &[&str]) -> Result<String> {
             String::from_utf8_lossy(&output.stderr),
         );
     }
+
     String::from_utf8(output.stdout)
         .context("git output was not UTF-8")
         .map(|output| output.trim().to_string())

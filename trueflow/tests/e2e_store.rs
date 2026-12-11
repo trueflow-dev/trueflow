@@ -14,6 +14,7 @@ fn block_on_local<F: Future>(future: F) -> F::Output {
         fn wake(self: Arc<Self>) {
             self.0.unpark();
         }
+
         fn wake_by_ref(self: &Arc<Self>) {
             self.0.unpark();
         }
@@ -22,6 +23,7 @@ fn block_on_local<F: Future>(future: F) -> F::Output {
     let waker = Waker::from(Arc::new(ThreadWaker(thread::current())));
     let mut cx = TaskContext::from_waker(&waker);
     let mut future = std::pin::pin!(future);
+
     loop {
         match future.as_mut().poll(&mut cx) {
             Poll::Ready(output) => return output,
@@ -32,12 +34,14 @@ fn block_on_local<F: Future>(future: F) -> F::Output {
 
 fn approved_repo_with_backend(name: &str, backend: StoreBackendKind) -> Result<TestRepo> {
     let repo = TestRepo::new(name)?;
+
     if backend == StoreBackendKind::Jsonl {
         repo.write(
             "trueflow.toml",
             "[store]\nbackend = \"jsonl\"\n[scan]\nignore_names = [\"trueflow.toml\"]\n",
         )?;
     }
+
     repo.write("src/lib.rs", "pub fn core() {}\n")?;
     repo.commit_all("Add lib")?;
 
@@ -149,6 +153,7 @@ fn turso_store_fails_closed_on_corrupted_database_file() -> Result<()> {
         garbage,
         "corrupted TursoDB file must not be silently wiped or rewritten"
     );
+
     Ok(())
 }
 
@@ -182,6 +187,7 @@ fn turso_store_fails_closed_on_unsupported_schema_version() -> Result<()> {
         log_err.contains("unsupported TursoDB schema version 99"),
         "expected unsupported schema version error on log, got: {log_err}"
     );
+
     Ok(())
 }
 
@@ -199,12 +205,14 @@ fn dual_backend_e2e_parity_mark_review_log_feedback_reset_verify() -> Result<()>
 
     let run_workflow = |name: &str, backend: StoreBackendKind| -> Result<WorkflowSnapshot> {
         let repo = TestRepo::new(name)?;
+
         if backend == StoreBackendKind::Jsonl {
             repo.write(
                 "trueflow.toml",
                 "[store]\nbackend = \"jsonl\"\n[scan]\nignore_names = [\"trueflow.toml\"]\n",
             )?;
         }
+
         repo.git(&["config", "user.email", "alice@example.com"])?;
         repo.write(
             "src/lib.rs",
@@ -270,7 +278,8 @@ fn dual_backend_e2e_parity_mark_review_log_feedback_reset_verify() -> Result<()>
             .filter_map(|review| review["note"].as_str().map(str::to_string))
             .collect();
 
-        // Advance to Commit 2 with a new comment from Alice and another from Bob, then reset Alice.
+        // Advance to Commit 2 with a new comment from Alice and another from
+        // Bob, then reset Alice.
         repo.write(
             "src/lib.rs",
             "pub fn alpha() -> i32 { 1 }\n\npub fn beta() -> i32 { 3 }\n",
@@ -479,6 +488,7 @@ fn turso_store_concurrent_multiprocess_marks_preserve_every_record() -> Result<(
 
     thread::scope(|scope| -> Result<()> {
         let mut handles = Vec::with_capacity(worker_count);
+
         for hash in &hashes {
             let barrier = Arc::clone(&barrier);
             let repo = &repo;
@@ -492,14 +502,17 @@ fn turso_store_concurrent_multiprocess_marks_preserve_every_record() -> Result<(
                     "approved",
                     "--quiet",
                 ])?;
+
                 Ok(())
             }));
         }
+
         for handle in handles {
             handle
                 .join()
                 .map_err(|panic| anyhow::anyhow!("concurrent mark worker panicked: {panic:?}"))??;
         }
+
         Ok(())
     })?;
 

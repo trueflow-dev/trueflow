@@ -121,6 +121,7 @@ fn scan_deeply_nested_file_without_stack_overflow(
 #[test]
 fn test_scan_handles_deeply_nested_dart_without_stack_overflow() -> Result<()> {
     let expression = nested_parenthesized_expression(DEEP_NESTING_DEPTH, "1");
+
     scan_deeply_nested_file_without_stack_overflow(
         "deeply_nested_dart",
         "deep.dart",
@@ -131,6 +132,7 @@ fn test_scan_handles_deeply_nested_dart_without_stack_overflow() -> Result<()> {
 #[test]
 fn test_scan_handles_deeply_nested_clojure_without_stack_overflow() -> Result<()> {
     let expression = nested_parenthesized_expression(DEEP_NESTING_DEPTH, "1");
+
     scan_deeply_nested_file_without_stack_overflow(
         "deeply_nested_clojure",
         "deep.clj",
@@ -141,6 +143,7 @@ fn test_scan_handles_deeply_nested_clojure_without_stack_overflow() -> Result<()
 #[test]
 fn test_scan_handles_deeply_nested_go_without_stack_overflow() -> Result<()> {
     let expression = nested_parenthesized_expression(DEEP_NESTING_DEPTH, "1");
+
     scan_deeply_nested_file_without_stack_overflow(
         "deeply_nested_go",
         "deep.go",
@@ -151,6 +154,7 @@ fn test_scan_handles_deeply_nested_go_without_stack_overflow() -> Result<()> {
 #[test]
 fn test_scan_handles_deeply_nested_cpp_without_stack_overflow() -> Result<()> {
     let expression = nested_parenthesized_expression(DEEP_NESTING_DEPTH, "1");
+
     scan_deeply_nested_file_without_stack_overflow(
         "deeply_nested_cpp",
         "deep.cpp",
@@ -177,18 +181,22 @@ fn nested_parenthesized_expression(depth: usize, atom: &str) -> String {
 
 fn nested_nix_functions(depth: usize) -> String {
     let mut expression = String::new();
+
     for index in 0..depth {
         expression.push_str(&format!("arg{index}: "));
     }
+
     expression.push_str("1\n");
     expression
 }
 
 fn nested_nix_attrset_function(depth: usize) -> String {
     let mut expression = String::from("{ value = ");
+
     for index in 0..depth {
         expression.push_str(&format!("arg{index}: "));
     }
+
     expression.push_str("1; }\n");
     expression
 }
@@ -330,6 +338,7 @@ fn test_sub_splitter_avoids_empty_blocks() -> Result<()> {
                 file_state.path,
                 block.kind
             );
+
             for sub_block in &sub_blocks {
                 assert!(
                     !sub_block.content.is_empty(),

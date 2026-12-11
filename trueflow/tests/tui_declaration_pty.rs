@@ -72,13 +72,17 @@ impl PtyOutput {
 
     fn wait_for_change_or_deadline(&self, generation: u64, deadline: Instant) {
         let now = Instant::now();
+
         if now >= deadline {
             return;
         }
+
         let state = self.lock_state();
+
         if state.generation != generation || state.reader_done {
             return;
         }
+
         let timeout = deadline.saturating_duration_since(now);
         let _guard = self
             .changed
@@ -154,6 +158,7 @@ impl PtySession {
         let reader_output = Arc::clone(&output);
         let reader_thread = thread::spawn(move || {
             let mut buffer = [0_u8; 4096];
+
             loop {
                 match reader.read(&mut buffer) {
                     Ok(0) => break,
@@ -161,6 +166,7 @@ impl PtySession {
                     Err(_) => break,
                 }
             }
+
             reader_output.mark_reader_done();
         });
 
@@ -188,11 +194,13 @@ impl PtySession {
         F: Fn(&str) -> bool,
     {
         let deadline = Instant::now() + SCREEN_TIMEOUT;
+
         loop {
             let (bytes, generation, reader_done) = self.output.snapshot();
             let mut parser = Parser::new(PTY_ROWS, PTY_COLS, 0);
             parser.process(&bytes);
             let screen = parser.screen().contents();
+
             if predicate(&screen) {
                 return Ok(screen);
             }
@@ -201,23 +209,27 @@ impl PtySession {
                 .child
                 .as_mut()
                 .context("PTY child was already reaped")?;
+
             if let Some(status) = child.try_wait()? {
                 if !reader_done {
                     self.output
                         .wait_for_change_or_deadline(generation, deadline);
                     continue;
                 }
+
                 let transcript = String::from_utf8_lossy(&bytes);
                 bail!(
                     "trueflow tui exited before PTY screen {description}: {status}; screen: {screen}; transcript: {transcript}"
                 );
             }
+
             if Instant::now() >= deadline {
                 bail!(
                     "timed out waiting for PTY screen {description}; screen: {screen}; transcript: {}",
                     String::from_utf8_lossy(&bytes)
                 );
             }
+
             self.output
                 .wait_for_change_or_deadline(generation, deadline);
         }
@@ -241,9 +253,11 @@ impl PtySession {
                 .child
                 .as_mut()
                 .context("PTY child was already reaped")?;
+
             if let Some(status) = child.try_wait()? {
                 break status;
             }
+
             if Instant::now() >= deadline {
                 bail!(
                     "timed out waiting for trueflow tui to exit; screen: {}; transcript: {}",
@@ -251,6 +265,7 @@ impl PtySession {
                     String::from_utf8_lossy(&self.captured_bytes())
                 );
             }
+
             thread::sleep(Duration::from_millis(10));
         };
         ensure!(
@@ -268,6 +283,7 @@ impl PtySession {
         {
             bail!("PTY reader thread panicked");
         }
+
         Ok(())
     }
 }
@@ -275,11 +291,14 @@ impl PtySession {
 impl Drop for PtySession {
     fn drop(&mut self) {
         self.writer.take();
+
         if let Some(child) = self.child.as_mut() {
             let _ = child.kill();
             let _ = child.wait();
         }
+
         self.child.take();
+
         if let Some(reader_thread) = self.reader_thread.take() {
             let _ = reader_thread.join();
         }
@@ -395,6 +414,7 @@ esac
         fs::set_permissions(path, permissions)
             .with_context(|| format!("failed to make fake gh executable at {}", path.display()))?;
     }
+
     Ok(())
 }
 
@@ -553,7 +573,8 @@ fn modified_approve_keys_do_not_approve_persist_or_advance() -> Result<()> {
         screen.contains("pub fn alpha(value: u16) -> u16")
     })?;
 
-    // Legacy Control/Alt encodings and the CSI-u Super encoding must retain their modifiers.
+    // Legacy Control/Alt encodings and the CSI-u Super encoding must retain
+    // their modifiers.
     session.send(b"\x01\x1ba\x1b[97;9uc")?;
     let screen = session.wait_for_screen(
         "to process modified approvals before opening comment",
@@ -595,7 +616,8 @@ fn modified_space_keys_do_not_skip_or_advance() -> Result<()> {
         screen.contains("pub fn alpha(value: u16) -> u16")
     })?;
 
-    // NUL is Ctrl+Space, ESC+Space is Alt+Space, and CSI-u modifier 9 is Super+Space.
+    // NUL is Ctrl+Space, ESC+Space is Alt+Space, and CSI-u modifier 9 is
+    // Super+Space.
     session.send(b"\x00\x1b \x1b[32;9uc")?;
     let screen = session.wait_for_screen(
         "to process modified spaces before opening comment",

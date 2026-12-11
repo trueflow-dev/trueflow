@@ -22,10 +22,12 @@ pub fn projection_hash(
     write_frame(&mut hasher, PROJECTION_DOMAIN);
     write_frame(&mut hasher, language_tag(language).as_bytes());
     write_frame(&mut hasher, kind.protocol_tag().as_bytes());
+
     for component in components {
         write_frame(&mut hasher, component.role.protocol_tag().as_bytes());
         write_frame(&mut hasher, component.text.as_bytes());
     }
+
     DeclarationProjectionHash::new(hex_digest(hasher.finalize()))
 }
 

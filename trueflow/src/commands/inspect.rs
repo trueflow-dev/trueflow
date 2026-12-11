@@ -110,8 +110,10 @@ pub fn run(
         line: location.line,
     };
     let matched = find_matching_block(&files, fingerprint, location)?;
+
     if split {
         let sub_blocks = sub_splitter::split(&matched.block, matched.language)?;
+
         if coverage {
             let (tree, database) = load_coverage_inputs(context, &files)?;
             let coverage_index = CoverageIndex::build(&tree, &database)?;
@@ -208,6 +210,7 @@ fn ambiguous_match_error(matches: &[MatchedBlock]) -> anyhow::Error {
         .map(|matched| format!("{} line {}", matched.path, matched.block.start_line))
         .collect::<Vec<_>>()
         .join(", ");
+
     anyhow!(
         "Multiple blocks matched fingerprint ({} matches: {locations}); {hint}.",
         matches.len()
@@ -235,14 +238,17 @@ fn build_coverage_summary(
     let effective_reviews = block_coverage.effective_records();
 
     let mut checks = BTreeSet::new();
+
     for record in linked_reviews.iter().chain(effective_reviews.iter()) {
         checks.insert(record.check.as_str().to_string());
     }
+
     if checks.is_empty() {
         checks.insert(ReviewCheck::review().as_str().to_string());
     }
 
     let mut check_summaries = BTreeMap::new();
+
     for check_name in checks {
         let check = ReviewCheck::new(&check_name)
             .unwrap_or_else(|error| panic!("inspect check should be valid: {error}"));
@@ -283,6 +289,7 @@ fn build_coverage_summary(
         }
 
         let subtree = coverage.subtree(node_id);
+
         Some(InspectSubtreeCoverage {
             descendant_block_count: subtree.descendant_block_nodes().len(),
             all_descendants_single_review_direct: subtree

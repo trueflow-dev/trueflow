@@ -203,6 +203,7 @@ fn named_rust_union_is_projected_or_explicitly_marks_aggregate_projection_partia
     const EXPECTED_PROJECTION: &str = "pub union Number {\n    integer: i32,\n    float: f32,\n}";
 
     let facts = project(SOURCE)?;
+
     match &facts.capabilities.aggregate_projection {
         Capability::Complete => {
             let number = facts

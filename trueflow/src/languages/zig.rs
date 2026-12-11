@@ -80,6 +80,7 @@ fn classify_variable_declaration(node: Node<'_>, content: &str) -> BlockKind {
 
 fn stable_container_kind(node: Node<'_>) -> Option<BlockKind> {
     let container = stable_container_node(node)?;
+
     Some(match container.kind() {
         "struct_declaration" => BlockKind::Struct,
         "enum_declaration" => BlockKind::Enum,
@@ -99,6 +100,7 @@ fn stable_container_node<'a>(node: Node<'a>) -> Option<Node<'a>> {
 fn variable_storage_kind(node: Node<'_>, content: &str) -> Option<StorageKind> {
     let first_child = first_named_child(node)?;
     let prefix = &content[node.start_byte()..first_child.start_byte()];
+
     if contains_keyword(prefix, "const") {
         Some(StorageKind::Const)
     } else if contains_keyword(prefix, "var") {
@@ -110,6 +112,7 @@ fn variable_storage_kind(node: Node<'_>, content: &str) -> Option<StorageKind> {
 
 fn variable_declaration_is_import(node: Node<'_>, content: &str) -> bool {
     let mut cursor = node.walk();
+
     node.named_children(&mut cursor).any(|child| {
         child.kind() == "builtin_function"
             && builtin_identifier_text(child, content)
@@ -135,6 +138,7 @@ fn first_named_child<'a>(node: Node<'a>) -> Option<Node<'a>> {
 
 fn direct_named_child_any<'a>(node: Node<'a>, kinds: &[&str]) -> Option<Node<'a>> {
     let mut cursor = node.walk();
+
     node.named_children(&mut cursor)
         .find(|child| kinds.iter().any(|kind| *kind == child.kind()))
 }
@@ -149,10 +153,12 @@ fn collect_nested_blocks(node: Node<'_>, content: &str, _lang: Language) -> Vec<
 
 fn collect_container_member_spans(container: Node<'_>, content: &str) -> Vec<NestedBlock> {
     let mut cursor = container.walk();
+
     container
         .named_children(&mut cursor)
         .filter_map(|child| {
             let kind = classify_node(child, content, true)?;
+
             (!matches!(kind, BlockKind::Code)).then(|| {
                 NestedBlock::without_complexity(child.start_byte(), child.end_byte(), kind)
             })
@@ -163,6 +169,7 @@ fn collect_container_member_spans(container: Node<'_>, content: &str) -> Vec<Nes
 fn collect_test_ranges(tree: &Tree, _source: &str) -> Result<Vec<ByteSpan>> {
     let mut ranges = Vec::new();
     let mut stack = vec![tree.root_node()];
+
     while let Some(node) = stack.pop() {
         if node.kind() == "test_declaration" {
             ranges.push(ByteSpan::new(node.start_byte(), node.end_byte()));
@@ -173,6 +180,7 @@ fn collect_test_ranges(tree: &Tree, _source: &str) -> Result<Vec<ByteSpan>> {
         let children = node.named_children(&mut cursor).collect::<Vec<_>>();
         stack.extend(children.into_iter().rev());
     }
+
     Ok(ranges)
 }
 
@@ -196,14 +204,17 @@ fn sub_split(kind: BlockKind) -> SubSplitRegistration {
 fn split_function_like(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
     let tree = parse_tree(&block.content).context("Failed to parse Zig function-like block")?;
     let root = tree.root_node();
+
     let Some(function_node) = find_named_descendant_any(root, FUNCTION_LIKE_DECLARATIONS) else {
         return crate::sub_splitter::split_code_review_units(block);
     };
+
     let Some(body_node) = function_like_body(function_node) else {
         return crate::sub_splitter::split_code_review_units(block);
     };
 
     let signature_end = signature_end_offset(&block.content, body_node.start_byte());
+
     if signature_end == 0 || signature_end > block.content.len() {
         return crate::sub_splitter::split_code_review_units(block);
     }
@@ -214,11 +225,13 @@ fn split_function_like(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
 fn split_type_like(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
     let tree = parse_tree(&block.content).context("Failed to parse Zig type-like block")?;
     let root = tree.root_node();
+
     let Some(container) = find_stable_container_descendant(root) else {
         return crate::sub_splitter::split_code_review_units(block);
     };
 
     let items = collect_container_member_blocks(block, container)?;
+
     if items.is_empty() {
         crate::sub_splitter::split_code_review_units(block)
     } else {
@@ -238,6 +251,7 @@ fn function_like_body(node: Node<'_>) -> Option<Node<'_>> {
 
 fn find_stable_container_descendant<'a>(node: Node<'a>) -> Option<Node<'a>> {
     let mut stack = vec![node];
+
     while let Some(current) = stack.pop() {
         if let Some(container) = stable_container_node(current) {
             return Some(container);
@@ -253,6 +267,7 @@ fn find_stable_container_descendant<'a>(node: Node<'a>) -> Option<Node<'a>> {
 
 fn find_named_descendant_any<'a>(node: Node<'a>, kinds: &[&str]) -> Option<Node<'a>> {
     let mut stack = vec![node];
+
     while let Some(current) = stack.pop() {
         if kinds.iter().any(|kind| *kind == current.kind()) {
             return Some(current);
@@ -272,10 +287,12 @@ fn collect_container_member_blocks(
 ) -> Result<Vec<Block>> {
     let mut cursor = container.walk();
     let mut blocks = Vec::new();
+
     for child in container.named_children(&mut cursor) {
         let Some(kind) = classify_node(child, &parent.content, true) else {
             continue;
         };
+
         if matches!(kind, BlockKind::Code) {
             continue;
         }
@@ -287,6 +304,7 @@ fn collect_container_member_blocks(
             kind,
         )?);
     }
+
     Ok(blocks)
 }
 
@@ -298,9 +316,11 @@ fn create_container_member_block(
 ) -> Result<Block> {
     let mut block = create_sub_block_with_kind(parent, content, start_offset, kind)?;
     block.tags.retain(|tag| tag != "test");
+
     if content.trim_start().starts_with("test ") && !block.has_tag("test") {
         block.tags.push("test".to_string());
     }
+
     Ok(block)
 }
 
@@ -318,9 +338,11 @@ fn split_review_units_after_signature(
 
     let rest = &content[signature_end..];
     let mut start = 0;
+
     for gap in paragraph_break_regex().find_iter(rest) {
         if start < gap.start() {
             let chunk = &rest[start..gap.start()];
+
             if !chunk.is_empty() {
                 push_review_chunk(block, &mut blocks, chunk, signature_end + start)?;
             }
@@ -337,6 +359,7 @@ fn split_review_units_after_signature(
 
     if start < rest.len() {
         let chunk = &rest[start..];
+
         if !chunk.is_empty() {
             push_review_chunk(block, &mut blocks, chunk, signature_end + start)?;
         }
@@ -361,6 +384,7 @@ fn push_review_chunk(
         )?);
 
         let remainder = &chunk[comment_end..];
+
         if !remainder.trim().is_empty() {
             blocks.push(create_sub_block_with_kind(
                 parent,
@@ -369,10 +393,12 @@ fn push_review_chunk(
                 BlockKind::CodeParagraph,
             )?);
         }
+
         return Ok(());
     }
 
     let kind = classify_code_chunk(chunk);
+
     if !matches!(kind, BlockKind::Gap) {
         blocks.push(create_sub_block_with_kind(
             parent,
@@ -381,6 +407,7 @@ fn push_review_chunk(
             kind,
         )?);
     }
+
     Ok(())
 }
 
@@ -400,11 +427,13 @@ fn classify_code_chunk(chunk: &str) -> BlockKind {
 
 fn signature_end_offset(content: &str, block_start: usize) -> usize {
     let bytes = content.as_bytes();
+
     if block_start >= bytes.len() {
         return bytes.len();
     }
 
     let mut end = block_start.saturating_add(1);
+
     if bytes.get(block_start + 1) == Some(&b'\r') && bytes.get(block_start + 2) == Some(&b'\n') {
         end = block_start + 3;
     } else if bytes.get(block_start + 1) == Some(&b'\n') {

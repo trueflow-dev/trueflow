@@ -96,9 +96,11 @@ fn record(
     record.id = id.to_string();
     record.timestamp = timestamp;
     record.declaration_locator = Some(locator(snapshot, declaration)?);
+
     if is_comment {
         record.note = Some("needs another look".to_string());
     }
+
     Ok(record)
 }
 
@@ -123,6 +125,7 @@ fn added_target(
         .find(|declaration| declaration.name == name)
         .with_context(|| format!("missing projected declaration {name}"))?
         .clone();
+
     Ok((batch, head, declaration))
 }
 
@@ -210,6 +213,7 @@ fn exact_locators_bind_duplicate_equal_hashes_before_verdict_selection() -> Resu
         CoverageBindingKind::ExactLocator,
         &Verdict::Rejected,
     );
+
     Ok(())
 }
 
@@ -253,6 +257,7 @@ fn ambiguous_key_or_hash_fallbacks_leave_every_duplicate_uncovered() -> Result<(
         assert!(binding(&index, "first-pair", &first_declaration.id).is_none());
         assert!(binding(&index, "second-pair", &second_declaration.id).is_none());
     }
+
     Ok(())
 }
 
@@ -283,6 +288,7 @@ fn same_path_unique_key_hash_fallback_survives_locator_drift() -> Result<()> {
         CoverageBindingKind::SamePathKeyHash,
         &Verdict::Approved,
     );
+
     Ok(())
 }
 
@@ -315,6 +321,7 @@ fn proven_file_rename_and_declaration_match_carry_approval() -> Result<()> {
         CoverageBindingKind::ProvenRenameMatch,
         &Verdict::Approved,
     );
+
     Ok(())
 }
 
@@ -387,6 +394,7 @@ fn ambiguous_same_path_matches_block_a_unique_proven_rename() -> Result<()> {
         added_target("second-pair", "second-head", "src/old.rs", source, "stable")?;
 
     let index = DeclarationCoverageIndex::build(&[rename_batch, first, second], &[approval])?;
+
     for (pair_id, declaration_id) in [
         ("rename-pair", &declaration_match.head.id),
         ("first-pair", &first_declaration.id),
@@ -394,6 +402,7 @@ fn ambiguous_same_path_matches_block_a_unique_proven_rename() -> Result<()> {
     ] {
         assert!(binding(&index, pair_id, declaration_id).is_none());
     }
+
     Ok(())
 }
 
@@ -500,6 +509,7 @@ fn deleted_declaration_is_not_covered_by_prior_surface_approval() -> Result<()> 
         binding(&surface_index, "added-pair", &added.id).is_none(),
         "approving a deletion must not review the surface when it is added again"
     );
+
     Ok(())
 }
 
@@ -661,6 +671,7 @@ fn path_independent_key_hash_and_hash_only_fallbacks_require_global_uniqueness()
         ),
     ])?;
     let ambiguous_index = DeclarationCoverageIndex::build(&[ambiguous_batch], &[hash_only_record])?;
+
     for unit in &ambiguous_diff.units {
         let declaration = unit.head.as_ref().context("added declaration")?;
         assert!(
@@ -673,6 +684,7 @@ fn path_independent_key_hash_and_hash_only_fallbacks_require_global_uniqueness()
             "hash-only coverage must not choose between equal candidates"
         );
     }
+
     Ok(())
 }
 
@@ -745,6 +757,7 @@ fn latest_verdict_is_chosen_after_binding_and_timestamp_ties_use_append_position
         CoverageBindingKind::ExactLocator,
         &Verdict::Comment,
     );
+
     Ok(())
 }
 
@@ -793,6 +806,7 @@ fn collection_hides_approved_but_keeps_comment_and_rejected_verdicts_visible() -
             ("rejected", Some(&Verdict::Rejected)),
         ]
     );
+
     Ok(())
 }
 
@@ -822,6 +836,7 @@ fn ordinary_review_index_ignores_declaration_records() -> Result<()> {
     assert!(!ordinary.contains_target(&ReviewTargetRef::Declaration {
         hash: declaration.projection_hash,
     }));
+
     Ok(())
 }
 
@@ -831,6 +846,7 @@ fn declaration_anchor(
     source: &str,
 ) -> DeclarationCommentAnchor {
     let exact_text = "pub fn structured(value: u8) -> u8";
+
     DeclarationCommentAnchor {
         reviewed_snapshot: reviewed_snapshot(snapshot),
         projection_hash: projection_hash.clone(),
@@ -933,6 +949,7 @@ fn structured_declaration_builder_rejects_resolved_field_mismatches() -> Result<
     );
 
     let mut wrong_anchor_snapshot = request;
+
     match wrong_anchor_snapshot.comment_anchor.as_mut() {
         Some(CommentAnchor::Declaration(anchor)) => {
             anchor.reviewed_snapshot.snapshot_id = "different-snapshot".to_string();
@@ -949,6 +966,7 @@ fn structured_declaration_builder_rejects_resolved_field_mismatches() -> Result<
             "structured builder must reject {case} before append"
         );
     }
+
     Ok(())
 }
 

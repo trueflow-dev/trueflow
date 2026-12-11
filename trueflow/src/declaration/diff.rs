@@ -7,16 +7,19 @@ use serde::{Deserialize, Serialize};
 use super::snapshot::{PathPairEvidence, SnapshotId, SnapshotPair, SnapshotPairId};
 use super::{DeclarationNode, SourceComponentRole, project_source};
 
-/// Why two declaration projections were considered to represent the same declaration.
+/// Why two declaration projections were considered to represent the same
+/// declaration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum MatchingEvidence {
     /// The conservative declaration keys were mutually unique.
     ExactKey,
     /// A projection was mutually unique within a duplicate key/name group.
     ExactProjection,
-    /// Exactly one same-name declaration of the compatible kind remained on each side.
+    /// Exactly one same-name declaration of the compatible kind remained on
+    /// each side.
     UniqueCompatible,
-    /// Exactly one compatible declaration remained after eliding its declared name.
+    /// Exactly one compatible declaration remained after eliding its declared
+    /// name.
     UniqueNameElided,
 }
 
@@ -82,13 +85,15 @@ struct ReservedMatch {
 /// Project and diff each snapshot pair independently, in the order supplied.
 ///
 /// Matching never uses executable body text and never crosses pair boundaries.
-/// A matched declaration whose projection is unchanged remains in `matches`, but
-/// does not become a review unit.
+/// A matched declaration whose projection is unchanged remains in `matches`,
+/// but does not become a review unit.
 pub fn diff_declarations(snapshot_pairs: &[SnapshotPair]) -> Result<DeclarationDiff> {
     let mut diff = DeclarationDiff::default();
+
     for pair in snapshot_pairs {
         diff_pair(pair, &mut diff)?;
     }
+
     Ok(diff)
 }
 
@@ -141,6 +146,7 @@ fn diff_pair(pair: &SnapshotPair, diff: &mut DeclarationDiff) -> Result<()> {
                     base_snapshot.language, head_snapshot.language
                 ),
             });
+
             false
         }
         _ => true,
@@ -155,6 +161,7 @@ fn diff_pair(pair: &SnapshotPair, diff: &mut DeclarationDiff) -> Result<()> {
 
     let mut base_matches = vec![None; base.len()];
     let mut head_matches = vec![None; head.len()];
+
     for (match_index, reserved_match) in reserved.iter().enumerate() {
         base_matches[reserved_match.base] = Some(match_index);
         head_matches[reserved_match.head] = Some(match_index);
@@ -188,6 +195,7 @@ fn diff_pair(pair: &SnapshotPair, diff: &mut DeclarationDiff) -> Result<()> {
                     matched.base
                 )
             })?;
+
             let (Some(matched_base_snapshot_id), Some(matched_head_snapshot_id)) =
                 (&base_snapshot_id, &head_snapshot_id)
             else {
@@ -196,6 +204,7 @@ fn diff_pair(pair: &SnapshotPair, diff: &mut DeclarationDiff) -> Result<()> {
                     pair.id.as_str()
                 );
             };
+
             diff.matches.push(DeclarationMatch {
                 snapshot_pair_id: pair.id.clone(),
                 base_snapshot_id: matched_base_snapshot_id.clone(),
@@ -205,6 +214,7 @@ fn diff_pair(pair: &SnapshotPair, diff: &mut DeclarationDiff) -> Result<()> {
                 evidence: matched.evidence,
                 path_evidence: pair.path_evidence,
             });
+
             if base_declaration.projection_hash != head_declaration.projection_hash {
                 diff.units.push(DeclarationDiffUnit {
                     snapshot_pair_id: pair.id.clone(),
@@ -254,7 +264,9 @@ fn matching_paths_are_proven(pair: &SnapshotPair, diff: &mut DeclarationDiff) ->
     let (Some(base), Some(head)) = (&pair.base, &pair.head) else {
         return false;
     };
+
     let same_path = base.path == head.path;
+
     match pair.path_evidence {
         PathPairEvidence::ExplicitRename => true,
         PathPairEvidence::SamePath if same_path => true,
@@ -270,6 +282,7 @@ fn matching_paths_are_proven(pair: &SnapshotPair, diff: &mut DeclarationDiff) ->
                     ),
                 });
             }
+
             false
         }
     }
@@ -339,10 +352,12 @@ impl<'a> ParentCorrespondence<'a> {
         let Some(parent) = &declaration.parent_part else {
             return Some(ParentGroup::Root);
         };
+
         let matches = match side {
             MatchSide::Base => &self.base,
             MatchSide::Head => &self.head,
         };
+
         matches
             .get(parent.as_str())
             .copied()
@@ -388,6 +403,7 @@ fn match_declarations(base: &[DeclarationNode], head: &[DeclarationNode]) -> Dec
 
     loop {
         let matched_before = matching.reserved.len();
+
         for (phase, evidence) in [
             (
                 MatchingPhase::ExactProjection,
@@ -445,6 +461,7 @@ fn match_declarations(base: &[DeclarationNode], head: &[DeclarationNode]) -> Dec
         &head_used,
         &parents,
     );
+
     matching
 }
 
@@ -549,20 +566,25 @@ fn reserve_unique<'a, K: Copy + Eq + Hash>(
     let base_counts = group_counts(base_groups, base_used);
     let head_counts = group_counts(head_groups, head_used);
 
-    // Base source order makes reservation deterministic without resolving ambiguity by order.
+    // Base source order makes reservation deterministic without resolving
+    // ambiguity by order.
     for (base_index, group) in base_groups.iter().enumerate() {
         if base_used[base_index] {
             continue;
         }
+
         let Some(group) = group else {
             continue;
         };
+
         let Some(base_count) = base_counts.get(group) else {
             continue;
         };
+
         let Some(head_count) = head_counts.get(group) else {
             continue;
         };
+
         if base_count.count != 1 || head_count.count != 1 {
             continue;
         }
@@ -587,10 +609,12 @@ fn group_counts<K: Copy + Eq + Hash>(
     used: &[bool],
 ) -> HashMap<K, GroupCount> {
     let mut counts = HashMap::new();
+
     for (index, group) in groups.iter().enumerate() {
         if used[index] {
             continue;
         }
+
         if let Some(group) = group {
             counts
                 .entry(*group)
@@ -598,16 +622,19 @@ fn group_counts<K: Copy + Eq + Hash>(
                 .or_insert(GroupCount { index, count: 1 });
         }
     }
+
     counts
 }
 
 fn remaining_children(declarations: &[DeclarationNode]) -> HashMap<&str, usize> {
     let mut children = HashMap::new();
+
     for declaration in declarations {
         if let Some(parent) = &declaration.parent_part {
             *children.entry(parent.as_str()).or_default() += 1;
         }
     }
+
     children
 }
 
@@ -628,11 +655,13 @@ fn name_elided_discriminator(declaration: &DeclarationNode) -> String {
 
         let mut digits = [0_u8; std::mem::size_of::<usize>() * 3];
         let mut index = digits.len();
+
         while value != 0 {
             index -= 1;
             digits[index] = b"0123456789"[value % 10];
             value /= 10;
         }
+
         for digit in &digits[index..] {
             output.push(char::from(*digit));
         }
@@ -640,12 +669,15 @@ fn name_elided_discriminator(declaration: &DeclarationNode) -> String {
 
     let mut discriminator = String::with_capacity(declaration.projection_text.len());
     let mut name_elided = false;
+
     for component in &declaration.components {
         if component.role == SourceComponentRole::Documentation {
             continue;
         }
+
         discriminator.push_str(component.role.protocol_tag());
         discriminator.push(':');
+
         if !name_elided && let Some(position) = component.text.find(&declaration.name) {
             name_elided = true;
             let normalized_len = component.text.len() - declaration.name.len() + "<name>".len();
@@ -660,6 +692,7 @@ fn name_elided_discriminator(declaration: &DeclarationNode) -> String {
             discriminator.push_str(&component.text);
         }
     }
+
     discriminator
 }
 
@@ -688,6 +721,7 @@ fn has_ambiguous_candidates(
             .enumerate()
             .filter_map(|(index, group)| (!head_used[index]).then_some(*group).flatten())
             .collect::<HashSet<_>>();
+
         base_groups.iter().enumerate().any(|(index, group)| {
             !base_used[index] && group.is_some_and(|group| head_keys.contains(&group))
         })
@@ -698,6 +732,7 @@ fn declaration_for_diff(declaration: &DeclarationNode) -> DeclarationNode {
     let mut declaration = declaration.clone();
     let mut projection_text = String::new();
     let mut trim_following_indent = false;
+
     for component in &declaration.components {
         if component.role == SourceComponentRole::Layout {
             if let Some(newline) = component.text.rfind('\n') {
@@ -721,6 +756,7 @@ fn declaration_for_diff(declaration: &DeclarationNode) -> DeclarationNode {
             projection_text.push_str(&component.text);
         }
     }
+
     declaration.projection_text = projection_text;
     declaration
 }

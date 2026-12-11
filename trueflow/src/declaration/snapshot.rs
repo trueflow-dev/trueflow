@@ -41,7 +41,8 @@ impl SnapshotPairId {
 pub enum PathPairEvidence {
     /// Both snapshots describe the same path.
     SamePath,
-    /// The source resolver proved that the head path is a rename of the base path.
+    /// The source resolver proved that the head path is a rename of the base
+    /// path.
     ExplicitRename,
     /// No relationship between two endpoint paths has been established.
     Unmatched,
@@ -61,6 +62,7 @@ impl SourceSnapshot {
     pub fn new(id: SnapshotId, path: &Path, language: Language, source: impl AsRef<str>) -> Self {
         let source: Arc<str> = Arc::from(source.as_ref());
         let bytes_hash = BytesHash::from_bytes(source.as_bytes());
+
         Self {
             id,
             path: path.to_path_buf(),

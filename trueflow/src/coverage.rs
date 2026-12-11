@@ -54,8 +54,9 @@ enum CoverageUnitId {
     Generated(CoverageBlockLocator),
 }
 
-/// One block unit: its content at a span of a file, and whether reviewing it covers that
-/// content or its deletion. Records bind only units of the change they review.
+/// One block unit: its content at a span of a file, and whether reviewing it
+/// covers that content or its deletion. Records bind only units of the change
+/// they review.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct CoverageBlockLocator {
     path: RepoPath,
@@ -135,7 +136,8 @@ pub struct CoverageIndex<'a> {
     block_units: HashMap<CoverageBlockLocator, CoverageUnitId>,
     block_nodes_by_path: HashMap<&'a RepoPath, Vec<&'a TreeNode>>,
     record_bindings: HashMap<String, RecordBinding>,
-    /// Byte spans of the block units that have direct records, per path and change.
+    /// Byte spans of the block units that have direct records, per path and
+    /// change.
     recorded_block_spans_by_path: HashMap<(RepoPath, ReviewedBlockChange), Vec<ByteSpan>>,
     review_units: HashMap<TreeNodeId, Box<[ReviewUnitSpan]>>,
 }
@@ -203,8 +205,10 @@ impl<'a> CoverageIndex<'a> {
         // fallback, so an identical unit elsewhere in the file cannot capture
         // the approval of a child that only exists once registered.
         let mut expanded_blocks = HashSet::new();
+
         for (record_index, _) in &deferred_block_records {
             let record = &database.records()[*record_index];
+
             if let Some(path) = &record.path_hint {
                 lookups.register_child_navigation_units(
                     path,
@@ -215,6 +219,7 @@ impl<'a> CoverageIndex<'a> {
                 );
             }
         }
+
         for (record_index, hash) in deferred_block_records {
             let binding = lookups.bind_block_record(&database.records()[record_index], hash);
             coverage.apply_binding(&lookups, record_index, binding, &mut diagnostics);
@@ -225,11 +230,14 @@ impl<'a> CoverageIndex<'a> {
             .into_iter()
             .map(|(_, diagnostic)| diagnostic)
             .collect();
+
         for (unit_id, facts) in &mut coverage.unit_facts {
             facts.finalize(database.records());
+
             if facts.direct_record_indices.is_empty() {
                 continue;
             }
+
             if let Some(CoverageCandidate::Block {
                 path,
                 start_byte,
@@ -244,6 +252,7 @@ impl<'a> CoverageIndex<'a> {
                     .push(ByteSpan::new(*start_byte, *end_byte));
             }
         }
+
         coverage.block_units = lookups.block_units;
         coverage.block_nodes_by_path = lookups.block_nodes_by_path;
 
@@ -276,6 +285,7 @@ impl<'a> CoverageIndex<'a> {
                         .linked_record_indices
                         .push(record_index);
                 }
+
                 diagnostics.push((
                     record_index,
                     lookups.ambiguous_diagnostic(record_id, candidates),
@@ -312,6 +322,7 @@ impl<'a> CoverageIndex<'a> {
         if self.recorded_block_spans_by_path.is_empty() {
             return false;
         }
+
         self.recorded_block_spans_by_path
             .get(&(path.clone(), change))
             .is_some_and(|spans| {
@@ -343,7 +354,8 @@ impl<'a> CoverageIndex<'a> {
         self.block_showing(path, block, ReviewedBlockChange::Content)
     }
 
-    /// Coverage of `change` of `block` in `path`: of its content, or of its deletion.
+    /// Coverage of `change` of `block` in `path`: of its content, or of its
+    /// deletion.
     pub fn block_showing(
         &'a self,
         path: &RepoPath,
@@ -361,6 +373,7 @@ impl<'a> CoverageIndex<'a> {
             None
         } else {
             let locator = CoverageBlockLocator::new(path, block, change);
+
             self.block_units
                 .get(&locator)
                 .and_then(|unit_id| self.unit_facts.get(unit_id))
@@ -391,6 +404,7 @@ impl<'a> CoverageIndex<'a> {
         if self.unit_facts.is_empty() {
             return None;
         }
+
         let locator = CoverageBlockLocator {
             path: path.clone(),
             hash: hash.clone(),
@@ -405,6 +419,7 @@ impl<'a> CoverageIndex<'a> {
             check,
             |record_index| self.binding_relation_for_record_index(record_index),
         )?;
+
         Some(LatestVerdict::of(self.database.records(), record_index))
     }
 
@@ -425,15 +440,18 @@ impl<'a> CoverageIndex<'a> {
             && indexed.kind == block.kind
             && indexed.byte_span() == block.byte_span()
             && indexed.content == block.content;
+
         if !same_block {
             return None;
         }
+
         self.review_units.get(&node_id).map(Box::as_ref)
     }
 
-    /// `node_id` and the nodes enclosing it, nearest first, whose reviews cover the same change:
-    /// a deleted block is enclosed only by the deleted blocks it was removed with, never by the
-    /// content around it (approving that content says nothing about the removal).
+    /// `node_id` and the nodes enclosing it, nearest first, whose reviews cover
+    /// the same change: a deleted block is enclosed only by the deleted blocks
+    /// it was removed with, never by the content around it (approving that
+    /// content says nothing about the removal).
     fn enclosing_units(
         &self,
         node_id: TreeNodeId,
@@ -500,6 +518,7 @@ impl<'a> CoverageIndex<'a> {
             .filter_map(|node| {
                 let candidate = node.block.as_ref()?;
                 let byte_span = candidate.byte_span();
+
                 if byte_span.contains(&block.byte_span()) {
                     Some((
                         node.id,
@@ -543,9 +562,11 @@ impl<'a> NodeCoverage<'a> {
 
     pub fn effective_records(&self) -> Vec<&'a Record> {
         let mut record_indices = Vec::new();
+
         for ancestor_id in self.enclosing_units() {
             record_indices.extend_from_slice(self.record_indices_for_node(ancestor_id));
         }
+
         sort_record_indices(record_indices, self.index.database.records())
             .into_iter()
             .map(|index| &self.index.database.records()[index])
@@ -556,9 +577,11 @@ impl<'a> NodeCoverage<'a> {
         if self.index.unit_facts.is_empty() {
             return None;
         }
+
         let record_index = self
             .index
             .latest_record_index_for_node(self.node_id, check)?;
+
         Some(LatestVerdict::of(
             self.index.database.records(),
             record_index,
@@ -573,12 +596,14 @@ impl<'a> NodeCoverage<'a> {
         if self.index.unit_facts.is_empty() {
             return None;
         }
+
         let records = self.index.database.records();
         let record_index = effective_record_index(
             records,
             self.enclosing_units()
                 .map(|ancestor_id| self.index.latest_record_index_for_node(ancestor_id, check)),
         )?;
+
         Some(&records[record_index].verdict)
     }
 
@@ -597,6 +622,7 @@ impl<'a> NodeCoverage<'a> {
 
     pub fn effective_distinct_identity_count(&self, check: &ReviewCheck) -> usize {
         let mut identities = HashSet::new();
+
         for ancestor_id in self.enclosing_units() {
             let Some(facts) = self
                 .index
@@ -605,11 +631,14 @@ impl<'a> NodeCoverage<'a> {
             else {
                 continue;
             };
+
             let Some(check_identities) = facts.direct_identities_by_check.get(check) else {
                 continue;
             };
+
             identities.extend(check_identities.iter().cloned());
         }
+
         identities.len()
     }
 
@@ -699,6 +728,7 @@ impl<'a> BlockCoverage<'a> {
 
     pub fn effective_records(&self) -> Vec<&'a Record> {
         let mut record_indices = self.direct_record_indices.clone();
+
         for ancestor_id in self.enclosing_units(self.resolved_node_id.or(self.container_node_id)) {
             record_indices
                 .extend_from_slice(self.index.direct_record_indices_for_node(ancestor_id));
@@ -717,6 +747,7 @@ impl<'a> BlockCoverage<'a> {
     /// The block's own latest verdict for `check` and when it was recorded.
     pub fn direct_latest_for(&self, check: &ReviewCheck) -> Option<LatestVerdict<'a>> {
         let record_index = self.direct_latest_record_index(check)?;
+
         Some(LatestVerdict::of(
             self.index.database.records(),
             record_index,
@@ -732,16 +763,19 @@ impl<'a> BlockCoverage<'a> {
             records,
             std::iter::once(self.direct_latest_record_index(check)).chain(enclosing),
         )?;
+
         Some(&records[record_index].verdict)
     }
 
-    /// The units enclosing the block from `node_id` outward that review the block's change.
+    /// The units enclosing the block from `node_id` outward that review the
+    /// block's change.
     fn enclosing_units(
         &self,
         node_id: Option<TreeNodeId>,
     ) -> impl Iterator<Item = TreeNodeId> + 'a {
         let index = self.index;
         let change = self.change;
+
         node_id
             .into_iter()
             .flat_map(move |node_id| index.enclosing_units(node_id, change))
@@ -839,9 +873,11 @@ impl<'a> SubtreeCoverage<'a> {
 
         while let Some(node_id) = stack.pop() {
             let node = self.index.tree.node(node_id);
+
             for child_id in node.children.iter().rev() {
                 stack.push(*child_id);
             }
+
             if matches!(node.kind, TreeNodeKind::Block) {
                 descendants.push(node_id);
             }
@@ -904,8 +940,8 @@ impl CoverageFacts {
     }
 }
 
-/// Block lookup keys lead with the reviewed change, so a record only ever finds units of the
-/// change it reviews.
+/// Block lookup keys lead with the reviewed change, so a record only ever finds
+/// units of the change it reviews.
 type BlockExactKey = (ReviewedBlockChange, RepoPath, crate::store::TreeHash, u32);
 type BlockPathHashKey = (ReviewedBlockChange, RepoPath, crate::store::TreeHash);
 type BlockHashKey = (ReviewedBlockChange, crate::store::TreeHash);
@@ -927,10 +963,12 @@ impl<'a> ReferencedTargets<'a> {
             file_hashes: HashSet::new(),
             tree_hashes: HashSet::new(),
         };
+
         for record in records {
             match &record.target {
                 ReviewTargetRef::Block { hash } => {
                     referenced.block_hashes.insert(hash);
+
                     match &record.path_hint {
                         Some(path) => {
                             referenced.block_paths.insert(path);
@@ -949,6 +987,7 @@ impl<'a> ReferencedTargets<'a> {
                 ReviewTargetRef::Declaration { .. } => {}
             }
         }
+
         referenced
     }
 
@@ -981,12 +1020,14 @@ impl<'a> CoverageLookups<'a> {
             match node.kind {
                 TreeNodeKind::Block => {
                     // Keep node-vector order: equal containing spans select the
-                    // first inserted node, which need not be first in a traversal.
+                    // first inserted node, which need not be first in a
+                    // traversal.
                     lookups
                         .block_nodes_by_path
                         .entry(&node.path)
                         .or_default()
                         .push(node);
+
                     if referenced.block_hashes.contains(&node.hash)
                         && referenced.may_match_block_in_path(&node.path)
                     {
@@ -1023,20 +1064,25 @@ impl<'a> CoverageLookups<'a> {
                 if !referenced.may_match_block_in_path(&node.path) {
                     continue;
                 }
+
                 let Some(block) = node.block.as_ref() else {
                     continue;
                 };
+
                 let Some(language) = node.language else {
                     continue;
                 };
+
                 let Some(units) = sub_splitter::review_unit_spans(block, language) else {
                     continue;
                 };
+
                 for unit in &units {
                     if referenced.block_hashes.contains(&unit.hash) {
                         lookups.register_generated_span(&node.path, unit, node.change);
                     }
                 }
+
                 lookups.review_units.insert(node.id, units);
             }
         }
@@ -1053,6 +1099,7 @@ impl<'a> CoverageLookups<'a> {
                 path: node.path.clone(),
                 hash: node.hash.clone(),
             });
+
         unit_id
     }
 
@@ -1060,6 +1107,7 @@ impl<'a> CoverageLookups<'a> {
         let Some(block) = node.block.as_ref() else {
             return;
         };
+
         self.register_block_span_candidate(
             &node.path,
             &block.hash,
@@ -1138,17 +1186,21 @@ impl<'a> CoverageLookups<'a> {
             .filter_map(|node| Some((node.block.clone()?, node.language?)))
             .filter(|(block, _)| block_contains_line(block, line))
             .collect::<Vec<_>>();
+
         while let Some((block, language)) = pending.pop() {
             if !expanded_blocks.insert(CoverageBlockLocator::new(path, &block, change)) {
                 continue;
             }
+
             let Ok(split) = sub_splitter::child_navigation_split(&block, language) else {
                 continue;
             };
+
             for child in split.blocks {
                 if referenced.block_hashes.contains(&child.hash) {
                     self.register_generated_block(path, &child, change);
                 }
+
                 if block_contains_line(&child, line) {
                     pending.push((child, language));
                 }
@@ -1174,6 +1226,7 @@ impl<'a> CoverageLookups<'a> {
             byte_span: ByteSpan::new(start_byte, end_byte),
             change,
         };
+
         if self.block_units.contains_key(&locator) {
             return;
         }
@@ -1202,6 +1255,7 @@ impl<'a> CoverageLookups<'a> {
                 unit_id.clone(),
             );
         }
+
         push_lookup(
             &mut self.block_by_path_hash,
             (change, path.clone(), hash.clone()),
@@ -1254,6 +1308,7 @@ impl<'a> CoverageLookups<'a> {
                     .cloned()
                     .unwrap_or_default(),
             );
+
             match candidates.as_slice() {
                 [unit_id] => {
                     return Ok(RecordBinding {
@@ -1276,6 +1331,7 @@ impl<'a> CoverageLookups<'a> {
                 .cloned()
                 .unwrap_or_default(),
         );
+
         match candidates.as_slice() {
             [unit_id] => Ok(RecordBinding {
                 unit_id: unit_id.clone(),
@@ -1298,6 +1354,7 @@ impl<'a> CoverageLookups<'a> {
         let (Some(path_hint), Some(line_hint)) = (&record.path_hint, record.line_hint) else {
             return None;
         };
+
         let candidates = unique_unit_candidates(
             self.block_exact
                 .get(&(
@@ -1309,6 +1366,7 @@ impl<'a> CoverageLookups<'a> {
                 .cloned()
                 .unwrap_or_default(),
         );
+
         match candidates.as_slice() {
             [] => None,
             [unit_id] => Some(Ok(RecordBinding {
@@ -1333,6 +1391,7 @@ impl<'a> CoverageLookups<'a> {
                     .cloned()
                     .unwrap_or_default(),
             );
+
             match candidates.as_slice() {
                 [unit_id] => {
                     return Ok(RecordBinding {
@@ -1350,6 +1409,7 @@ impl<'a> CoverageLookups<'a> {
         }
 
         let candidates = unique_unit_candidates(by_hash.get(hash).cloned().unwrap_or_default());
+
         match candidates.as_slice() {
             [unit_id] => Ok(RecordBinding {
                 unit_id: unit_id.clone(),
@@ -1389,6 +1449,7 @@ impl<'a> CoverageLookups<'a> {
                     })
             })
             .collect();
+
         CoverageDiagnostic::AmbiguousRecord {
             record_id,
             candidates,
@@ -1408,6 +1469,7 @@ fn sort_record_indices(mut record_indices: Vec<usize>, records: &[Record]) -> Ve
         let record = &records[*record_index];
         (record.timestamp, *record_index)
     });
+
     record_indices
 }
 
@@ -1419,6 +1481,7 @@ fn unique_sorted_record_indices(record_indices: Vec<usize>, records: &[Record]) 
 
 fn unique_unit_candidates(unit_ids: Vec<CoverageUnitId>) -> Vec<CoverageUnitId> {
     let mut seen = HashSet::new();
+
     unit_ids
         .into_iter()
         .filter(|unit_id| seen.insert(unit_id.clone()))
@@ -1527,6 +1590,7 @@ fn distinct_identity_count_matching<'a>(
     verdict_requirement: VerdictRequirement,
 ) -> usize {
     let mut latest_by_identity = HashMap::new();
+
     for (position, record) in records.enumerate() {
         if &record.check != check {
             continue;
@@ -1583,6 +1647,7 @@ mod tests {
         let end_byte = start_byte
             .checked_add(content.len())
             .unwrap_or_else(|| panic!("test block byte end overflow"));
+
         Block::new(
             content,
             kind,
@@ -1620,6 +1685,7 @@ mod tests {
             block.clone(),
             Language::Rust,
         );
+
         (builder.finalize(), block)
     }
 
@@ -1655,6 +1721,7 @@ mod tests {
         let path = RepoPath::new("src/lib.rs").unwrap();
 
         assert_eq!(coverage.diagnostics(), &[]);
+
         for child in &children {
             assert_eq!(
                 coverage
@@ -1664,6 +1731,7 @@ mod tests {
                 "child {child:?}"
             );
         }
+
         assert!(coverage.has_block_records_within(&path, &function, ReviewedBlockChange::Content));
     }
 
@@ -1676,6 +1744,7 @@ mod tests {
         let units = sub_splitter::child_navigation_split(&impl_block, Language::Rust)
             .unwrap()
             .blocks;
+
         let [method] = units
             .iter()
             .filter(|unit| unit.kind == BlockKind::Method)
@@ -1683,6 +1752,7 @@ mod tests {
         else {
             panic!("expected one method child: {units:?}");
         };
+
         let grandchildren = sub_splitter::child_navigation_split(method, Language::Rust)
             .unwrap()
             .blocks;
@@ -1695,6 +1765,7 @@ mod tests {
         let path = RepoPath::new("src/lib.rs").unwrap();
 
         assert_eq!(coverage.diagnostics(), &[]);
+
         for grandchild in &grandchildren {
             assert_eq!(
                 coverage
@@ -1704,6 +1775,7 @@ mod tests {
                 "grandchild {grandchild:?}"
             );
         }
+
         assert!(coverage.has_block_records_within(&path, method, ReviewedBlockChange::Content));
         assert!(!coverage.has_block_records_within(
             &path,
@@ -1726,6 +1798,7 @@ mod tests {
         let mut start_line = 0;
         let mut start_byte = 0;
         let mut blocks = Vec::new();
+
         for (index, source) in sources.iter().enumerate() {
             let end_line = start_line + source.lines().count();
             let block = test_block_at(
@@ -1746,6 +1819,7 @@ mod tests {
             );
             blocks.push(block);
         }
+
         (builder.finalize(), blocks)
     }
 
@@ -1757,9 +1831,11 @@ mod tests {
         let long = format!("fn long() -> Result<()> {{\n{steps}\n    Ok(())\n}}\n");
         let short = "fn short() -> Result<()> {\n    let a = 1;\n    let b = 2;\n\n    Ok(())\n}\n";
         let (tree, blocks) = sequential_function_tree(&[&long, short]);
+
         let [long_block, short_block] = &blocks[..] else {
             panic!("expected two functions");
         };
+
         let long_units = sub_splitter::split_result(long_block, Language::Rust)
             .unwrap()
             .blocks;
@@ -1780,6 +1856,7 @@ mod tests {
         let path = RepoPath::new("src/lib.rs").unwrap();
 
         assert_eq!(coverage.diagnostics(), &[]);
+
         for child in &children {
             assert_eq!(
                 coverage
@@ -1789,6 +1866,7 @@ mod tests {
                 "child {child:?}"
             );
         }
+
         assert_eq!(
             coverage
                 .block(&path, shared_unit)
@@ -1844,8 +1922,9 @@ mod tests {
         }
     }
 
-    /// A diff tree of `src/lib.rs` where `impl Worker` changed and lost `fn stop`, and
-    /// `impl Gone` was deleted with its `fn gone`: `[worker, start, stop, gone_impl, gone_fn]`.
+    /// A diff tree of `src/lib.rs` where `impl Worker` changed and lost `fn
+    /// stop`, and `impl Gone` was deleted with its `fn gone`: `[worker, start,
+    /// stop, gone_impl, gone_fn]`.
     fn build_deletion_tree() -> (Tree, [TreeNodeId; 5]) {
         let mut builder = TreeBuilder::new();
         let root = builder.root();
@@ -1907,6 +1986,7 @@ mod tests {
             11,
             ReviewedBlockChange::Deleted,
         );
+
         (
             builder.finalize(),
             [worker, start, stop, gone_impl, gone_fn],
@@ -1915,6 +1995,7 @@ mod tests {
 
     fn approval_of(tree: &Tree, node_id: TreeNodeId, id: &str) -> Record {
         let block = tree.node(node_id).block.as_ref().unwrap();
+
         approved_block_record(
             id,
             block.hash.clone(),
@@ -1951,7 +2032,8 @@ mod tests {
     fn content_approvals_never_cover_deleted_blocks() {
         let (tree, [worker, start, stop, gone_impl, gone_fn]) = build_deletion_tree();
         let file_id = tree.find_by_path("src/lib.rs").unwrap();
-        // Approvals of every block's content, of the file, and of the changed container.
+        // Approvals of every block's content, of the file, and of the changed
+        // container.
         let mut records = [worker, start, stop, gone_impl, gone_fn]
             .into_iter()
             .enumerate()
@@ -1973,6 +2055,7 @@ mod tests {
                 Some(Verdict::Approved)
             );
         }
+
         for node_id in [stop, gone_impl, gone_fn] {
             assert_eq!(
                 effective_verdict(&coverage, &tree, node_id),
@@ -1991,6 +2074,7 @@ mod tests {
             record.block_deletion = Some(crate::store::BlockDeletion {
                 head_revision: CommitId::new("fedcba9876543210").unwrap(),
             });
+
             record
         };
         let database = ReviewDatabase::from_records(vec![
@@ -2006,9 +2090,11 @@ mod tests {
                 Some(Verdict::Approved)
             );
         }
+
         for node_id in [worker, start, stop] {
             assert_eq!(effective_verdict(&coverage, &tree, node_id), None);
         }
+
         assert_eq!(
             coverage.diagnostics(),
             [CoverageDiagnostic::UnresolvedRecord {
@@ -2128,6 +2214,7 @@ mod tests {
     #[test]
     fn scoped_approvals_do_not_rebind_when_original_path_is_outside_review() {
         let (tree, file_id, function_id, _, _) = build_function_tree();
+
         for target in [
             ReviewTargetRef::Block {
                 hash: tree.node(function_id).hash.clone(),
@@ -2309,9 +2396,11 @@ mod tests {
     #[test]
     fn generated_review_unit_binding_keeps_same_line_byte_distinct_candidates() {
         let mut source = String::from("Twin. Twin. Tail.\n");
+
         for line in 0..50 {
             source.push_str(&format!("Tail {line}.\n"));
         }
+
         let parent = Block::from_file_range(
             &source,
             BlockKind::Paragraph,
@@ -2415,6 +2504,7 @@ mod tests {
                 .collect::<Vec<_>>();
             assert_eq!(byte_spans, vec![twins[0].byte_span(), twins[1].byte_span()]);
         }
+
         for twin in &twins {
             let block_coverage = coverage.block(&path, twin);
             assert!(block_coverage.direct_records().is_empty());
@@ -2646,6 +2736,7 @@ mod tests {
                 "empty generated block at byte {offset}"
             );
         }
+
         assert_eq!(
             coverage
                 .block(&RepoPath::new("missing.rs").unwrap(), &empty)

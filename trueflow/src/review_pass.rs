@@ -34,7 +34,8 @@ pub enum ReviewPass {
     /// Every pending block, in canonical review order.
     #[default]
     Full,
-    /// A reading-budgeted subset chosen by the AI review plan or explicit heuristics.
+    /// A reading-budgeted subset chosen by the AI review plan or explicit
+    /// heuristics.
     Focused,
 }
 
@@ -49,7 +50,8 @@ pub const SECONDS_PER_LINE: usize = 2;
 const CONTEXT_LINES: usize = 3;
 /// Longest quoted source line in a signal explanation.
 const SIGNAL_QUOTE_CHARS: usize = 60;
-/// Lines inspected for a public declaration (attributes and doc lines precede it).
+/// Lines inspected for a public declaration (attributes and doc lines precede
+/// it).
 const SIGNATURE_LINES: usize = 4;
 /// Ranking charges every card at least this long: switching to a card and
 /// reading its context costs time even when the block is one line, so a pass
@@ -71,7 +73,8 @@ pub fn format_reading_estimate(seconds: usize) -> String {
 }
 
 /// Coarse source class. A heuristic pass draws only from the most consequential
-/// non-empty class, so code is never padded with tests, prose, or generated churn.
+/// non-empty class, so code is never padded with tests, prose, or generated
+/// churn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum CandidateClass {
     Code,
@@ -137,6 +140,7 @@ impl<'a> PassScope<'a> {
     /// they stay pending for a full review.
     pub fn candidates(self) -> Vec<PassCandidate<'a, TreeNodeId>> {
         let canonical = ReviewOrder::from_tree(self.tree, self.pending);
+
         canonical
             .iter_node_ids()
             .filter(|node_id| !self.commented.contains(node_id))
@@ -144,6 +148,7 @@ impl<'a> PassScope<'a> {
             .filter_map(|node_id| {
                 let node = self.tree.node(node_id);
                 let (block, change) = self.block_and_change(node_id)?;
+
                 Some(PassCandidate {
                     id: node_id,
                     kind: block.kind,
@@ -178,18 +183,22 @@ impl<'a> PassScope<'a> {
                 base: &base.content,
             },
         };
+
         Some((block, change))
     }
 
     /// Whether approving `node_id` would also cover another pending block.
     pub fn has_pending_descendant(self, node_id: TreeNodeId) -> bool {
         let mut stack = self.tree.node(node_id).children.clone();
+
         while let Some(child) = stack.pop() {
             if self.pending.contains(&child) {
                 return true;
             }
+
             stack.extend_from_slice(&self.tree.node(child).children);
         }
+
         false
     }
 }
@@ -235,7 +244,8 @@ impl PassSignal {
         }
     }
 
-    /// Compact label for one-line summaries; `Display` adds the quoted source line.
+    /// Compact label for one-line summaries; `Display` adds the quoted source
+    /// line.
     pub fn label(&self) -> String {
         match self {
             Self::DataShape => "data shape".to_string(),
@@ -321,9 +331,9 @@ pub struct AiPick<Id> {
 }
 
 /// Ranks the most consequential non-empty class by review value per minute:
-/// explicit signal weight per estimated reading second, so short data shapes and
-/// interfaces outrank a long body with a similar score. Blocks without signals
-/// only fill the remaining budget, in canonical order.
+/// explicit signal weight per estimated reading second, so short data shapes
+/// and interfaces outrank a long body with a similar score. Blocks without
+/// signals only fill the remaining budget, in canonical order.
 pub fn heuristic_pass<Id: Copy>(
     candidates: &[PassCandidate<'_, Id>],
     budget: ReviewDuration,
@@ -335,6 +345,7 @@ pub fn heuristic_pass<Id: Copy>(
             cards: Vec::new(),
         };
     };
+
     let mut ranked = candidates
         .iter()
         .enumerate()
@@ -351,6 +362,7 @@ pub fn heuristic_pass<Id: Copy>(
                 score,
                 canonical_index: index,
             };
+
             (
                 rank,
                 PassCard {
@@ -363,6 +375,7 @@ pub fn heuristic_pass<Id: Copy>(
         .collect::<Vec<_>>();
     ranked.sort_unstable_by_key(|(rank, _)| *rank);
     let cards = fit_budget(ranked.into_iter().map(|(_, card)| card), budget);
+
     PassPlan {
         source: PassSource::Heuristic,
         budget,
@@ -415,6 +428,7 @@ pub fn ai_pass<Id: Copy + Eq + Hash>(
     let mut seen = HashSet::with_capacity(picks.len());
     let ordered = picks.into_iter().filter_map(|pick| {
         let candidate = by_id.get(&pick.id)?;
+
         seen.insert(pick.id).then(|| PassCard {
             id: pick.id,
             estimated_seconds: reading_seconds(
@@ -427,6 +441,7 @@ pub fn ai_pass<Id: Copy + Eq + Hash>(
         })
     });
     let cards = fit_budget(ordered, budget);
+
     PassPlan {
         source: PassSource::AiPlan,
         budget,
@@ -444,10 +459,12 @@ fn fit_budget<Id>(
     let mut cards = Vec::new();
     let mut top = None;
     let mut remaining = budget.seconds();
+
     for card in ranked {
         if card.estimated_seconds <= remaining {
             remaining -= card.estimated_seconds;
             cards.push(card);
+
             if remaining < reading_seconds(1) {
                 break;
             }
@@ -455,9 +472,11 @@ fn fit_budget<Id>(
             top = Some(card);
         }
     }
+
     if cards.is_empty() {
         cards.extend(top);
     }
+
     cards
 }
 
@@ -470,6 +489,7 @@ struct ReadingLines {
 
 fn reading_lines(content: &str, change: CandidateChange<'_>) -> ReadingLines {
     let whole = content.lines().count().max(1);
+
     match change {
         CandidateChange::Unchanged => ReadingLines {
             read: whole,
@@ -496,6 +516,7 @@ fn reading_lines(content: &str, change: CandidateChange<'_>) -> ReadingLines {
                 .count();
             let changed = (base.len() - prefix - suffix) + (head.len() - prefix - suffix);
             let context = prefix.min(CONTEXT_LINES) + suffix.min(CONTEXT_LINES);
+
             ReadingLines {
                 read: (changed + context).max(1),
                 changed: Some(changed),
@@ -507,6 +528,7 @@ fn reading_lines(content: &str, change: CandidateChange<'_>) -> ReadingLines {
 /// Every returned signal has a positive weight.
 fn signals(candidate: &PassCandidate<'_, impl Copy>, changed: Option<usize>) -> Vec<PassSignal> {
     let mut signals = Vec::new();
+
     if matches!(
         candidate.kind,
         BlockKind::Struct
@@ -517,6 +539,7 @@ fn signals(candidate: &PassCandidate<'_, impl Copy>, changed: Option<usize>) -> 
     ) {
         signals.push(PassSignal::DataShape);
     }
+
     if candidate
         .content
         .lines()
@@ -526,6 +549,7 @@ fn signals(candidate: &PassCandidate<'_, impl Copy>, changed: Option<usize>) -> 
     {
         signals.push(PassSignal::PublicInterface);
     }
+
     let quoted = |kind| {
         candidate
             .content
@@ -533,15 +557,19 @@ fn signals(candidate: &PassCandidate<'_, impl Copy>, changed: Option<usize>) -> 
             .find(|line| lexical_signal(kind, line))
             .map(|line| quote(line.trim()))
     };
+
     if let Some(line) = quoted(EvidenceKind::TrustBoundary) {
         signals.push(PassSignal::TrustBoundary(line));
     }
+
     if let Some(line) = quoted(EvidenceKind::Write) {
         signals.push(PassSignal::Writes(line));
     }
+
     if let Some(line) = quoted(EvidenceKind::Concurrency) {
         signals.push(PassSignal::Concurrency(line));
     }
+
     signals.extend(candidate.complexity.map(PassSignal::Complexity));
     signals.extend(changed.map(PassSignal::ChangedLines));
     signals.retain(|signal| signal.weight() > 0);

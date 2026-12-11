@@ -12,6 +12,7 @@ fn mark(repo: &TestRepo, hash: &str) -> Result<()> {
         "approved",
         "--quiet",
     ])?;
+
     Ok(())
 }
 
@@ -41,9 +42,11 @@ fn mark_at_path(repo: &TestRepo, hash: &str, line: Option<u64>) -> Result<()> {
         "README.md",
     ];
     let line = line.map(|line| line.to_string());
+
     if let Some(line) = &line {
         args.extend(["--line", line]);
     }
+
     args.push("--quiet");
     repo.run(&args)?;
     Ok(())
@@ -56,6 +59,7 @@ fn generated_review_unit_fixture(name: &str) -> Result<GeneratedReviewUnitFixtur
 
     const DUPLICATE_SENTENCE: &str = "Duplicate generated review unit.\n";
     let mut source = String::new();
+
     for line in 0..55 {
         if matches!(line, 7 | 47) {
             source.push_str(DUPLICATE_SENTENCE);
@@ -63,6 +67,7 @@ fn generated_review_unit_fixture(name: &str) -> Result<GeneratedReviewUnitFixtur
             source.push_str(&format!("Unique generated review sentence {line}.\n"));
         }
     }
+
     repo.write("README.md", &source)?;
 
     let scan_output = repo.run(&["scan", "--json"])?;
@@ -157,6 +162,7 @@ fn inspect_split_coverage(repo: &TestRepo, parent_hash: &str) -> Result<Vec<Valu
         "--split",
         "--coverage",
     ])?;
+
     json_array(&output)
 }
 
@@ -167,6 +173,7 @@ fn coverage_for_block<'a>(inspected: &'a [Value], block: &Value) -> Result<&'a V
     let end_byte = block["end_byte"]
         .as_u64()
         .context("generated review unit is missing end_byte")?;
+
     inspected
         .iter()
         .find(|entry| {
@@ -242,6 +249,7 @@ fn assert_ambiguous_duplicate_coverage(
             fixture.duplicate_units.len(),
             "ambiguity diagnostic must list every duplicate candidate exactly once"
         );
+
         for location in &fixture.duplicate_units {
             let candidate = candidates
                 .iter()
@@ -253,6 +261,7 @@ fn assert_ambiguous_duplicate_coverage(
                         && candidate["end_byte"] == location["end_byte"]
                 })
                 .context("ambiguity diagnostic is missing a complete duplicate location")?;
+
             for field in ["start_line", "end_line", "start_byte", "end_byte"] {
                 assert_eq!(
                     candidate[field], location[field],
@@ -261,6 +270,7 @@ fn assert_ambiguous_duplicate_coverage(
             }
         }
     }
+
     Ok(())
 }
 
@@ -323,6 +333,7 @@ fn test_markdown_implicit_approval() -> Result<()> {
         if is_gap(sb) {
             continue;
         }
+
         let hash = sb["hash"].as_str().context("sub-block is missing a hash")?;
         mark(&repo, hash)?;
     }
@@ -346,6 +357,7 @@ fn test_hash_only_approval_does_not_cover_duplicate_generated_review_units() -> 
     for hash in &fixture.unique_hashes {
         mark(&fixture.repo, hash)?;
     }
+
     mark(&fixture.repo, &fixture.duplicate_hash)?;
 
     let output = fixture.repo.run(&["review", "--all"])?;

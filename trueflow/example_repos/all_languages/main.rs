@@ -24,9 +24,11 @@ impl Processor for Multiplier {
     fn process(&self, input: &[i32]) -> Vec<i32> {
         let mapper = |value: i32| value * self.factor;
         let mut output = Vec::new();
+
         for value in input {
             output.push(mapper(*value));
         }
+
         output
     }
 }
@@ -34,10 +36,12 @@ impl Processor for Multiplier {
 fn collect_until(limit: i32) -> Vec<i32> {
     let mut values = Vec::new();
     let mut current = 0;
+
     while current < limit {
         values.push(current);
         current += 1;
     }
+
     values
 }
 
@@ -60,8 +64,10 @@ fn main() {
     let values = collect_until(config.threshold);
     let processor = Multiplier::new(2);
     let processed = processor.process(&values);
+
     for attempt in 0..MAX_RETRIES {
         println!("attempt {}", attempt);
     }
+
     println!("{}: {:?}", config.name, processed);
 }

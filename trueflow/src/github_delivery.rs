@@ -147,6 +147,7 @@ impl GitHubDeliveryIntent {
 
         let mut record_ids = HashSet::new();
         let mut child_operation_ids = HashSet::new();
+
         for comment in self.comments() {
             validate_comment(comment)?;
             validate_delivery_record_identity(
@@ -156,6 +157,7 @@ impl GitHubDeliveryIntent {
                 &mut child_operation_ids,
             )?;
         }
+
         for record in self.body_records() {
             validate_delivery_record_identity(
                 &record.record_id,
@@ -169,6 +171,7 @@ impl GitHubDeliveryIntent {
             Self::CreatePendingReview { review_body, .. }
             | Self::CreatePendingReviewWithGeneralFeedback { review_body, .. } => {
                 validate_nonblank("create-pending-review marked review body", review_body)?;
+
                 if child_operation_ids.contains(&parent_operation_id) {
                     bail!(
                         "create-pending-review operation ID {parent_operation_id} must differ from child operation IDs"
@@ -188,6 +191,7 @@ impl GitHubDeliveryIntent {
                     review_url,
                     "append-review-thread",
                 )?;
+
                 if parent_operation_id != comment.operation_id {
                     bail!("append-review-thread operation ID must equal its comment operation ID");
                 }
@@ -206,6 +210,7 @@ impl GitHubDeliveryIntent {
                     "append-review-body",
                 )?;
                 validate_nonblank("append-review-body body", body)?;
+
                 if child_operation_ids.contains(&parent_operation_id) {
                     bail!(
                         "append-review-body operation ID {parent_operation_id} must differ from record operation IDs"
@@ -213,6 +218,7 @@ impl GitHubDeliveryIntent {
                 }
             }
         }
+
         Ok(())
     }
 }
@@ -238,6 +244,7 @@ impl GitHubDeliveryOperation {
         if matches!(self.intent, GitHubDeliveryIntent::AppendReviewThread { .. }) {
             return vec![self.id];
         }
+
         std::iter::once(self.id)
             .chain(
                 self.intent
@@ -300,8 +307,8 @@ pub struct GitHubDeliveryTerminalReview {
     pub reason: GitHubDeliveryTerminalReason,
 }
 
-/// The v2 write-ahead delivery journal.  Active work is retained until a validated
-/// acknowledgement is folded into a pending or terminal receipt.
+/// The v2 write-ahead delivery journal. Active work is retained until a
+/// validated acknowledgement is folded into a pending or terminal receipt.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GitHubDeliveryLedger {
@@ -371,10 +378,12 @@ impl GitHubDeliveryLedger {
             .collect()
     }
 
-    /// Inserts a fully materialized intent. Its `Prepared` status is the only state
-    /// from which an operation can later be cancelled without risking duplicate I/O.
+    /// Inserts a fully materialized intent. Its `Prepared` status is the only
+    /// state from which an operation can later be cancelled without risking
+    /// duplicate I/O.
     pub fn prepare(&mut self, operation: GitHubDeliveryOperation) -> Result<()> {
         self.validate()?;
+
         if operation.status != GitHubDeliveryIntentStatus::Prepared {
             bail!(
                 "only Prepared delivery operations may be inserted; {} is {:?}",
@@ -382,9 +391,11 @@ impl GitHubDeliveryLedger {
                 operation.status
             );
         }
+
         operation.intent.validate(operation.id)?;
 
         let known_operation_ids = self.operation_ids()?;
+
         for operation_id in operation.persistent_operation_ids() {
             if known_operation_ids.contains(&operation_id) {
                 bail!("duplicate delivery operation ID {operation_id}");
@@ -392,12 +403,14 @@ impl GitHubDeliveryLedger {
         }
 
         let reserved_records = self.record_keys();
+
         for comment in operation.intent.comments() {
             let key = (
                 operation.intent.pr().clone(),
                 operation.intent.head_sha().clone(),
                 comment.record_id.clone(),
             );
+
             if reserved_records.contains(&key) {
                 bail!(
                     "record ID {} is already reserved for this pull request and head",
@@ -405,12 +418,14 @@ impl GitHubDeliveryLedger {
                 );
             }
         }
+
         for record in operation.intent.body_records() {
             let key = (
                 operation.intent.pr().clone(),
                 operation.intent.head_sha().clone(),
                 record.record_id.clone(),
             );
+
             if reserved_records.contains(&key) {
                 bail!(
                     "record ID {} is already reserved for this pull request and head",
@@ -423,8 +438,8 @@ impl GitHubDeliveryLedger {
         Ok(())
     }
 
-    /// Marks a durable operation as possibly dispatched. Callers must persist this
-    /// transition before allowing `gh` to receive any request bytes.
+    /// Marks a durable operation as possibly dispatched. Callers must persist
+    /// this transition before allowing `gh` to receive any request bytes.
     pub fn transition_to_in_flight(
         &mut self,
         operation_id: &GitHubDeliveryOperationId,
@@ -436,12 +451,14 @@ impl GitHubDeliveryLedger {
         else {
             bail!("cannot mark unknown delivery operation {operation_id} in flight");
         };
+
         if operation.status != GitHubDeliveryIntentStatus::Prepared {
             bail!(
                 "cannot mark delivery operation {operation_id} in flight from {:?}",
                 operation.status
             );
         }
+
         operation.status = GitHubDeliveryIntentStatus::InFlight;
         Ok(())
     }
@@ -458,9 +475,11 @@ impl GitHubDeliveryLedger {
         else {
             bail!("cannot cancel unknown delivery operation {operation_id}");
         };
+
         if self.active_operations[index].status != GitHubDeliveryIntentStatus::Prepared {
             bail!("cannot cancel delivery operation {operation_id} after it is in flight");
         }
+
         Ok(self.active_operations.remove(index).intent)
     }
 
@@ -498,6 +517,7 @@ impl GitHubDeliveryLedger {
 
         validate_pending_review_receipt(&receipt)?;
         validate_record_receipts(comments, body_records, &receipt.comments)?;
+
         if self
             .pending_reviews
             .iter()
@@ -530,6 +550,7 @@ impl GitHubDeliveryLedger {
             create_operation_id: Some(*operation_id),
             comments: receipt.comments,
         });
+
         self.validate()
     }
 
@@ -543,6 +564,7 @@ impl GitHubDeliveryLedger {
             .cloned()
             .ok_or_else(|| anyhow!("cannot accept unknown delivery operation {operation_id}"))?;
         ensure_in_flight(&operation)?;
+
         let GitHubDeliveryIntent::AppendReviewThread {
             pr,
             head_sha,
@@ -573,6 +595,7 @@ impl GitHubDeliveryLedger {
                     "append delivery operation {operation_id} has no matching pending review {review_id}"
                 )
             })?;
+
         if self.pending_reviews[pending_index]
             .comments
             .iter()
@@ -605,6 +628,7 @@ impl GitHubDeliveryLedger {
             .cloned()
             .ok_or_else(|| anyhow!("cannot accept unknown delivery operation {operation_id}"))?;
         ensure_in_flight(&operation)?;
+
         let GitHubDeliveryIntent::AppendReviewBody {
             pr,
             head_sha,
@@ -637,6 +661,7 @@ impl GitHubDeliveryLedger {
             .iter()
             .map(|receipt| receipt.operation_id)
             .collect::<HashSet<_>>();
+
         if let Some(duplicate) = receipts
             .iter()
             .find(|receipt| existing_operation_ids.contains(&receipt.operation_id))
@@ -657,6 +682,7 @@ impl GitHubDeliveryLedger {
         self.pending_reviews[pending_index]
             .comments
             .extend(receipts);
+
         self.validate()
     }
 
@@ -675,9 +701,11 @@ impl GitHubDeliveryLedger {
         else {
             bail!("cannot tombstone unknown pending review {review_id} for {pr}");
         };
+
         let review = self.pending_reviews.remove(index);
         self.terminal_reviews
             .push(GitHubDeliveryTerminalReview { review, reason });
+
         self.validate()
     }
 
@@ -693,14 +721,17 @@ impl GitHubDeliveryLedger {
         for operation in &self.active_operations {
             operation.intent.validate(operation.id)?;
         }
+
         for review in &self.pending_reviews {
             validate_pending_review(review)?;
         }
+
         for terminal in &self.terminal_reviews {
             validate_pending_review(&terminal.review)?;
         }
 
         let mut review_keys = HashSet::new();
+
         for review in self.pending_reviews.iter().chain(
             self.terminal_reviews
                 .iter()
@@ -717,6 +748,7 @@ impl GitHubDeliveryLedger {
 
         let _ = self.operation_ids()?;
         let mut records = HashSet::new();
+
         for entry in self.record_entries() {
             if !records.insert((entry.pr.clone(), entry.head_sha.clone(), entry.record_id)) {
                 bail!(
@@ -727,11 +759,13 @@ impl GitHubDeliveryLedger {
                 );
             }
         }
+
         Ok(())
     }
 
     fn operation_ids(&self) -> Result<HashSet<GitHubDeliveryOperationId>> {
         let mut ids = HashSet::new();
+
         for operation in &self.active_operations {
             for operation_id in operation.persistent_operation_ids() {
                 if !ids.insert(operation_id) {
@@ -739,6 +773,7 @@ impl GitHubDeliveryLedger {
                 }
             }
         }
+
         for review in self.pending_reviews.iter().chain(
             self.terminal_reviews
                 .iter()
@@ -749,12 +784,14 @@ impl GitHubDeliveryLedger {
             {
                 bail!("duplicate delivery operation ID {operation_id}");
             }
+
             for comment in &review.comments {
                 if !ids.insert(comment.operation_id) {
                     bail!("duplicate delivery operation ID {}", comment.operation_id);
                 }
             }
         }
+
         Ok(ids)
     }
 
@@ -829,6 +866,7 @@ fn ensure_in_flight(operation: &GitHubDeliveryOperation) -> Result<()> {
             operation.status
         );
     }
+
     Ok(())
 }
 
@@ -839,12 +877,15 @@ fn validate_delivery_record_identity<'a>(
     operation_ids: &mut HashSet<GitHubDeliveryOperationId>,
 ) -> Result<()> {
     validate_nonblank("delivery record ID", record_id)?;
+
     if !record_ids.insert(record_id) {
         bail!("delivery intent contains duplicate record ID {record_id}");
     }
+
     if !operation_ids.insert(operation_id) {
         bail!("delivery intent contains duplicate child operation ID {operation_id}");
     }
+
     Ok(())
 }
 
@@ -857,6 +898,7 @@ fn validate_review_target(
     if review_id == 0 {
         bail!("{intent_label} intent has a zero review database ID");
     }
+
     validate_nonblank(&format!("{intent_label} review node ID"), review_node_id)?;
     validate_nonblank(&format!("{intent_label} review URL"), review_url)
 }
@@ -864,12 +906,14 @@ fn validate_review_target(
 fn validate_comment(comment: &GitHubDeliveryComment) -> Result<()> {
     validate_nonblank("delivery record ID", &comment.record_id)?;
     validate_nonblank("delivery comment body", &comment.comment.body)?;
+
     if comment.comment.start_line.is_some() != comment.comment.start_side.is_some() {
         bail!(
             "delivery comment {} must specify start_line and start_side together",
             comment.record_id
         );
     }
+
     if let Some(start_line) = comment.comment.start_line
         && start_line > comment.comment.line
     {
@@ -878,6 +922,7 @@ fn validate_comment(comment: &GitHubDeliveryComment) -> Result<()> {
             comment.record_id
         );
     }
+
     Ok(())
 }
 
@@ -885,6 +930,7 @@ fn validate_pending_review_receipt(receipt: &GitHubDeliveryPendingReviewReceipt)
     if receipt.review_id == 0 {
         bail!("accepted review receipt has a zero review database ID");
     }
+
     validate_nonblank("accepted review receipt node ID", &receipt.review_node_id)?;
     validate_nonblank("accepted review receipt URL", &receipt.html_url)?;
     Ok(())
@@ -894,18 +940,23 @@ fn validate_pending_review(review: &GitHubDeliveryPendingReview) -> Result<()> {
     if review.review_id == 0 {
         bail!("accepted review receipt has a zero review database ID");
     }
+
     validate_nonblank("accepted review receipt node ID", &review.review_node_id)?;
     validate_nonblank("accepted review receipt URL", &review.html_url)?;
+
     if review.comments.is_empty() {
         bail!(
             "accepted review {} has no comment receipts",
             review.review_id
         );
     }
+
     let mut records = HashSet::new();
     let mut operations = HashSet::new();
+
     for comment in &review.comments {
         validate_comment_receipt(comment)?;
+
         if !records.insert(comment.record_id.as_str()) {
             bail!(
                 "accepted review {} has duplicate record ID {}",
@@ -913,6 +964,7 @@ fn validate_pending_review(review: &GitHubDeliveryPendingReview) -> Result<()> {
                 comment.record_id
             );
         }
+
         if !operations.insert(comment.operation_id) {
             bail!(
                 "accepted review {} has duplicate comment operation ID {}",
@@ -921,6 +973,7 @@ fn validate_pending_review(review: &GitHubDeliveryPendingReview) -> Result<()> {
             );
         }
     }
+
     Ok(())
 }
 
@@ -937,6 +990,7 @@ fn validate_record_receipts(
     actual: &[GitHubDeliveryCommentReceipt],
 ) -> Result<()> {
     let expected_count = expected_comments.len() + expected_body_records.len();
+
     if expected_count != actual.len() {
         bail!(
             "accepted record receipt count {} does not match intent count {}",
@@ -944,6 +998,7 @@ fn validate_record_receipts(
             expected_count
         );
     }
+
     let expected = expected_comments
         .iter()
         .map(|comment| (comment.record_id.as_str(), comment.operation_id))
@@ -954,9 +1009,11 @@ fn validate_record_receipts(
         )
         .collect::<HashSet<_>>();
     let mut actual_ids = HashSet::new();
+
     for receipt in actual {
         validate_comment_receipt(receipt)?;
         let key = (receipt.record_id.as_str(), receipt.operation_id);
+
         if !actual_ids.insert(key) {
             bail!(
                 "accepted receipts duplicate record ID {} and operation ID {}",
@@ -964,6 +1021,7 @@ fn validate_record_receipts(
                 receipt.operation_id
             );
         }
+
         if !expected.contains(&key) {
             bail!(
                 "accepted receipt record ID {} and operation ID {} does not match its intent",
@@ -972,17 +1030,21 @@ fn validate_record_receipts(
             );
         }
     }
+
     Ok(())
 }
 
 fn validate_comment_receipt(receipt: &GitHubDeliveryCommentReceipt) -> Result<()> {
     validate_nonblank("accepted comment receipt record ID", &receipt.record_id)?;
+
     if let Some(thread_node_id) = &receipt.thread_node_id {
         validate_nonblank("accepted comment receipt thread node ID", thread_node_id)?;
     }
+
     if let Some(comment_node_id) = &receipt.comment_node_id {
         validate_nonblank("accepted comment receipt comment node ID", comment_node_id)?;
     }
+
     Ok(())
 }
 
@@ -990,6 +1052,7 @@ fn validate_nonblank(label: &str, value: &str) -> Result<()> {
     if value.trim().is_empty() {
         bail!("{label} must not be blank");
     }
+
     Ok(())
 }
 
@@ -1015,7 +1078,8 @@ impl GitHubDeliveryLedgerStorage {
     }
 }
 
-/// Owns the stable lock-file location and backing storage for one repository's GitHub delivery ledger.
+/// Owns the stable lock-file location and backing storage for one repository's
+/// GitHub delivery ledger.
 #[derive(Debug, Clone)]
 pub struct GitHubDeliveryLedgerStore {
     lock_directory: PathBuf,
@@ -1031,6 +1095,7 @@ impl GitHubDeliveryLedgerStore {
                 lock_directory.join(GITHUB_DELIVERY_LEDGER_FILE),
             ),
         };
+
         Self {
             lock_directory,
             storage,
@@ -1041,20 +1106,22 @@ impl GitHubDeliveryLedgerStore {
         let lock_directory = directory.into();
         let storage =
             GitHubDeliveryLedgerStorage::JsonFile(lock_directory.join(GITHUB_DELIVERY_LEDGER_FILE));
+
         Self {
             lock_directory,
             storage,
         }
     }
 
-    /// Reads the currently persisted ledger snapshot without acquiring the workflow lock.
+    /// Reads the currently persisted ledger snapshot without acquiring the
+    /// workflow lock.
     pub fn read_snapshot(&self) -> Result<GitHubDeliveryLedger> {
         self.storage.load()
     }
 
-    /// Acquires the persistent lock before loading the ledger. The returned session
-    /// intentionally retains the lock while callers reconcile, plan, dispatch, and
-    /// persist state transitions.
+    /// Acquires the persistent lock before loading the ledger. The returned
+    /// session intentionally retains the lock while callers reconcile, plan,
+    /// dispatch, and persist state transitions.
     pub fn lock(&self) -> Result<GitHubDeliveryLedgerSession> {
         fs::create_dir_all(&self.lock_directory).with_context(|| {
             format!(
@@ -1083,6 +1150,7 @@ impl GitHubDeliveryLedgerStore {
         })?;
 
         let ledger = self.storage.load()?;
+
         Ok(GitHubDeliveryLedgerSession {
             ledger,
             storage: self.storage.clone(),
@@ -1091,7 +1159,8 @@ impl GitHubDeliveryLedgerStore {
     }
 }
 
-/// A locked load/mutate/save session. Dropping it releases the separate lock file.
+/// A locked load/mutate/save session. Dropping it releases the separate lock
+/// file.
 #[derive(Debug)]
 pub struct GitHubDeliveryLedgerSession {
     ledger: GitHubDeliveryLedger,
@@ -1108,8 +1177,8 @@ impl GitHubDeliveryLedgerSession {
         &mut self.ledger
     }
 
-    /// Atomically persists the current v2 document without releasing this session's
-    /// lock. On failure, the prior persisted state remains untouched.
+    /// Atomically persists the current v2 document without releasing this
+    /// session's lock. On failure, the prior persisted state remains untouched.
     pub fn save(&self) -> Result<()> {
         self.storage.save(&self.ledger)
     }
@@ -1131,11 +1200,13 @@ pub(crate) fn parse_and_validate_ledger_json(
             "GitHub delivery ledger has no version; delivery cannot continue safely until remote state is resolved"
         )
     })?;
+
     if version != GITHUB_DELIVERY_LEDGER_VERSION {
         bail!(
             "GitHub delivery ledger version {version} is unsupported; expected version {GITHUB_DELIVERY_LEDGER_VERSION}; delivery cannot continue safely until remote state is resolved"
         );
     }
+
     let ledger: GitHubDeliveryLedger = serde_json::from_str(raw)
         .with_context(|| format!("failed to parse GitHub delivery ledger {source_label}"))?;
     ledger.validate()?;
@@ -1154,6 +1225,7 @@ fn load_ledger(path: &Path) -> Result<GitHubDeliveryLedger> {
             });
         }
     };
+
     parse_and_validate_ledger_json(&raw, &path.display().to_string())
 }
 
@@ -1211,9 +1283,9 @@ fn write_ledger_atomically_inner(
         .sync_all()
         .with_context(|| format!("failed to sync {}", temporary_path.display()))?;
 
-    // The hook exists only to make the pre-rename preservation contract testable.
-    // A failure here deliberately leaves both the old document and an ignored,
-    // uniquely named temporary file in place.
+    // The hook exists only to make the pre-rename preservation contract
+    // testable. A failure here deliberately leaves both the old document and an
+    // ignored, uniquely named temporary file in place.
     before_rename()?;
     fs::rename(&temporary_path, path).with_context(|| {
         format!(
@@ -1221,6 +1293,7 @@ fn write_ledger_atomically_inner(
             path.display()
         )
     })?;
+
     sync_parent_directory(parent)
 }
 
@@ -1232,10 +1305,12 @@ fn sync_parent_directory(parent: &Path) -> Result<()> {
             parent.display()
         )
     })?;
+
     match directory.sync_all() {
         Ok(()) => Ok(()),
-        // Some Unix filesystems do not support syncing directory descriptors. The
-        // file itself is already synced; permit this documented platform limitation.
+        // Some Unix filesystems do not support syncing directory descriptors.
+        // The file itself is already synced; permit this documented platform
+        // limitation.
         Err(error) if error.kind() == std::io::ErrorKind::InvalidInput => Ok(()),
         Err(error) => Err(error).with_context(|| {
             format!(
@@ -1311,6 +1386,7 @@ mod tests {
 
     fn create_operation(record_id: impl Into<String>) -> GitHubDeliveryOperation {
         let operation_id = GitHubDeliveryOperationId::new();
+
         GitHubDeliveryOperation::prepared(
             operation_id,
             create_intent(record_id, GitHubDeliveryOperationId::new()),
@@ -1449,6 +1525,7 @@ mod tests {
                 .excluded_record_ids_for_head(&pr(), &head())
                 .contains("record-2")
         );
+
         Ok(())
     }
 
@@ -1515,6 +1592,7 @@ mod tests {
                 .to_string()
                 .contains("duplicate delivery operation ID")
         );
+
         Ok(())
     }
 
@@ -1547,6 +1625,7 @@ mod tests {
                 .excluded_record_ids_for_head(&pr(), &head())
                 .contains("record-1")
         );
+
         Ok(())
     }
 
@@ -1579,6 +1658,7 @@ mod tests {
                 .len(),
             1
         );
+
         Ok(())
     }
 
@@ -1666,6 +1746,7 @@ mod tests {
         let Ok(directory) = std::env::var("TRUEFLOW_GITHUB_DELIVERY_LOCK_CHILD_DIR") else {
             return Ok(());
         };
+
         let attempted = std::env::var("TRUEFLOW_GITHUB_DELIVERY_LOCK_CHILD_ATTEMPTED")?;
         let acquired = std::env::var("TRUEFLOW_GITHUB_DELIVERY_LOCK_CHILD_ACQUIRED")?;
         let mut attempted_file = File::create(attempted)?;
@@ -1681,12 +1762,15 @@ mod tests {
 
     fn wait_for_file(path: &std::path::Path) -> Result<()> {
         let deadline = Instant::now() + Duration::from_secs(5);
+
         while !path.exists() {
             if Instant::now() >= deadline {
                 anyhow::bail!("timed out waiting for {path:?}");
             }
+
             thread::sleep(Duration::from_millis(10));
         }
+
         Ok(())
     }
 }

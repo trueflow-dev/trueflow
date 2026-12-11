@@ -65,12 +65,15 @@ impl DiffHunkLine {
         if let Some(text) = line.strip_prefix(' ') {
             return Some(Self::context(format!("{text}\n")));
         }
+
         if let Some(text) = line.strip_prefix('+') {
             return Some(Self::added(format!("{text}\n")));
         }
+
         if let Some(text) = line.strip_prefix('-') {
             return Some(Self::removed(format!("{text}\n")));
         }
+
         None
     }
 
@@ -124,6 +127,7 @@ impl ChangedPath {
         change: &gix::diff::tree_with_rewrites::ChangeRef<'_>,
     ) -> Result<Self> {
         let location = RepoPath::new(change.location().to_str_lossy().as_ref())?;
+
         if matches!(
             change,
             gix::diff::tree_with_rewrites::ChangeRef::Rewrite { copy: true, .. }
@@ -213,6 +217,7 @@ impl FileDiff {
             | Self::Unavailable { changed_path, .. } => changed_path,
         }
     }
+
     pub(crate) fn hunks(&self) -> &[DiffHunk] {
         match self {
             Self::Text { hunks, .. } => hunks,
@@ -325,6 +330,7 @@ impl DiffChangedLineIndex {
     pub(crate) fn from_hunks(hunks: &[DiffHunk], language: Language) -> Self {
         let mut changed_lines = Vec::new();
         let mut next_change_run = 0;
+
         for hunk in hunks {
             next_change_run =
                 push_indexed_changed_lines_for_hunk(&mut changed_lines, hunk, next_change_run);
@@ -406,6 +412,7 @@ impl DiffChangedLineIndex {
         let end = line_indices[first..].partition_point(|index| {
             line_number(&self.changed_lines[*index].line).is_some_and(|line| line < range.end)
         }) + first;
+
         line_indices[first..end]
             .iter()
             .map(|index| &self.changed_lines[*index])
@@ -445,6 +452,7 @@ pub fn snapshot_from_workdir() -> RepoSnapshot {
         .as_ref()
         .and_then(|repo| repo.head_id().ok())
         .and_then(|id| CommitId::new(id.detach().to_string()).ok());
+
     RepoSnapshot {
         repo_ref_revision,
         repo,
@@ -459,6 +467,7 @@ pub fn resolve_commit_id_in_repo(repo: &gix::Repository, revision: &str) -> Resu
         .object()?
         .peel_to_commit()
         .with_context(|| format!("revision `{revision}` must resolve to a commit"))?;
+
     CommitId::new(commit.id().detach().to_string())
 }
 
@@ -500,6 +509,7 @@ pub fn git_config_from_repo(repo: &gix::Repository) -> GitConfig {
                 .map(|value| value.to_string()),
             GitSigningFormat::NotOpenPgp => None,
         };
+
     GitConfig { email, signing_key }
 }
 
@@ -516,10 +526,12 @@ pub fn dirty_files_from_workdir() -> Result<HashSet<RepoPath>> {
 pub fn dirty_files(repo: &gix::Repository) -> Result<HashSet<RepoPath>> {
     let changed = dirty_changed_paths(repo)?;
     let mut dirty = HashSet::with_capacity(changed.len());
+
     for path in changed {
         dirty.insert(path.location);
         dirty.insert(path.source_location);
     }
+
     Ok(dirty)
 }
 
@@ -529,6 +541,7 @@ pub fn dirty_changed_paths(repo: &gix::Repository) -> Result<HashSet<ChangedPath
         .status(gix::progress::Discard)?
         .untracked_files(UntrackedFiles::Files)
         .into_iter(Vec::new())?;
+
     for entry in iter {
         match entry? {
             gix::status::Item::IndexWorktree(item) => {
@@ -541,6 +554,7 @@ pub fn dirty_changed_paths(repo: &gix::Repository) -> Result<HashSet<ChangedPath
             }
         }
     }
+
     Ok(changed)
 }
 
@@ -548,6 +562,7 @@ fn changed_path_from_index_change(
     change: gix::diff::index::ChangeRef<'_, '_>,
 ) -> Result<ChangedPath> {
     let destination = repo_path(change.location())?;
+
     match change {
         gix::diff::index::ChangeRef::Rewrite {
             source_location,
@@ -586,6 +601,7 @@ impl<'a> BatchBlockStateResolver<'a> {
         let workdir_prefix = repo
             .and_then(|repo| repo.workdir())
             .and_then(path_utils::current_workdir_prefix_for_repo_root);
+
         Self {
             repo,
             workdir_prefix,
@@ -609,9 +625,11 @@ impl<'a> BatchBlockStateResolver<'a> {
         let Some(repo) = self.repo else {
             return BlockStateResult::Unknown;
         };
+
         let Some(path) = path_hint else {
             return BlockStateResult::Unknown;
         };
+
         let candidate_paths =
             path_utils::repo_path_candidates(path, self.workdir_prefix.as_deref(), repo.workdir());
         tracing::debug!(
@@ -624,6 +642,7 @@ impl<'a> BatchBlockStateResolver<'a> {
             let Ok(candidate_path) = RepoPath::new(candidate) else {
                 continue;
             };
+
             if self
                 .head_hashes_for_path(repo, &candidate_path)
                 .is_some_and(|hashes| hashes.contains(fingerprint))
@@ -641,6 +660,7 @@ impl<'a> BatchBlockStateResolver<'a> {
             self.dirty_loaded = true;
             self.dirty_files = dirty_files(repo).ok();
         }
+
         if let Some(dirty) = &self.dirty_files
             && candidate_paths
                 .iter()
@@ -660,6 +680,7 @@ impl<'a> BatchBlockStateResolver<'a> {
             ?candidate_paths,
             "block state resolution fell back to unknown"
         );
+
         BlockStateResult::Unknown
     }
 
@@ -673,15 +694,19 @@ impl<'a> BatchBlockStateResolver<'a> {
                 self.head_tree_loaded = true;
                 self.head_tree = repo.head_tree().ok();
             }
+
             let hashes = self.head_tree.as_ref().and_then(|head_tree| {
                 let entry = head_tree
                     .lookup_entry_by_path(Path::new(path.as_str()))
                     .ok()??;
+
                 if entry.mode().kind() == EntryKind::Tree {
                     return Some(HashSet::new());
                 }
+
                 let blob = entry.object().ok()?.try_into_blob().ok()?;
                 let parsed = analysis::parse_file(path, &blob.data).ok()?;
+
                 Some(
                     parsed
                         .file_state
@@ -693,6 +718,7 @@ impl<'a> BatchBlockStateResolver<'a> {
             });
             self.head_block_hashes.insert(path.clone(), hashes);
         }
+
         self.head_block_hashes.get(path).and_then(Option::as_ref)
     }
 }
@@ -718,9 +744,11 @@ pub fn head_blocks_for_path(repo: &gix::Repository, path: &RepoPath) -> Result<V
     let entry = head_tree
         .lookup_entry_by_path(tree_path)?
         .context("path not found in head tree")?;
+
     if entry.mode().kind() == EntryKind::Tree {
         return Ok(Vec::new());
     }
+
     let blob = entry.object()?.try_into_blob()?;
     Ok(analysis::parse_file(path, &blob.data)?.file_state.blocks)
 }
@@ -780,6 +808,7 @@ pub fn file_states_in_revision(
     files
         .files
         .sort_by(|left, right| left.path.cmp(&right.path));
+
     Ok(files)
 }
 
@@ -800,11 +829,13 @@ pub(crate) fn file_text_for_path_in_revision(
     workdir_prefix: Option<&str>,
 ) -> Result<Option<String>> {
     let tree = tree_for_revision(repo, revision)?;
+
     for candidate in path_utils::tree_path_candidates_for_repo_path(path.as_str(), workdir_prefix) {
         if let Some(text) = file_text_for_path_in_tree(&tree, &candidate)? {
             return Ok(Some(text));
         }
     }
+
     Ok(None)
 }
 
@@ -832,6 +863,7 @@ fn tree_for_revision<'repo>(
         .object()?
         .peel_to_commit()
         .context("revision must resolve to a commit")?;
+
     commit.tree().map_err(Into::into)
 }
 
@@ -848,9 +880,11 @@ fn file_states_for_paths_in_tree(
     ordered_paths.sort();
 
     let mut files = RevisionFiles::default();
+
     for requested_path in ordered_paths {
         let candidates =
             path_utils::tree_path_candidates_for_repo_path(requested_path.as_str(), workdir_prefix);
+
         for candidate in candidates {
             if let Some(blob) = file_state_for_path_in_tree(tree, &candidate, requested_path)? {
                 files.push(blob);
@@ -868,9 +902,11 @@ fn file_state_for_path_in_tree(
     output_path: &RepoPath,
 ) -> Result<Option<RevisionBlob>> {
     let tree_path = Path::new(tree_path_str);
+
     let Some(entry) = tree.lookup_entry_by_path(tree_path)? else {
         return Ok(None);
     };
+
     if entry.mode().kind() == EntryKind::Tree {
         return Ok(None);
     }
@@ -881,17 +917,21 @@ fn file_state_for_path_in_tree(
 
 fn file_text_for_path_in_tree(tree: &gix::Tree<'_>, tree_path_str: &str) -> Result<Option<String>> {
     let tree_path = Path::new(tree_path_str);
+
     let Some(entry) = tree.lookup_entry_by_path(tree_path)? else {
         return Ok(None);
     };
+
     if entry.mode().kind() == EntryKind::Tree {
         return Ok(None);
     }
 
     let blob = entry.object()?.try_into_blob()?;
+
     let Ok(content) = std::str::from_utf8(&blob.data) else {
         return Ok(None);
     };
+
     Ok(Some(content.to_string()))
 }
 
@@ -919,6 +959,7 @@ fn collect_file_states_in_tree(
                     if ignore.matches(&display_path_for_tree_entry(&full_path, workdir_prefix)?) {
                         continue;
                     }
+
                     let child_tree = entry.object()?.try_into_tree()?;
                     pending.push((child_tree, full_path));
                 }
@@ -930,9 +971,11 @@ fn collect_file_states_in_tree(
                     }
 
                     let output_path = display_path_for_tree_entry(&full_path, workdir_prefix)?;
+
                     if ignore.matches(&output_path) {
                         continue;
                     }
+
                     let blob = entry.object()?.try_into_blob()?;
                     files.push(revision_blob(&blob, Path::new(&full_path), output_path)?);
                 }
@@ -955,6 +998,7 @@ fn revision_blob(
     output_path: RepoPath,
 ) -> Result<RevisionBlob> {
     let source_path = RepoPath::new(tree_path.to_string_lossy().as_ref())?;
+
     Ok(match analysis::parse_file(&source_path, &blob.data) {
         Ok(mut parsed) => {
             parsed.file_state.path = output_path;
@@ -1022,6 +1066,7 @@ pub(crate) fn diff_for_file_in_worktree(
         ResourceKind::NewOrDestination,
         &repo.objects,
     )?;
+
     file_diff_from_change(&mut diff_cache, ChangedPath::identity(path.clone()))
 }
 
@@ -1118,22 +1163,28 @@ where
 {
     let mut diff_cache = repo.diff_resource_cache_for_tree_diff()?;
     let changes = repo.diff_tree_to_tree(Some(base_tree), Some(head_tree), None)?;
+
     for change in changes {
         let change_ref = change.to_ref();
+
         if !is_blob_change(&change_ref) {
             continue;
         }
+
         let Ok(changed_path) = ChangedPath::from_change(&change_ref) else {
             continue;
         };
+
         let Some(selected) = select(&changed_path)? else {
             continue;
         };
+
         diff_cache.set_resource_by_change(change_ref, &repo.objects)?;
         let file_diff = file_diff_from_change(&mut diff_cache, changed_path.clone())?;
         diff_cache.clear_resource_cache_keep_allocation();
         visit(changed_path, selected, file_diff)?;
     }
+
     Ok(())
 }
 
@@ -1146,7 +1197,9 @@ fn diffs_for_paths_between_trees(
     if selected_destinations.is_empty() {
         return Ok(SelectedFileDiffs::default());
     }
+
     let mut diff_cache = repo.diff_resource_cache_for_tree_diff()?;
+
     diffs_for_paths_between_trees_with_cache(
         repo,
         base_tree,
@@ -1178,11 +1231,14 @@ fn diffs_for_paths_between_trees_with_cache(
     #[cfg(test)]
     FILE_DIFF_TREE_TRAVERSALS.with(|counter| counter.set(counter.get() + 1));
     let changes = repo.diff_tree_to_tree(Some(base_tree), Some(head_tree), None)?;
+
     for change in changes {
         let change_ref = change.to_ref();
+
         if !is_blob_change(&change_ref) {
             continue;
         }
+
         #[cfg(test)]
         FILE_DIFF_INSPECTED_CHANGES.with(|counter| counter.set(counter.get() + 1));
 
@@ -1191,6 +1247,7 @@ fn diffs_for_paths_between_trees_with_cache(
         else {
             continue;
         };
+
         if selected_diffs.by_destination.contains_key(destination) {
             continue;
         }
@@ -1280,8 +1337,10 @@ fn all_changed_lines_are_nonreviewable(
     indentation: Indentation,
 ) -> bool {
     let mut index = 0;
+
     while index < changed_lines.len() {
         let line = &changed_lines[index].line;
+
         if is_trivial_closing_brace_addition(line) || is_trivial_whitespace_only_change(line) {
             index += 1;
             continue;
@@ -1337,11 +1396,13 @@ fn trivial_formatting_only_replacement_run_for_order(
     };
 
     let mut first_len = 0;
+
     while in_run_with_kind(first_len, first_kind) {
         first_len += 1;
     }
 
     let mut second_len = 0;
+
     while in_run_with_kind(first_len + second_len, second_kind) {
         second_len += 1;
     }
@@ -1351,12 +1412,15 @@ fn trivial_formatting_only_replacement_run_for_order(
     }
 
     let mut saw_nonempty_line = false;
+
     for index in 0..first_len {
         let first_trimmed = indentation.semantic_text(&changed_lines[index].line.text);
         let second_trimmed = indentation.semantic_text(&changed_lines[first_len + index].line.text);
+
         if first_trimmed != second_trimmed {
             return None;
         }
+
         saw_nonempty_line |= !first_trimmed.is_empty();
     }
 
@@ -1369,16 +1433,19 @@ fn is_trivial_closing_brace_addition(line: &DiffLine) -> bool {
     }
 
     let trimmed = line.text.trim();
+
     if trimmed.is_empty() {
         return false;
     }
 
     let mut chars = trimmed.chars().peekable();
     let mut closing_brace_count = 0usize;
+
     while matches!(chars.peek(), Some('}')) {
         chars.next();
         closing_brace_count += 1;
     }
+
     if closing_brace_count == 0 {
         return false;
     }
@@ -1423,6 +1490,7 @@ pub fn main_diff_range(repo: &gix::Repository) -> Result<CommitRange> {
             })?
             .detach()
     };
+
     Ok(CommitRange {
         start: CommitId::new(base.to_string())?,
         end: CommitId::new(head.to_string())?,
@@ -1439,6 +1507,7 @@ pub fn merge_base_in_repo(repo: &gix::Repository, left: &str, right: &str) -> Re
     let base = repo
         .merge_base(resolve(left)?, resolve(right)?)
         .with_context(|| format!("revisions `{left}` and `{right}` have no merge base"))?;
+
     CommitId::new(base.detach().to_string())
 }
 
@@ -1459,6 +1528,7 @@ pub struct RecentCommits {
 pub fn recent_commits_in_repo(repo: &gix::Repository, limit: usize) -> RecentCommits {
     let mut history = FirstParentHistory::from_head(repo);
     let mut commits = Vec::new();
+
     while commits.len() < limit {
         match history.next_commit(repo) {
             Ok(Some(commit)) => commits.push(commit),
@@ -1471,6 +1541,7 @@ pub fn recent_commits_in_repo(repo: &gix::Repository, limit: usize) -> RecentCom
             }
         }
     }
+
     RecentCommits {
         commits,
         unreadable: None,
@@ -1498,6 +1569,7 @@ impl FirstParentHistory {
             Ok(None) => ShallowBoundaries::Loaded(HashSet::new()),
             Err(_) => ShallowBoundaries::Unloaded,
         };
+
         Self {
             next: repo.head_commit().ok().map(|commit| commit.id),
             shallow_boundaries,
@@ -1508,11 +1580,13 @@ impl FirstParentHistory {
         self.next.is_none()
     }
 
-    /// Returns the next older commit, or `None` once the root has been returned.
+    /// Returns the next older commit, or `None` once the root has been
+    /// returned.
     pub fn next_commit(&mut self, repo: &gix::Repository) -> Result<Option<CommitInfo>> {
         let Some(id) = self.next else {
             return Ok(None);
         };
+
         let commit = repo.find_commit(id)?;
         let summary = commit.message().map_or_else(
             |_| "(no message)".to_string(),
@@ -1532,6 +1606,7 @@ impl FirstParentHistory {
             }
             ShallowBoundaries::Unloaded => first_parent_id(repo, &commit)?,
         };
+
         Ok(Some(info))
     }
 }
@@ -1565,9 +1640,11 @@ pub(crate) fn first_parent_id(
     let is_shallow_boundary = repo
         .shallow_commits()?
         .is_some_and(|boundary| boundary.contains(&commit.id));
+
     if is_shallow_boundary {
         return Ok(None);
     }
+
     Ok(commit.parent_ids().next().map(gix::Id::detach))
 }
 
@@ -1612,6 +1689,7 @@ fn file_diff_from_change(
     changed_path: ChangedPath,
 ) -> Result<FileDiff> {
     let prep = diff_cache.prepare_diff()?;
+
     match prep.operation {
         gix::diff::blob::platform::prepare_diff::Operation::SourceOrDestinationIsBinary => {
             Ok(FileDiff::Unavailable {
@@ -1631,7 +1709,8 @@ fn file_diff_from_change(
             let unified = gix::diff::blob::UnifiedDiff::new(
                 &diff,
                 &input,
-                // Bytes, not `String`: a non-UTF-8 side must not fail the review.
+                // Bytes, not `String`: a non-UTF-8 side must not fail the
+                // review.
                 gix::diff::blob::unified_diff::ConsumeBinaryHunk::new(
                     gix::bstr::BString::default(),
                     "\n",
@@ -1641,6 +1720,7 @@ fn file_diff_from_change(
             .consume()?;
             let mut hunks = Vec::new();
             collect_hunks(&mut hunks, &changed_path.location, &unified.to_str_lossy())?;
+
             if hunks.is_empty() {
                 Ok(FileDiff::NoTextChanges { changed_path })
             } else {
@@ -1660,6 +1740,7 @@ pub(crate) fn mainline_commit(repo: &gix::Repository) -> Result<gix::Commit<'_>>
         .or_else(|_| repo.find_reference("refs/remotes/origin/main"))
         .or_else(|_| repo.find_reference("refs/remotes/origin/master"))
         .context("Could not find main, master, origin/main, or origin/master branch")?;
+
     Ok(main_ref.peel_to_commit()?)
 }
 
@@ -1667,6 +1748,7 @@ fn main_and_head_trees<'repo>(
     repo: &'repo gix::Repository,
 ) -> Result<(gix::Tree<'repo>, gix::Tree<'repo>)> {
     let range = main_diff_range(repo)?;
+
     Ok((
         tree_for_revision(repo, range.start.as_str())?,
         tree_for_revision(repo, range.end.as_str())?,
@@ -1680,13 +1762,17 @@ fn collect_changed_paths(
 ) -> Result<HashSet<ChangedPath>> {
     let changes = repo.diff_tree_to_tree(base_tree, head_tree, None)?;
     let mut paths = HashSet::new();
+
     for change in changes {
         let change_ref = change.to_ref();
+
         if change_ref.location().is_empty() || !is_blob_change(&change_ref) {
             continue;
         }
+
         paths.insert(ChangedPath::from_change(&change_ref)?);
     }
+
     Ok(paths)
 }
 
@@ -1704,11 +1790,13 @@ fn is_blob_change(change: &gix::diff::tree_with_rewrites::ChangeRef<'_>) -> bool
 
 fn collect_hunks(hunks: &mut Vec<DiffHunk>, path: &RepoPath, unified: &str) -> Result<()> {
     let mut current: Option<DiffHunk> = None;
+
     for line in unified.lines() {
         if let Some(header) = parse_hunk_header(line) {
             if let Some(hunk) = current.take() {
                 hunks.push(hunk);
             }
+
             current = Some(DiffHunk {
                 file_path: path.clone(),
                 old_start: header.before_start,
@@ -1717,23 +1805,28 @@ fn collect_hunks(hunks: &mut Vec<DiffHunk>, path: &RepoPath, unified: &str) -> R
             });
             continue;
         }
+
         if line == r"\ No newline at end of file" {
             if let Some(previous_line) = current.as_mut().and_then(|hunk| hunk.lines.last_mut())
                 && previous_line.text.ends_with('\n')
             {
                 previous_line.text.pop();
             }
+
             continue;
         }
+
         if let Some(hunk) = &mut current
             && let Some(line) = DiffHunkLine::from_unified_line(line)
         {
             hunk.lines.push(line);
         }
     }
+
     if let Some(hunk) = current {
         hunks.push(hunk);
     }
+
     Ok(())
 }
 
@@ -1742,6 +1835,7 @@ fn parse_hunk_header(line: &str) -> Option<HunkHeader> {
     let (before, rest) = line.split_once(' ')?;
     let rest = rest.strip_prefix('+')?;
     let (after, _) = rest.split_once(" @@")?;
+
     Some(HunkHeader {
         before_start: parse_hunk_start(before)?,
         after_start: parse_hunk_start(after)?,
@@ -1769,6 +1863,7 @@ mod tests {
 
     fn unified(line: &str) -> DiffHunkLine {
         let line = line.trim_end_matches('\n');
+
         DiffHunkLine::from_unified_line(line)
             .unwrap_or_else(|| panic!("expected valid unified diff line: {line:?}"))
     }
@@ -1777,6 +1872,7 @@ mod tests {
     /// byte per preceding line, keeping byte and line coordinates coherent.
     fn line_only_block(start_line: usize, end_line: usize) -> Block {
         let content = "\n".repeat(end_line - start_line);
+
         Block::new(
             content,
             BlockKind::Code,
@@ -2596,6 +2692,7 @@ mod tests {
         use crate::test_git::{run_git, temp_git_repo};
 
         let source = temp_git_repo(name);
+
         for body in ["one", "two", "three"] {
             std::fs::write(
                 source.join("lib.rs"),
@@ -2605,6 +2702,7 @@ mod tests {
             run_git(&source, &["add", "."]);
             run_git(&source, &["commit", "-q", "-m", body]);
         }
+
         source
     }
 

@@ -55,21 +55,25 @@ pub fn build_sentence_starts(tokens: &[Token]) -> Vec<usize> {
         .filter(|token| token.is_word)
         .map(|token| token.text.as_str())
         .collect();
+
     if words.is_empty() {
         return Vec::new();
     }
 
     let mut starts = vec![0];
+
     for (idx, word) in words.iter().enumerate() {
         if idx + 1 < words.len() && ends_sentence(word) {
             starts.push(idx + 1);
         }
     }
+
     starts
 }
 
 fn ends_sentence(word: &str) -> bool {
     let trimmed = word.trim_end_matches(['"', '\'', ')', ']', '}']);
+
     trimmed
         .chars()
         .last()
@@ -83,6 +87,7 @@ pub fn build_phrases(tokens: &[Token], chunk_words: u8) -> Vec<Phrase> {
         .iter()
         .filter(|token| token.is_word)
         .collect::<Vec<_>>();
+
     for (chunk_index, chunk) in words.chunks(chunk_words).enumerate() {
         let start = chunk_index * chunk_words;
         let end = start + chunk.len();
@@ -99,6 +104,7 @@ pub fn build_phrases(tokens: &[Token], chunk_words: u8) -> Vec<Phrase> {
             anchor_char_index,
         });
     }
+
     phrases
 }
 
@@ -106,6 +112,7 @@ pub fn new_model(text: &str, wpm: u16, chunk_words: u8) -> SpeedReadModel {
     let tokens = tokenize_prose(text);
     let phrases = build_phrases(&tokens, chunk_words);
     let sentence_starts = build_sentence_starts(&tokens);
+
     SpeedReadModel {
         tokens,
         phrases,
@@ -120,6 +127,7 @@ pub fn step_next(model: &mut SpeedReadModel, loop_playback: bool) {
     if model.phrases.is_empty() {
         return;
     }
+
     if model.cursor + 1 < model.phrases.len() {
         model.cursor += 1;
     } else if loop_playback {
@@ -135,14 +143,18 @@ pub fn step_next_sentence(model: &mut SpeedReadModel, loop_playback: bool) -> bo
     if model.phrases.is_empty() {
         return false;
     }
+
     let chunk_words = usize::from(model.settings.chunk_words.max(1));
+
     for &word_start in &model.sentence_starts {
         let target_cursor = (word_start / chunk_words).min(model.phrases.len().saturating_sub(1));
+
         if target_cursor > model.cursor {
             model.cursor = target_cursor;
             return true;
         }
     }
+
     if loop_playback {
         model.cursor = 0;
         true
@@ -155,16 +167,20 @@ pub fn step_prev_sentence(model: &mut SpeedReadModel) {
     if model.phrases.is_empty() {
         return;
     }
+
     let chunk_words = usize::from(model.settings.chunk_words.max(1));
     let mut best = 0;
+
     for &word_start in &model.sentence_starts {
         let target_cursor = (word_start / chunk_words).min(model.phrases.len().saturating_sub(1));
+
         if target_cursor < model.cursor {
             best = target_cursor;
         } else {
             break;
         }
     }
+
     model.cursor = best;
 }
 
@@ -197,10 +213,12 @@ pub fn tick_interval_with_punctuation_ms(
     punctuation_multiplier: f64,
 ) -> u64 {
     let base = tick_interval_ms(wpm, chunk_words);
+
     match punctuation_dwell_mode {
         PunctuationDwellMode::Off => base,
         PunctuationDwellMode::Light => {
             let last = phrase.trim_end().chars().last();
+
             if matches!(last, Some(',' | ';' | ':' | '.' | '!' | '?')) {
                 scale_interval_by_multiplier(base, punctuation_multiplier)
             } else {
@@ -219,6 +237,7 @@ fn scale_interval_by_multiplier(base: u64, multiplier: f64) -> u64 {
     let basis_points = format!("{:.0}", normalized * 1000.0)
         .parse::<u64>()
         .unwrap_or(1000);
+
     base.saturating_mul(basis_points).saturating_add(500) / 1000
 }
 

@@ -16,7 +16,8 @@ pub enum GraphSelection {
     Relationship(String),
 }
 
-/// Where a relationship points. Only `InReview` can navigate to another review target.
+/// Where a relationship points. Only `InReview` can navigate to another review
+/// target.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RelationshipDestination {
     InReview { declaration_id: String },
@@ -37,7 +38,8 @@ pub struct RelationshipGroup {
     pub relationships: Vec<Relationship>,
 }
 
-/// A normalized relationship-provider result consumed by the presentation controller.
+/// A normalized relationship-provider result consumed by the presentation
+/// controller.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RelationshipState {
     Checking,
@@ -136,11 +138,14 @@ pub(crate) fn graph_rows<'a>(
     collapsed_groups: &BTreeSet<String>,
 ) -> Vec<GraphRow<'a>> {
     let mut rows = Vec::new();
+
     if let Some(status) = state.status_text() {
         rows.push(GraphRow::Status(status));
     }
+
     for group in state.groups() {
         rows.push(GraphRow::Group(group));
+
         if !collapsed_groups.contains(&group.label) {
             rows.extend(
                 group
@@ -153,6 +158,7 @@ pub(crate) fn graph_rows<'a>(
             );
         }
     }
+
     rows
 }
 
@@ -165,11 +171,13 @@ pub(crate) fn normalize_selection(
     relationship_state: &RelationshipState,
 ) {
     let rows = graph_rows(relationship_state, &pane.collapsed_groups);
+
     if rows.is_empty() {
         pane.selection = None;
         pane.scroll = 0;
         return;
     }
+
     if pane
         .selection
         .as_ref()
@@ -187,11 +195,13 @@ pub(crate) fn move_selection(
     height: usize,
 ) {
     let rows = graph_rows(relationship_state, &pane.collapsed_groups);
+
     if rows.is_empty() {
         pane.selection = None;
         pane.scroll = 0;
         return;
     }
+
     let current = pane
         .selection
         .as_ref()
@@ -214,6 +224,7 @@ pub(crate) fn ensure_selection_visible(
 ) {
     let rows = graph_rows(relationship_state, &pane.collapsed_groups);
     normalize_selection(pane, relationship_state);
+
     let Some(index) = pane
         .selection
         .as_ref()
@@ -222,16 +233,19 @@ pub(crate) fn ensure_selection_visible(
         pane.scroll = 0;
         return;
     };
+
     ensure_visible(pane, index, rows.len(), height);
 }
 
 fn ensure_visible(pane: &mut GraphPaneState, index: usize, row_count: usize, height: usize) {
     let height = height.max(1);
+
     if index < pane.scroll {
         pane.scroll = index;
     } else if index >= pane.scroll.saturating_add(height) {
         pane.scroll = index + 1 - height;
     }
+
     pane.scroll = pane.scroll.min(row_count.saturating_sub(height));
 }
 
@@ -271,6 +285,7 @@ pub fn render_relationship_pane(
     if area.height == 0 || area.width == 0 {
         return;
     }
+
     let heading_style = if active {
         Style::default()
             .fg(Color::Cyan)
@@ -308,6 +323,7 @@ pub fn render_relationship_pane(
             } else {
                 normal
             };
+
             Line::from(vec![
                 Span::styled(prefix, style),
                 Span::styled(&row.text, style),

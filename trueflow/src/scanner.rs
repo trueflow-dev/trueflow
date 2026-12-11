@@ -172,7 +172,8 @@ pub fn scan_directory<P: AsRef<Path>>(root: P, options: &ScanOptions) -> Result<
     let mut misses = Vec::new();
 
     for scan_input in inventory {
-        // Inventory paths are unique, so each cached entry is taken at most once.
+        // Inventory paths are unique, so each cached entry is taken at most
+        // once.
         let reused_entry = cached_entry
             .as_mut()
             .and_then(|entries| entries.remove(&scan_input.path))
@@ -231,12 +232,15 @@ fn should_write_scan_cache(
     if !options.cache_mode.writes_enabled() {
         return false;
     }
+
     if cache.read != ScanCacheReadStatus::Hit {
         return true;
     }
+
     if cache.rescanned_files > 0 {
         return true;
     }
+
     cached_entry_count != Some(current_entry_count)
 }
 
@@ -258,6 +262,7 @@ fn finalize_scan_cache_write(
                 cache.write = ScanCacheWriteStatus::Skipped;
                 return;
             }
+
             write_cache_to_turso(
                 db_path,
                 root,
@@ -271,10 +276,12 @@ fn finalize_scan_cache_write(
             let Some(cache_file_path) = cache_path(root, options) else {
                 return;
             };
+
             if !should_write_scan_cache(options, cache, cached_entry_count, cache_files.len()) {
                 cache.write = ScanCacheWriteStatus::Skipped;
                 return;
             }
+
             write_cache_to_path(&cache_file_path, root, options, cache_files)
         }
     };
@@ -358,6 +365,7 @@ pub fn scan_paths<P: AsRef<Path>>(
 
         let cached_file = cache_files.remove(&input.path);
         let reused_entry = cached_file.filter(|entry| entry.stamp == input.stamp);
+
         match reused_entry {
             Some(entry) => {
                 cache.reused_files += 1;
@@ -372,6 +380,7 @@ pub fn scan_paths<P: AsRef<Path>>(
     }
 
     let attempts = scan_inputs_parallel(&repo_path_base, &misses);
+
     for (input, attempt) in misses.into_iter().zip(attempts) {
         match attempt {
             ScanAttempt::Cache(cache_file) => {
@@ -417,6 +426,7 @@ impl<'a> DirectScanPathIgnoreMatcher<'a> {
         // Paths are repo-relative, so the glob root never strips anything.
         let mut builder = GitignoreBuilder::new(".");
         builder.allow_unclosed_class(false);
+
         for pattern in &options.ignore_globs {
             builder.add_line(None, pattern)?;
         }
@@ -517,6 +527,7 @@ impl IgnoreMatcher {
     fn new(root: &Path, repo_path_base: &Path, options: &ScanOptions) -> Result<Self> {
         let mut builder = GitignoreBuilder::new(repo_path_base);
         builder.allow_unclosed_class(false);
+
         for pattern in &options.ignore_globs {
             builder.add_line(None, pattern)?;
         }
@@ -538,6 +549,7 @@ impl IgnoreMatcher {
         let Some(name) = entry.path().file_name().and_then(|name| name.to_str()) else {
             return false;
         };
+
         if self.names.contains(name) {
             return true;
         }
@@ -564,6 +576,7 @@ impl IgnoreMatcher {
             .path()
             .strip_prefix(&self.repo_path_base)
             .unwrap_or(relative_to_walk_root);
+
         self.glob_matcher
             .matched_path_or_any_parents(relative_to_repo, is_dir)
             .is_ignore()
@@ -618,8 +631,9 @@ struct ScanInput {
     file_id: Option<(u64, u64)>,
 }
 
-/// These pathname observations exclude stable links and detect ordinary drift that they see.
-/// They do not provide adversarial race containment between separate filesystem operations.
+/// These pathname observations exclude stable links and detect ordinary drift
+/// that they see. They do not provide adversarial race containment between
+/// separate filesystem operations.
 #[derive(Debug)]
 enum ScanPathAdmission {
     Regular {
@@ -655,9 +669,11 @@ fn scan_inputs_parallel(repo_path_base: &Path, inputs: &[ScanInput]) -> Vec<Scan
     if inputs.is_empty() {
         return Vec::new();
     }
+
     let parallelism = std::thread::available_parallelism()
         .map(NonZeroUsize::get)
         .unwrap_or(1);
+
     if inputs.len() <= 2 || parallelism <= 1 {
         let attempts = inputs
             .iter()
@@ -681,14 +697,18 @@ fn scan_inputs_parallel(repo_path_base: &Path, inputs: &[ScanInput]) -> Vec<Scan
                 .spawn_scoped(scope, move || {
                     loop {
                         let start = next_index.fetch_add(SCAN_WORKER_BATCH_SIZE, Ordering::Relaxed);
+
                         if start >= inputs.len() {
                             break;
                         }
+
                         let end = (start + SCAN_WORKER_BATCH_SIZE).min(inputs.len());
+
                         for idx in start..end {
                             let _ = slots[idx].set(scan_file(repo_path_base, &inputs[idx]));
                         }
                     }
+
                     crate::tree_sitter_support::clear_thread_parsers();
                 });
         }
@@ -696,6 +716,7 @@ fn scan_inputs_parallel(repo_path_base: &Path, inputs: &[ScanInput]) -> Vec<Scan
 
     let mut attempts = Vec::with_capacity(inputs.len());
     let mut ran_fallback = false;
+
     for (idx, mut slot) in slots.into_iter().enumerate() {
         let attempt = match slot.take() {
             Some(attempt) => attempt,
@@ -706,9 +727,11 @@ fn scan_inputs_parallel(repo_path_base: &Path, inputs: &[ScanInput]) -> Vec<Scan
         };
         attempts.push(attempt);
     }
+
     if ran_fallback {
         crate::tree_sitter_support::clear_thread_parsers();
     }
+
     attempts
 }
 
@@ -723,6 +746,7 @@ fn load_cache_entry(root: &Path, options: &ScanOptions) -> Result<Option<CacheEn
     let Some(cache_file_path) = cache_path(root, options) else {
         return Ok(None);
     };
+
     load_cache_entry_from_path(&cache_file_path, root, options)
 }
 
@@ -730,6 +754,7 @@ fn load_cache_entry(root: &Path, options: &ScanOptions) -> Result<Option<CacheEn
 fn write_cache(root: &Path, options: &ScanOptions, files: Vec<CachedFileEntry>) -> Result<()> {
     let cache_file_path =
         cache_path(root, options).ok_or_else(|| anyhow!("scan cache path disabled"))?;
+
     write_cache_to_path(&cache_file_path, root, options, files)
 }
 
@@ -741,6 +766,7 @@ fn load_cache_entry_from_turso(
     let root_hash = cache_root_hash(root);
     let options_fingerprint = scan_options_fingerprint(options);
     let backend = crate::store::turso::TursoStoreBackend::new(db_path.to_path_buf());
+
     let Some(snapshot) = backend.read_scan_cache_snapshot(
         &root_hash,
         SCAN_CACHE_FORMAT_VERSION,
@@ -750,7 +776,9 @@ fn load_cache_entry_from_turso(
     else {
         return Ok(None);
     };
+
     let mut files = Vec::with_capacity(snapshot.files.len());
+
     for row in snapshot.files {
         let path = RepoPath::new(row.path)?;
         let outcome: CachedFileOutcome = serde_json::from_str(&row.outcome_json)?;
@@ -763,6 +791,7 @@ fn load_cache_entry_from_turso(
             outcome,
         });
     }
+
     let entry = CacheEntry {
         format_version: snapshot.format_version,
         root_hash: snapshot.root_hash,
@@ -785,6 +814,7 @@ fn write_cache_to_turso(
     let root_hash = cache_root_hash(root);
     let options_fingerprint = scan_options_fingerprint(options);
     let mut rows = Vec::with_capacity(files.len());
+
     for file in files {
         let outcome_json = serde_json::to_string(&file.outcome)?;
         rows.push(crate::store::turso::TursoScanCacheFileRow {
@@ -795,7 +825,9 @@ fn write_cache_to_turso(
             outcome_json,
         });
     }
+
     let backend = crate::store::turso::TursoStoreBackend::new(db_path.to_path_buf());
+
     backend.write_scan_cache_snapshot(crate::store::turso::TursoScanCacheWrite {
         snapshot_key: root_hash.clone(),
         format_version: SCAN_CACHE_FORMAT_VERSION,
@@ -819,15 +851,19 @@ fn load_cache_entry_from_path(
     };
 
     let entry: CacheEntry = serde_json::from_str(&contents)?;
+
     if entry.format_version != SCAN_CACHE_FORMAT_VERSION {
         return Ok(None);
     }
+
     if entry.root_hash != cache_root_hash(root) {
         return Ok(None);
     }
+
     if entry.options_fingerprint != scan_options_fingerprint(options) {
         return Ok(None);
     }
+
     validate_cache_entry(&entry)?;
 
     Ok(Some(entry))
@@ -835,6 +871,7 @@ fn load_cache_entry_from_path(
 
 fn validate_cache_entry(entry: &CacheEntry) -> Result<()> {
     let mut seen_paths = HashSet::new();
+
     for file in &entry.files {
         if !seen_paths.insert(&file.path) {
             return Err(anyhow!(
@@ -842,6 +879,7 @@ fn validate_cache_entry(entry: &CacheEntry) -> Result<()> {
                 file.path
             ));
         }
+
         if let CachedFileOutcome::Included { file_state, .. } = &file.outcome
             && file_state.path != file.path
         {
@@ -852,6 +890,7 @@ fn validate_cache_entry(entry: &CacheEntry) -> Result<()> {
             ));
         }
     }
+
     Ok(())
 }
 
@@ -893,10 +932,13 @@ fn write_cache_to_path(
         cache_path.with_file_name(format!(".{file_name}.{}.tmp", uuid::Uuid::new_v4()));
     let result =
         fs::write(&temporary_path, contents).and_then(|()| fs::rename(&temporary_path, cache_path));
+
     if result.is_err() {
         let _ = fs::remove_file(&temporary_path);
     }
+
     result?;
+
     if let Some(parent) = cache_path.parent() {
         prune_scan_cache_dir(
             parent,
@@ -906,6 +948,7 @@ fn write_cache_to_path(
             SystemTime::now(),
         );
     }
+
     Ok(())
 }
 
@@ -932,12 +975,15 @@ fn prune_scan_cache_dir(
 
     for entry in read_dir.filter_map(Result::ok) {
         let path = entry.path();
+
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
+
         let Ok(metadata) = entry.metadata() else {
             continue;
         };
+
         if !metadata.is_file() {
             continue;
         }
@@ -948,9 +994,11 @@ fn prune_scan_cache_dir(
                 .ok()
                 .and_then(|modified| now.duration_since(modified).ok())
                 .is_some_and(|age| age >= STALE_SCAN_CACHE_TMP_AGE);
+
             if is_stale {
                 let _ = fs::remove_file(&path);
             }
+
             continue;
         }
 
@@ -969,6 +1017,7 @@ fn prune_scan_cache_dir(
     }
 
     let mut remaining_files = candidates.len();
+
     if remaining_files <= max_files && total_bytes <= max_bytes {
         return;
     }
@@ -983,9 +1032,11 @@ fn prune_scan_cache_dir(
         if remaining_files <= max_files && total_bytes <= max_bytes {
             break;
         }
+
         if candidate.keep {
             continue;
         }
+
         if fs::remove_file(&candidate.path).is_ok() {
             remaining_files = remaining_files.saturating_sub(1);
             total_bytes = total_bytes.saturating_sub(candidate.size);
@@ -1048,6 +1099,7 @@ fn cache_fingerprint(options: &ScanOptions, producer: CacheProducer) -> String {
         Ok(json) => json,
         Err(err) => panic!("serializing scan cache fingerprint should succeed: {err}"),
     };
+
     hash_str(&json)
 }
 
@@ -1066,9 +1118,11 @@ fn resolve_cache_dir(identity: &Path, options: &ScanOptions) -> Option<PathBuf> 
     if let Some(explicit) = &options.cache_dir {
         return Some(explicit.clone());
     }
+
     if let Some(env_dir) = std::env::var_os(SCAN_CACHE_DIR_ENV).filter(|value| !value.is_empty()) {
         return Some(PathBuf::from(env_dir));
     }
+
     let default_dir = cache_dir()?.join("trueflow").join("scan");
     resolve_default_cache_dir_for_identity(identity, &default_dir, &std::env::temp_dir())
 }
@@ -1079,38 +1133,50 @@ fn resolve_default_cache_dir_for_identity(
     temp_dir: &Path,
 ) -> Option<PathBuf> {
     let canonical_cache = canonicalize_existing_prefix(default_cache_dir);
+
     // Never write a default global cache inside the scanned directory itself
-    // (for example when HOME equals the repository root or when scanning $HOME).
+    // (for example when HOME equals the repository root or when scanning
+    // $HOME).
     if canonical_cache.starts_with(identity) {
         return None;
     }
+
     let canonical_temp = canonicalize_existing_prefix(temp_dir);
+
     // Do not persist ephemeral OS temp-directory scans into a real user cache
     // outside temp_dir; isolated test homes under temp_dir remain cacheable.
     if identity.starts_with(&canonical_temp) && !canonical_cache.starts_with(&canonical_temp) {
         return None;
     }
+
     Some(default_cache_dir.to_path_buf())
 }
 
 fn canonicalize_existing_prefix(path: &Path) -> PathBuf {
     let mut suffix = Vec::new();
     let mut cursor = path;
+
     loop {
         if let Ok(canonical) = cursor.canonicalize() {
             let mut resolved = canonical;
+
             for part in suffix.into_iter().rev() {
                 resolved.push(part);
             }
+
             return resolved;
         }
+
         let Some(name) = cursor.file_name() else {
             return path.to_path_buf();
         };
+
         suffix.push(name.to_os_string());
+
         let Some(parent) = cursor.parent() else {
             return path.to_path_buf();
         };
+
         cursor = parent;
     }
 }
@@ -1154,6 +1220,7 @@ fn collect_scan_inventory(
                 continue;
             }
         };
+
         if !entry
             .file_type()
             .is_some_and(|file_type| file_type.is_file())
@@ -1162,6 +1229,7 @@ fn collect_scan_inventory(
         }
 
         let path = normalize_cache_key(repo_path_base, entry.path())?;
+
         match admit_scan_path_cached(repo_path_base, &path, &mut dir_cache) {
             Ok(ScanPathAdmission::Regular {
                 full_path,
@@ -1217,12 +1285,15 @@ fn append_gitignored_tracked_inputs(
     let Ok(repo) = gix::discover(root) else {
         return Ok(());
     };
+
     let Ok(relative_root) = root.strip_prefix(repo_path_base) else {
         return Ok(());
     };
+
     if repo.workdir() != Some(repo_path_base) {
         return Ok(());
     }
+
     let index = match repo.index_or_empty() {
         Ok(index) => index,
         Err(err) => {
@@ -1248,12 +1319,15 @@ fn append_gitignored_tracked_inputs(
                 gix::object::tree::EntryKind::Blob | gix::object::tree::EntryKind::BlobExecutable
             )
         });
+
         if !is_regular_file {
             continue;
         }
+
         let Ok(path) = RepoPath::new(entry.path(&index).to_string()) else {
             continue;
         };
+
         if !path.is_under(&scope)
             || ignore.matches(&path)
             || walked.contains(&path)
@@ -1261,6 +1335,7 @@ fn append_gitignored_tracked_inputs(
         {
             continue;
         }
+
         match admit_scan_path_cached(repo_path_base, &path, dir_cache) {
             Ok(ScanPathAdmission::Regular {
                 full_path,
@@ -1284,6 +1359,7 @@ fn append_gitignored_tracked_inputs(
             }
         }
     }
+
     Ok(())
 }
 
@@ -1293,6 +1369,7 @@ fn scan_file(repo_path_base: &Path, input: &ScanInput) -> ScanAttempt {
             Ok(admission) => admission,
             Err(err) => return rejected_scan_error(repo_path_base, input, &err),
         };
+
         if let Some(rejection) = rejected_admission(input, admission) {
             return rejection;
         }
@@ -1306,10 +1383,12 @@ fn scan_file(repo_path_base: &Path, input: &ScanInput) -> ScanAttempt {
             {
                 return rejection;
             }
+
             let err = anyhow::Error::from(err);
             return cacheable_scan_error(repo_path_base, input, &err);
         }
     };
+
     match handle_matches_input(&file, input) {
         Ok(true) => {}
         Ok(false) => {
@@ -1318,6 +1397,7 @@ fn scan_file(repo_path_base: &Path, input: &ScanInput) -> ScanAttempt {
             {
                 return rejection;
             }
+
             return rejected_changed_scan(input);
         }
         Err(err) => return rejected_scan_error(repo_path_base, input, &err),
@@ -1328,12 +1408,14 @@ fn scan_file(repo_path_base: &Path, input: &ScanInput) -> ScanAttempt {
             Ok(admission) => admission,
             Err(err) => return rejected_scan_error(repo_path_base, input, &err),
         };
+
         if let Some(rejection) = rejected_admission(input, admission) {
             return rejection;
         }
     }
 
     let mut bytes = Vec::with_capacity(usize::try_from(input.stamp.size).unwrap_or(0));
+
     if let Err(err) = file.read_to_end(&mut bytes) {
         let err = anyhow::Error::from(err);
         return cacheable_scan_error(repo_path_base, input, &err);
@@ -1347,15 +1429,18 @@ fn scan_file(repo_path_base: &Path, input: &ScanInput) -> ScanAttempt {
             {
                 return rejection;
             }
+
             return rejected_changed_scan(input);
         }
         Err(err) => return rejected_scan_error(repo_path_base, input, &err),
     }
+
     if input.file_id.is_none() {
         let admission = match admit_scan_path(repo_path_base, &input.path) {
             Ok(admission) => admission,
             Err(err) => return rejected_scan_error(repo_path_base, input, &err),
         };
+
         if let Some(rejection) = rejected_admission(input, admission) {
             return rejection;
         }
@@ -1374,6 +1459,7 @@ fn scan_file(repo_path_base: &Path, input: &ScanInput) -> ScanAttempt {
             let diagnostic =
                 diagnostic_for_process_file_error(repo_path_base, &input.full_path, &err);
             log_process_file_error(&diagnostic, &err);
+
             CachedFileOutcome::Skipped {
                 diagnostics: vec![diagnostic],
             }
@@ -1405,10 +1491,12 @@ fn admit_scan_path_cached(
         if index > 0 {
             prefix.push('/');
         }
+
         prefix.push_str(component);
         full_path.push(component);
 
         let is_final_component = index + 1 == components.len();
+
         if !is_final_component {
             if let Some(cached) = dir_cache.get(&prefix) {
                 match cached {
@@ -1432,6 +1520,7 @@ fn admit_scan_path_cached(
                 }
                 Err(err) => return Err(err.into()),
             };
+
             if metadata.file_type().is_symlink() {
                 let link_component = RepoPath::new(prefix.clone())?;
                 dir_cache.insert(prefix, DirComponentAdmission::Link(link_component.clone()));
@@ -1439,10 +1528,12 @@ fn admit_scan_path_cached(
                     component: link_component,
                 });
             }
+
             if !metadata.file_type().is_dir() {
                 dir_cache.insert(prefix, DirComponentAdmission::MissingOrNonDir);
                 return Ok(ScanPathAdmission::MissingOrNonFile);
             }
+
             dir_cache.insert(prefix.clone(), DirComponentAdmission::RegularDir);
             continue;
         }
@@ -1454,11 +1545,13 @@ fn admit_scan_path_cached(
             }
             Err(err) => return Err(err.into()),
         };
+
         if metadata.file_type().is_symlink() {
             return Ok(ScanPathAdmission::Link {
                 component: RepoPath::new(prefix)?,
             });
         }
+
         return if metadata.file_type().is_file() {
             Ok(ScanPathAdmission::Regular {
                 full_path,
@@ -1487,6 +1580,7 @@ fn rejected_admission(input: &ScanInput, admission: ScanPathAdmission) -> Option
 
 fn handle_matches_input(file: &File, input: &ScanInput) -> Result<bool> {
     let metadata = file.metadata()?;
+
     Ok(metadata.file_type().is_file()
         && (input.file_id.is_none() || file_identity(&metadata) == input.file_id)
         && file_stamp(&metadata)? == input.stamp)
@@ -1499,6 +1593,7 @@ fn cacheable_scan_error(
 ) -> ScanAttempt {
     let diagnostic = diagnostic_for_process_file_error(repo_path_base, &input.full_path, err);
     log_process_file_error(&diagnostic, err);
+
     ScanAttempt::Cache(CachedFileEntry {
         path: input.path.clone(),
         stamp: input.stamp,
@@ -1515,6 +1610,7 @@ fn rejected_scan_error(
 ) -> ScanAttempt {
     let diagnostic = diagnostic_for_process_file_error(repo_path_base, &input.full_path, err);
     log_process_file_error(&diagnostic, err);
+
     ScanAttempt::Reject {
         diagnostics: vec![diagnostic],
     }
@@ -1598,6 +1694,7 @@ fn diagnostic_for_walk_error(_root: &Path, err: &ignore::Error) -> ScanDiagnosti
     } else {
         format!("skipped entry: {err}")
     };
+
     ScanDiagnostic::new(None, reason)
 }
 
@@ -2106,10 +2203,12 @@ mod tests {
             .unwrap_or_else(|error| panic!("create external directory: {error}"));
         let target = outside.join("sentinel.rs");
         fs::write(&target, contents).unwrap_or_else(|error| panic!("write sentinel: {error}"));
+
         if let Some(parent) = link_path.parent() {
             fs::create_dir_all(parent)
                 .unwrap_or_else(|error| panic!("create link parent: {error}"));
         }
+
         symlink(&target, link_path).unwrap_or_else(|error| panic!("create symlink: {error}"));
         outside
     }
@@ -2450,9 +2549,11 @@ mod tests {
         let rewritten = fs::read_to_string(cache_file).unwrap();
         assert!(!rewritten.contains(stale_content));
         let cache_entry = load_cache_entry(&repo, &options).unwrap();
+
         let Some(cache_entry) = cache_entry else {
             panic!("rescanned cache should be readable");
         };
+
         assert_eq!(cache_entry.format_version, SCAN_CACHE_FORMAT_VERSION);
     }
 
@@ -2617,6 +2718,7 @@ mod tests {
         let repo = temp_test_dir("scanner_parallel_order");
         fs::create_dir_all(repo.join("src/sub")).unwrap();
         let mut expected = Vec::new();
+
         for idx in (0..24_u32).rev() {
             let rel = if idx % 2 == 0 {
                 format!("src/file_{idx:02}.rs")
@@ -2632,6 +2734,7 @@ mod tests {
             .unwrap();
             expected.push(rel);
         }
+
         expected.sort();
 
         let result = scan_directory(&repo, &ScanOptions::default()).unwrap();
@@ -2685,7 +2788,8 @@ mod tests {
         assert_eq!(incremental.cache.reused_files, 1);
         assert_eq!(incremental.cache.rescanned_files, 1);
 
-        // Tamper with a cached row's outcome_json so file_state.path disagrees with path.
+        // Tamper with a cached row's outcome_json so file_state.path disagrees
+        // with path.
         let backend = crate::store::turso::TursoStoreBackend::new(db_path);
         let root_hash = cache_root_hash(&canonicalize_or_original(&repo));
         let tampered_outcome = CachedFileOutcome::Included {
@@ -2709,6 +2813,7 @@ mod tests {
                     ],
                 )
                 .await?;
+
                 Ok(())
             })
             .unwrap_or_else(|error| panic!("tamper scan cache row: {error}"));
@@ -2808,9 +2913,11 @@ mod tests {
         let link_path = repo.join(path.as_str());
         fs::create_dir_all(link_path.parent().unwrap()).unwrap();
         fs::write(&target, "pub fn sentinel() {}\n").unwrap();
+
         match symlink_file(&target, &link_path) {
             Ok(()) => {}
-            // Windows symlink creation may need Developer Mode or elevated privilege.
+            // Windows symlink creation may need Developer Mode or elevated
+            // privilege.
             Err(error)
                 if matches!(
                     error.kind(),

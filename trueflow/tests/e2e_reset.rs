@@ -42,7 +42,8 @@ fn reset_removes_only_current_user_records_for_current_head_and_supports_dry_run
         .context("deleted line")?
         .to_string();
 
-    // Alice approves `v1_kept` on rev1 (historical review: MUST survive reset at rev2).
+    // Alice approves `v1_kept` on rev1 (historical review: MUST survive reset
+    // at rev2).
     repo.run(&[
         "mark",
         "--fingerprint",
@@ -55,7 +56,8 @@ fn reset_removes_only_current_user_records_for_current_head_and_supports_dry_run
         &b1_line,
     ])?;
 
-    // Advance to Commit 2 (`rev2`): replace `v1_deleted_later` with `v2_added_a` and `v2_added_b`.
+    // Advance to Commit 2 (`rev2`): replace `v1_deleted_later` with
+    // `v2_added_a` and `v2_added_b`.
     repo.write(
         "src/lib.rs",
         "pub fn v1_kept() -> i32 { 1 }\n\npub fn v2_added_a() -> i32 { 10 }\n\npub fn v2_added_b() -> i32 { 20 }\n",
@@ -77,7 +79,8 @@ fn reset_removes_only_current_user_records_for_current_head_and_supports_dry_run
         .context("b line")?
         .to_string();
 
-    // Bob approves `v2_added_b` on rev2 (other user on current rev: MUST survive Alice's reset).
+    // Bob approves `v2_added_b` on rev2 (other user on current rev: MUST
+    // survive Alice's reset).
     repo.git(&["config", "user.email", "bob@example.com"])?;
     repo.run(&[
         "mark",
@@ -91,7 +94,8 @@ fn reset_removes_only_current_user_records_for_current_head_and_supports_dry_run
         &b_line,
     ])?;
 
-    // Switch back to Alice on rev2: Alice approves `v2_added_a` AND approves deletion of `v1_deleted_later` in HEAD (`rev2`).
+    // Switch back to Alice on rev2: Alice approves `v2_added_a` AND approves
+    // deletion of `v1_deleted_later` in HEAD (`rev2`).
     repo.git(&["config", "user.email", "alice@example.com"])?;
     repo.run(&[
         "mark",
@@ -121,7 +125,8 @@ fn reset_removes_only_current_user_records_for_current_head_and_supports_dry_run
     let before_log = json_array(&repo.run(&["log", "--all", "--json"])?)?;
     assert_eq!(before_log.len(), 4);
 
-    // `--dry-run --json` reports 2 would-be removed records and 2 kept without mutating store.
+    // `--dry-run --json` reports 2 would-be removed records and 2 kept without
+    // mutating store.
     let dry_json: Value = serde_json::from_str(&repo.run(&["reset", "--dry-run", "--json"])?)?;
     assert_eq!(dry_json["dry_run"].as_bool(), Some(true));
     assert_eq!(dry_json["removed_count"].as_u64(), Some(2));
@@ -131,7 +136,8 @@ fn reset_removes_only_current_user_records_for_current_head_and_supports_dry_run
     let still_four = json_array(&repo.run(&["log", "--all", "--json"])?)?;
     assert_eq!(still_four.len(), 4);
 
-    // Real `reset` deletes Alice's 2 records on rev2 and keeps Alice's rev1 record + Bob's rev2 record.
+    // Real `reset` deletes Alice's 2 records on rev2 and keeps Alice's rev1
+    // record + Bob's rev2 record.
     let reset_text = repo.run(&["reset"])?;
     assert!(
         reset_text.contains("Removed 2 review record(s)"),
@@ -172,7 +178,8 @@ fn reset_reconciles_feedback_cursor_so_subsequent_feedback_since_last_succeeds()
         .context("base line")?
         .to_string();
 
-    // Record a comment on Commit 1 and advance feedback cursor (`--since last`).
+    // Record a comment on Commit 1 and advance feedback cursor (`--since
+    // last`).
     repo.run(&[
         "mark",
         "--fingerprint",
@@ -199,9 +206,10 @@ fn reset_reconciles_feedback_cursor_so_subsequent_feedback_since_last_succeeds()
         "default TursoDB backend must not write .trueflow/feedback.cursor sidecar"
     );
 
-    // Advance to Commit 2, record a comment by Bob and a comment by Alice, export only `--only struct`
-    // (delivering 0 comments, leaving both in `pending_record_ids` inside the advanced cursor checkpoint!),
-    // then run `trueflow reset` as Alice!
+    // Advance to Commit 2, record a comment by Bob and a comment by Alice,
+    // export only `--only struct` (delivering 0 comments, leaving both in
+    // `pending_record_ids` inside the advanced cursor checkpoint!), then run
+    // `trueflow reset` as Alice!
     repo.write(
         "src/lib.rs",
         "pub fn base_fn() -> i32 {\n    1\n}\n\npub fn next_fn() -> i32 {\n    3\n}\n",
@@ -248,7 +256,8 @@ fn reset_reconciles_feedback_cursor_so_subsequent_feedback_since_last_succeeds()
         "alice comment to reset",
     ])?;
 
-    // Advance checkpoint across all 3 records while keeping function comments pending (`--only struct`).
+    // Advance checkpoint across all 3 records while keeping function comments
+    // pending (`--only struct`).
     let struct_only = json_array(&repo.run(&[
         "feedback", "--since", "last", "--only", "struct", "--format", "json",
     ])?)?;
@@ -257,8 +266,9 @@ fn reset_reconciles_feedback_cursor_so_subsequent_feedback_since_last_succeeds()
     // Reset Alice's Commit 2 record.
     repo.run(&["reset"])?;
 
-    // Now `feedback --since last --format json` MUST succeed without cursor digest errors
-    // and deliver Bob's surviving pending comment while not re-delivering Commit 1's comment!
+    // Now `feedback --since last --format json` MUST succeed without cursor
+    // digest errors and deliver Bob's surviving pending comment while not
+    // re-delivering Commit 1's comment!
     let after_reset_export =
         json_array(&repo.run(&["feedback", "--since", "last", "--format", "json"])?)?;
     assert_eq!(after_reset_export.len(), 1, "{after_reset_export:?}");
@@ -281,5 +291,6 @@ fn reset_errors_cleanly_on_unborn_head() -> Result<()> {
         stderr.contains("HEAD"),
         "expected unborn HEAD error message, got: {stderr}"
     );
+
     Ok(())
 }

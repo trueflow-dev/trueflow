@@ -46,8 +46,9 @@ fn fixture(provider: &str) -> Result<(TestRepo, Value)> {
         ".fixture/claude.json",
         &json!({"result": plan.to_string()}).to_string(),
     )?;
-    // Only these local executables can satisfy the explicitly configured provider.
-    // Capture stdin before signalling readiness so drift occurs after inventory capture.
+    // Only these local executables can satisfy the explicitly configured
+    // provider. Capture stdin before signalling readiness so drift occurs after
+    // inventory capture.
     let script = r#"#!/bin/sh
 set -eu
 printf '%s' "$$" > "$FOCUS_FIXTURE/provider.pid"
@@ -73,6 +74,7 @@ else
   exit 24
 fi
 "#;
+
     for binary in ["claude", "codex"] {
         repo.write(&format!(".fixture/bin/{binary}"), script)?;
         fs::set_permissions(
@@ -80,6 +82,7 @@ fi
             fs::Permissions::from_mode(0o755),
         )?;
     }
+
     Ok((repo, plan))
 }
 
@@ -120,11 +123,13 @@ impl Generation {
             .stdout(File::create(directory.join("stdout"))?)
             .stderr(File::create(directory.join("stderr"))?)
             .spawn()?;
+
         Ok(Self { child, directory })
     }
 
     fn ready(&mut self) -> Result<()> {
         let deadline = Instant::now() + Duration::from_secs(10);
+
         while !self.directory.join("ready").exists() {
             if let Some(status) = self.child.try_wait()? {
                 bail!(
@@ -132,20 +137,25 @@ impl Generation {
                     self.stderr()?
                 );
             }
+
             if Instant::now() >= deadline {
                 bail!(
                     "provider did not consume evidence before deadline: {}",
                     self.stderr()?
                 );
             }
+
             thread::sleep(Duration::from_millis(10));
         }
+
         Ok(())
     }
 
     fn finish(&mut self) -> Result<(ExitStatus, String, String)> {
-        // Bounds a hung test only; callers assert their own timing expectations.
+        // Bounds a hung test only; callers assert their own timing
+        // expectations.
         let deadline = Instant::now() + Duration::from_secs(90);
+
         loop {
             if let Some(status) = self.child.try_wait()? {
                 return Ok((
@@ -154,12 +164,14 @@ impl Generation {
                     self.stderr()?,
                 ));
             }
+
             if Instant::now() >= deadline {
                 bail!(
                     "focus subprocess exceeded outer cleanup deadline: {}",
                     self.stderr()?
                 );
             }
+
             thread::sleep(Duration::from_millis(10));
         }
     }
@@ -171,8 +183,9 @@ impl Generation {
 
 impl Drop for Generation {
     fn drop(&mut self) {
-        // The production launcher creates a provider process group. Kill only the
-        // PID recorded by this isolated fake, including any sleep holding a pipe.
+        // The production launcher creates a provider process group. Kill only
+        // the PID recorded by this isolated fake, including any sleep holding a
+        // pipe.
         if let Ok(pid) = fs::read_to_string(self.directory.join("provider.pid"))
             && let Ok(pid) = pid.parse::<u32>()
             && pid > 1
@@ -183,6 +196,7 @@ impl Drop for Generation {
                 .stderr(Stdio::null())
                 .status();
         }
+
         if self.child.try_wait().ok().flatten().is_none() {
             let _ = self.child.kill();
             let _ = self.child.wait();
@@ -199,6 +213,7 @@ fn records(repo: &TestRepo) -> Result<Vec<Value>> {
 
 fn save_response(repo: &TestRepo, response: &str) -> Result<()> {
     repo.write(".fixture/plan.json", response)?;
+
     repo.write(
         ".fixture/claude.json",
         &json!({"result": response}).to_string(),
@@ -223,6 +238,7 @@ fn focus_generation_uses_supplied_evidence_and_returns_a_portable_validated_plan
             .filter_map(|line| serde_json::from_str::<Value>(line).ok())
             .filter(|value| value.get("target").is_some())
             .collect();
+
         for step in plan["steps"].as_array().context("steps")? {
             let candidate = supplied
                 .iter()
@@ -244,6 +260,7 @@ fn focus_generation_uses_supplied_evidence_and_returns_a_portable_validated_plan
                     .contains("pub fn")
             );
         }
+
         repo.write("portable.json", &stdout)?;
         repo.run_with_env(
             &["focus", "--plan", "portable.json", "--json"],
@@ -255,6 +272,7 @@ fn focus_generation_uses_supplied_evidence_and_returns_a_portable_validated_plan
         );
         assert_eq!(fs::read_to_string(repo.path.join("src/lib.rs"))?, SOURCE);
     }
+
     Ok(())
 }
 
@@ -264,6 +282,7 @@ fn focus_generation_rejects_provider_errors_invalid_json_and_invented_evidence_w
     for provider in ["claude", "codex"] {
         for failure in ["fail", "invalid", "unknown"] {
             let (repo, mut proposed) = fixture(provider)?;
+
             match failure {
                 "invalid" => save_response(&repo, "not a JSON specification")?,
                 "unknown" => {
@@ -272,7 +291,9 @@ fn focus_generation_rejects_provider_errors_invalid_json_and_invented_evidence_w
                 }
                 _ => {}
             }
-            // These providers fail or answer at once; the deadline only bounds a hang.
+
+            // These providers fail or answer at once; the deadline only bounds
+            // a hang.
             let mut generation = Generation::spawn(&repo, provider, failure, "60")?;
             let (status, stdout, stderr) = generation.finish()?;
             assert!(
@@ -299,6 +320,7 @@ fn focus_generation_rejects_provider_errors_invalid_json_and_invented_evidence_w
             assert!(records(&repo)?.is_empty());
         }
     }
+
     Ok(())
 }
 
@@ -308,6 +330,7 @@ fn focus_generation_rejects_source_and_approval_drift_after_evidence_capture() -
         let (repo, plan) = fixture("claude")?;
         let mut generation = Generation::spawn(&repo, "claude", "wait", "60")?;
         generation.ready()?;
+
         if drift == "source" {
             repo.write(
                 "src/lib.rs",
@@ -342,6 +365,7 @@ fn focus_generation_rejects_source_and_approval_drift_after_evidence_capture() -
                 "concurrent approval must be real persisted state"
             );
         }
+
         let before = records(&repo)?;
         repo.write(".fixture/release", "")?;
         let (status, stdout, stderr) = generation.finish()?;
@@ -360,6 +384,7 @@ fn focus_generation_rejects_source_and_approval_drift_after_evidence_capture() -
             "generation must not change concurrent human records"
         );
     }
+
     Ok(())
 }
 
@@ -379,6 +404,7 @@ fn focus_generation_hanging_providers_obey_the_cli_deadline() -> Result<()> {
             "--timeout 1 must bound a provider that sleeps for 30 seconds"
         );
         assert!(stderr.contains("timed out"), "{provider}: {stderr}");
+
         // The total deadline may expire before the provider consumes stdin on a
         // loaded host. If it did start, it must not survive the timeout.
         if let Ok(pid) = fs::read_to_string(generation.directory.join("provider.pid")) {
@@ -394,9 +420,11 @@ fn focus_generation_hanging_providers_obey_the_cli_deadline() -> Result<()> {
                 "timeout must reap the provider process group, not just abandon its output"
             );
         }
+
         assert!(stdout.trim().is_empty());
         assert!(records(&repo)?.is_empty());
     }
+
     Ok(())
 }
 
@@ -432,5 +460,6 @@ fn focus_generation_interrupt_stops_the_provider_process_group() -> Result<()> {
         assert!(stdout.trim().is_empty());
         assert!(records(&repo)?.is_empty());
     }
+
     Ok(())
 }

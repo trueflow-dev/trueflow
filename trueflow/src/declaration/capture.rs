@@ -39,16 +39,19 @@ impl CaptureBudget {
                 path.as_str()
             );
         }
+
         let loaded_bytes = self
             .loaded_bytes
             .checked_add(source_bytes)
             .ok_or_else(|| anyhow!("declaration capture aggregate byte count overflow"))?;
+
         if loaded_bytes > MAX_CAPTURE_AGGREGATE_BYTES {
             bail!(
                 "declaration capture aggregate limit of {MAX_CAPTURE_AGGREGATE_BYTES} bytes exceeded while adding {} ({source_bytes} bytes)",
                 path.as_str()
             );
         }
+
         self.loaded_bytes = loaded_bytes;
         Ok(())
     }
@@ -110,9 +113,11 @@ where
 
     let ignore = DirectScanPathIgnoreMatcher::new(&query.scan_options)?;
     let mut budget = CaptureBudget::default();
+
     match &query.diff_selection {
         ReviewDiffSelection::Targets(targets) => {
             let mut batches = Vec::with_capacity(targets.len());
+
             for (target_index, target) in targets.iter().enumerate() {
                 batches.push(capture_immutable_target(
                     &repo,
@@ -123,6 +128,7 @@ where
                     &mut budget,
                 )?);
             }
+
             hook()?;
             Ok(batches)
         }
@@ -160,12 +166,15 @@ fn capture_immutable_target(
     let mut pairs = Vec::new();
     let mut diagnostics = Vec::new();
     let mut capability_notices = Vec::new();
+
     for changed_path in changed {
         if !changed_pair_selected(&query.path_selection, &changed_path) {
             continue;
         }
+
         let base_ignored = ignore.matches(&changed_path.source_location);
         let head_ignored = ignore.matches(&changed_path.location);
+
         if !base_ignored && let Some(base_tree) = base_tree.as_ref() {
             append_tree_capability_notice(
                 &mut capability_notices,
@@ -173,6 +182,7 @@ fn capture_immutable_target(
                 &changed_path.source_location,
             )?;
         }
+
         if !head_ignored {
             append_tree_capability_notice(
                 &mut capability_notices,
@@ -180,15 +190,18 @@ fn capture_immutable_target(
                 &changed_path.location,
             )?;
         }
+
         let base_language = (!base_ignored)
             .then(|| declaration_language(&changed_path.source_location))
             .flatten();
         let head_language = (!head_ignored)
             .then(|| declaration_language(&changed_path.location))
             .flatten();
+
         if base_language.is_none() && head_language.is_none() {
             continue;
         }
+
         let base = match (base_tree.as_ref(), base_language) {
             (Some(tree), Some(language)) => snapshot_from_tree(
                 tree,
@@ -221,6 +234,7 @@ fn capture_immutable_target(
     }
 
     sort_capability_notices(&mut capability_notices);
+
     Ok(CaptureBatch {
         pairs,
         provenance: CaptureProvenance {
@@ -242,6 +256,7 @@ fn immutable_endpoints<'repo>(
             let base = vcs::first_parent_id(repo, &head)?
                 .map(|id| repo.find_commit(id))
                 .transpose()?;
+
             Ok((base, head))
         }
         ReviewDiffTarget::MainDiff(range) | ReviewDiffTarget::RevisionRange(range) => Ok((
@@ -260,6 +275,7 @@ fn resolved_commit<'repo>(
         .rev_parse_single(revision.as_str())
         .with_context(|| format!("{description} `{revision}` could not be resolved"))?
         .object()?;
+
     object
         .peel_to_commit()
         .with_context(|| format!("{description} `{revision}` must resolve to a commit"))
@@ -276,18 +292,23 @@ fn changed_paths(
 ) -> Result<Vec<ChangedPath>> {
     let changes = repo.diff_tree_to_tree(base_tree, head_tree, None)?;
     let mut paths = Vec::new();
+
     for change in changes {
         let change = change.to_ref();
+
         if change.location().is_empty() || !is_blob_change(&change) {
             continue;
         }
+
         paths.push(ChangedPath::from_change(&change)?);
     }
+
     paths.sort_by(|left, right| {
         left.location
             .cmp(&right.location)
             .then_with(|| left.source_location.cmp(&right.source_location))
     });
+
     Ok(paths)
 }
 
@@ -320,6 +341,7 @@ where
     let head_tree = head.tree()?;
     let status_before = vcs::dirty_files(repo)?;
     let mut capability_notices = Vec::new();
+
     for changed_path in changed
         .iter()
         .filter(|path| changed_pair_selected(&query.path_selection, path))
@@ -331,6 +353,7 @@ where
                 &changed_path.source_location,
             )?;
         }
+
         if !ignore.matches(&changed_path.location) {
             append_worktree_capability_notice(
                 &mut capability_notices,
@@ -339,6 +362,7 @@ where
             )?;
         }
     }
+
     sort_capability_notices(&mut capability_notices);
     let mut selected = changed
         .iter()
@@ -350,6 +374,7 @@ where
             let head_language = (!ignore.matches(&path.location))
                 .then(|| declaration_language(&path.location))
                 .flatten();
+
             (base_language.is_some() || head_language.is_some())
                 .then(|| (path.clone(), base_language, head_language))
         })
@@ -364,6 +389,7 @@ where
     let mut diagnostics = Vec::new();
     let mut fingerprints = Vec::with_capacity(selected.len());
     let target_key = format!("dirty:{}", head_id.as_str());
+
     for (changed_path, base_language, head_language) in &selected {
         let base = match base_language {
             Some(language) => snapshot_from_tree(
@@ -429,6 +455,7 @@ where
     let mut diagnostics = Vec::new();
     let mut fingerprints = Vec::with_capacity(projected.len());
     let target_key = format!("worktree:{}", head_id.as_str());
+
     for (path, language) in projected {
         let (head, fingerprint) =
             snapshot_from_worktree(workdir, &path, Some(language), "head", &target_key, budget)?;
@@ -476,9 +503,11 @@ fn worktree_source_paths(
 ) -> Result<WorktreeSources> {
     let mut glob_builder = GitignoreBuilder::new(".");
     glob_builder.allow_unclosed_class(false);
+
     for pattern in &query.scan_options.ignore_globs {
         glob_builder.add_line(None, pattern)?;
     }
+
     let glob_matcher = glob_builder.build()?;
     let ignore_names = query
         .scan_options
@@ -502,9 +531,11 @@ fn worktree_source_paths(
         let Ok(relative) = entry.path().strip_prefix(&root) else {
             return false;
         };
+
         if relative.as_os_str().is_empty() {
             return true;
         }
+
         if entry
             .path()
             .file_name()
@@ -513,15 +544,18 @@ fn worktree_source_paths(
         {
             return false;
         }
+
         let Ok(repo_path) = RepoPath::from_relative_path(relative) else {
             return false;
         };
+
         if ignore_prefixes
             .iter()
             .any(|prefix| repo_path.is_under(prefix))
         {
             return false;
         }
+
         !glob_matcher
             .matched_path_or_any_parents(
                 relative,
@@ -533,23 +567,30 @@ fn worktree_source_paths(
     let mut seen = HashSet::new();
     let mut projected = Vec::new();
     let mut capability_notices = Vec::new();
+
     for entry in builder.build() {
         let entry = entry?;
+
         if !entry.file_type().is_some_and(|kind| kind.is_file()) {
             continue;
         }
+
         let relative = entry
             .path()
             .strip_prefix(workdir)
             .context("worktree walker returned a path outside the repository")?;
         let path = RepoPath::from_relative_path(relative)?;
+
         if ignore.matches(&path) {
             continue;
         }
+
         seen.insert(path.clone());
+
         if !worktree_path_selected(&query.path_selection, &path) {
             continue;
         }
+
         if let Some(notice) = declaration_file_capability(&path) {
             capability_notices.push(notice);
         } else if let Some(language) = declaration_language(&path) {
@@ -562,12 +603,15 @@ fn worktree_source_paths(
             let is_regular_blob = entry.mode.to_tree_entry_mode().is_some_and(|mode| {
                 matches!(mode.kind(), EntryKind::Blob | EntryKind::BlobExecutable)
             });
+
             if !is_regular_blob {
                 continue;
             }
+
             let Ok(path) = RepoPath::new(entry.path(&index).to_string()) else {
                 continue;
             };
+
             if ignore.matches(&path)
                 || !seen.insert(path.clone())
                 || !worktree_path_selected(&query.path_selection, &path)
@@ -575,6 +619,7 @@ fn worktree_source_paths(
             {
                 continue;
             }
+
             if let Some(notice) = declaration_file_capability(&path) {
                 capability_notices.push(notice);
             } else if let Some(language) = declaration_language(&path) {
@@ -585,6 +630,7 @@ fn worktree_source_paths(
 
     projected.sort_by(|(left, _), (right, _)| left.cmp(right));
     sort_capability_notices(&mut capability_notices);
+
     Ok(WorktreeSources {
         projected,
         capability_notices,
@@ -594,6 +640,7 @@ fn worktree_source_paths(
 fn is_regular_non_symlink_worktree_file(workdir: &Path, path: &RepoPath) -> Result<bool> {
     let mut cursor = workdir.to_path_buf();
     let mut components = Path::new(path.as_str()).components().peekable();
+
     while let Some(component) = components.next() {
         cursor.push(component.as_os_str());
         let metadata = match fs::symlink_metadata(&cursor) {
@@ -602,9 +649,11 @@ fn is_regular_non_symlink_worktree_file(workdir: &Path, path: &RepoPath) -> Resu
             Err(error) => return Err(error.into()),
         };
         let file_type = metadata.file_type();
+
         if file_type.is_symlink() {
             return Ok(false);
         }
+
         if components.peek().is_some() {
             if !file_type.is_dir() {
                 return Ok(false);
@@ -613,6 +662,7 @@ fn is_regular_non_symlink_worktree_file(workdir: &Path, path: &RepoPath) -> Resu
             return Ok(false);
         }
     }
+
     Ok(true)
 }
 
@@ -620,7 +670,8 @@ fn is_regular_non_symlink_worktree_file(workdir: &Path, path: &RepoPath) -> Resu
 enum EndpointSource {
     Absent,
     Captured(SourceSnapshot),
-    /// Bytes that are not UTF-8 cannot be projected; capture reports the file instead.
+    /// Bytes that are not UTF-8 cannot be projected; capture reports the file
+    /// instead.
     InvalidUtf8,
 }
 
@@ -652,9 +703,10 @@ impl EndpointSource {
     }
 }
 
-/// Pairs a changed path's endpoints. A path with an undecodable endpoint is skipped whole and
-/// reported, like block review reports invalid UTF-8 files: half a pair would misreport every
-/// declaration on the readable side as added or deleted.
+/// Pairs a changed path's endpoints. A path with an undecodable endpoint is
+/// skipped whole and reported, like block review reports invalid UTF-8 files:
+/// half a pair would misreport every declaration on the readable side as added
+/// or deleted.
 fn capture_pair(
     target_key: &str,
     changed_path: &ChangedPath,
@@ -667,6 +719,7 @@ fn capture_pair(
         (EndpointSource::InvalidUtf8, _) => Some(&changed_path.source_location),
         _ => None,
     };
+
     if let Some(path) = invalid_path {
         diagnostics.push(CaptureDiagnostic {
             path: Some(PathBuf::from(path.as_str())),
@@ -674,6 +727,7 @@ fn capture_pair(
         });
         return None;
     }
+
     match (base.into_snapshot(), head.into_snapshot()) {
         (None, None) => None,
         (base, head) => Some(snapshot_pair(target_key, changed_path, base, head)),
@@ -691,14 +745,17 @@ fn snapshot_from_tree(
     let Some(entry) = tree.lookup_entry_by_path(Path::new(path.as_str()))? else {
         return Ok(EndpointSource::Absent);
     };
+
     if !matches!(
         entry.mode().kind(),
         EntryKind::Blob | EntryKind::BlobExecutable | EntryKind::Link
     ) {
         return Ok(EndpointSource::Absent);
     }
+
     budget.reserve(path, entry.id().header()?.size())?;
     let blob = entry.object()?.try_into_blob()?;
+
     Ok(EndpointSource::decode(
         path,
         language,
@@ -718,27 +775,33 @@ fn snapshot_from_worktree(
 ) -> Result<(EndpointSource, FileFingerprint)> {
     let absolute = workdir.join(path.as_str());
     let before = file_metadata(&absolute)?;
+
     let Some(before) = before else {
         return Ok((EndpointSource::Absent, FileFingerprint::missing()));
     };
+
     let Some(language) = language else {
         return Ok((
             EndpointSource::Absent,
             FileFingerprint::from_metadata(before, None),
         ));
     };
+
     if !before.is_file {
         return Ok((
             EndpointSource::Absent,
             FileFingerprint::from_metadata(before, None),
         ));
     }
+
     budget.reserve(path, before.len)?;
     let bytes = fs::read(&absolute).with_context(|| format!("failed to read {}", path.as_str()))?;
     let after = file_metadata(&absolute)?.ok_or_else(|| anyhow!(CAPTURE_DRIFT_ERROR))?;
+
     if before != after {
         return Err(anyhow!(CAPTURE_DRIFT_ERROR));
     }
+
     let fingerprint = FileFingerprint::from_metadata(after, Some(BytesHash::from_bytes(&bytes)));
     let source = EndpointSource::decode(path, language, &bytes, endpoint_name, target_key);
     Ok((source, fingerprint))
@@ -760,6 +823,7 @@ fn source_snapshot(
         )
         .as_bytes(),
     );
+
     SourceSnapshot::new(
         SnapshotId::new(format!("source:{identity}")),
         Path::new(path.as_str()),
@@ -791,6 +855,7 @@ fn snapshot_pair(
     } else {
         PathPairEvidence::ExplicitRename
     };
+
     SnapshotPair::new(
         SnapshotPairId::new(format!("pair:{identity}")),
         base,
@@ -809,19 +874,23 @@ fn endpoint(revision: CommitId, block_state: BlockState) -> CaptureEndpointProve
     }
 }
 
-/// Languages with a declaration projector; only their sources are read and budgeted.
+/// Languages with a declaration projector; only their sources are read and
+/// budgeted.
 fn declaration_language(path: &RepoPath) -> Option<Language> {
     let language = detected_language(path)?;
+
     match capabilities_for(language).inventory {
         Capability::Complete | Capability::Partial { .. } => Some(language),
         Capability::NotApplicable { .. } | Capability::Unsupported { .. } => None,
     }
 }
 
-/// Files without a projector are reported from their path alone, never loaded: an
-/// undecodable or oversized unsupported file must not block the supported declarations.
+/// Files without a projector are reported from their path alone, never loaded:
+/// an undecodable or oversized unsupported file must not block the supported
+/// declarations.
 fn declaration_file_capability(path: &RepoPath) -> Option<DeclarationFileCapability> {
     let language = detected_language(path)?;
+
     match capabilities_for(language).inventory {
         Capability::Complete | Capability::Partial { .. } => None,
         inventory @ (Capability::NotApplicable { .. } | Capability::Unsupported { .. }) => {
@@ -836,6 +905,7 @@ fn declaration_file_capability(path: &RepoPath) -> Option<DeclarationFileCapabil
 
 fn detected_language(path: &RepoPath) -> Option<Language> {
     let path = Path::new(path.as_str());
+
     path.extension()
         .and_then(|extension| extension.to_str())
         .and_then(Language::from_extension)
@@ -854,9 +924,11 @@ fn append_tree_capability_notice(
     let Some(notice) = declaration_file_capability(path) else {
         return Ok(());
     };
+
     if tree_contains_source(tree, path)? {
         append_capability_notice(notices, notice);
     }
+
     Ok(())
 }
 
@@ -868,9 +940,11 @@ fn append_worktree_capability_notice(
     let Some(notice) = declaration_file_capability(path) else {
         return Ok(());
     };
+
     if file_metadata(&workdir.join(path.as_str()))?.is_some_and(|metadata| metadata.is_file) {
         append_capability_notice(notices, notice);
     }
+
     Ok(())
 }
 
@@ -965,17 +1039,22 @@ fn fingerprint_file(
 ) -> Result<FileFingerprint> {
     let absolute = workdir.join(path.as_str());
     let before = file_metadata(&absolute)?;
+
     let Some(before) = before else {
         return Ok(FileFingerprint::missing());
     };
+
     if !before.is_file || !hash_contents {
         return Ok(FileFingerprint::from_metadata(before, None));
     }
+
     let bytes = fs::read(&absolute)?;
     let after = file_metadata(&absolute)?.ok_or_else(|| anyhow!(CAPTURE_DRIFT_ERROR))?;
+
     if before != after {
         return Err(anyhow!(CAPTURE_DRIFT_ERROR));
     }
+
     Ok(FileFingerprint::from_metadata(
         after,
         Some(BytesHash::from_bytes(&bytes)),
@@ -993,11 +1072,13 @@ fn validate_worktree_generation(
         .head_commit()
         .ok()
         .and_then(|commit| commit_id(&commit).ok());
+
     if current_head.as_ref() != Some(expected_head)
         || vcs::dirty_files(repo).as_ref().ok() != Some(expected_status)
     {
         return Err(anyhow!(CAPTURE_DRIFT_ERROR));
     }
+
     for (path, expected) in fingerprints {
         if fingerprint_file(workdir, path, expected.bytes_hash.is_some())
             .as_ref()
@@ -1007,5 +1088,6 @@ fn validate_worktree_generation(
             return Err(anyhow!(CAPTURE_DRIFT_ERROR));
         }
     }
+
     Ok(())
 }

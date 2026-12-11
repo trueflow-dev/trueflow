@@ -77,12 +77,14 @@ impl GpgRunner for SystemGpgRunner {
         mode: SigningMode,
     ) -> Result<GpgCommandOutput> {
         let mut cmd = Command::new("gpg");
+
         if matches!(mode, SigningMode::NonInteractive) {
             cmd.arg("--batch")
                 .arg("--no-tty")
                 .arg("--pinentry-mode")
                 .arg("error");
         }
+
         cmd.arg("--detach-sign").arg("--armor");
 
         if let Some(key_id) = key_id {
@@ -102,6 +104,7 @@ impl GpgRunner for SystemGpgRunner {
         }
 
         let output = child.wait_with_output()?;
+
         Ok(GpgCommandOutput {
             success: output.status.success(),
             stdout: output.stdout,
@@ -121,6 +124,7 @@ impl GpgRunner for SystemGpgRunner {
         }
 
         let output = cmd.output().context("Failed to run gpg export")?;
+
         Ok(GpgCommandOutput {
             success: output.status.success(),
             stdout: output.stdout,
@@ -151,6 +155,7 @@ impl GpgRunner for SystemGpgRunner {
         let output = dearmor
             .output()
             .context("Failed to dearmor gpg public key")?;
+
         Ok(GpgCommandOutput {
             success: output.status.success(),
             stdout: output.stdout,
@@ -180,6 +185,7 @@ impl GpgRunner for SystemGpgRunner {
             .stderr(Stdio::piped());
 
         let output = verify.output().context("Failed to run gpgv")?;
+
         Ok(GpgCommandOutput {
             success: output.status.success(),
             stdout: output.stdout,
@@ -249,6 +255,7 @@ impl<R: GpgRunner> GpgClient<R> {
             &signature_path,
             &payload_path,
         )?;
+
         Ok(output.success)
     }
 
@@ -264,12 +271,14 @@ impl<R: GpgRunner> GpgClient<R> {
         let output = self
             .runner
             .dearmor_public_key(&verify_home, &key_path, &keyring_path)?;
+
         if !output.success {
             return Ok(None);
         }
 
         self.keyrings
             .insert(public_key.to_string(), keyring_path.clone());
+
         Ok(Some(keyring_path))
     }
 
@@ -310,6 +319,7 @@ fn output_to_trimmed_utf8(output: Vec<u8>) -> Result<String> {
 fn gpg_error(context: &str, stderr: &[u8]) -> anyhow::Error {
     let stderr = String::from_utf8_lossy(stderr);
     let stderr = stderr.trim();
+
     if stderr.is_empty() {
         anyhow!(context.to_string())
     } else {
@@ -379,6 +389,7 @@ mod tests {
                 .push(fs::read_to_string(payload_path)?);
             let keyring = fs::read_to_string(keyring_path)?;
             let signature = fs::read_to_string(signature_path)?;
+
             Ok(if signature == format!("signed-by:{keyring}") {
                 GpgCommandOutput::success(Vec::new())
             } else {

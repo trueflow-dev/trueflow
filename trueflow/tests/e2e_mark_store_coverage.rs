@@ -187,6 +187,7 @@ fn test_mark_comment_requires_visible_note_text() -> Result<()> {
 
     for note in [None, Some("   ")] {
         let mut args = vec!["mark", "--fingerprint", fingerprint, "--verdict", "comment"];
+
         if let Some(note) = note {
             args.extend(["--note", note]);
         }
@@ -228,6 +229,7 @@ fn test_mark_diff_block_hash_records_block_target() -> Result<()> {
 
     let records = read_repo_review_records(&repo.path)?;
     assert_eq!(records.len(), 1);
+
     match &records[0].target {
         ReviewTargetRef::Block { hash } => assert_eq!(hash.as_str(), fingerprint),
         other => panic!("expected block target, got {other:?}"),
@@ -265,10 +267,12 @@ fn mark_infers_directory_target_with_configured_scan_options() -> Result<()> {
 
     let records = read_repo_review_records(&repo.path)?;
     assert_eq!(records.len(), 1);
+
     match &records[0].target {
         ReviewTargetRef::Tree { hash } => assert_eq!(hash.as_str(), dir_hash),
         other => panic!("expected tree target, got {other:?}"),
     }
+
     assert!(json_array(&repo.run(&["review", "--target", "dir:src", "--json"])?)?.is_empty());
     Ok(())
 }
@@ -315,6 +319,7 @@ fn mark_block_approved(repo: &TestRepo, block: &Block) -> Result<()> {
         &line,
         "--quiet",
     ])?;
+
     Ok(())
 }
 
@@ -343,6 +348,7 @@ fn approvals_of_tui_expanded_children_cover_their_short_parent() -> Result<()> {
     for child in other_children {
         mark_block_approved(&repo, child)?;
     }
+
     let partial = repo.run_raw(&["check"])?;
     assert!(
         !partial.status.success(),
@@ -361,6 +367,7 @@ fn approvals_of_tui_expanded_children_cover_their_short_parent() -> Result<()> {
         "check must count approvals of TUI children: {}",
         String::from_utf8_lossy(&check.stderr)
     );
+
     Ok(())
 }
 
@@ -420,8 +427,8 @@ fn test_mark_signing_failure() -> Result<()> {
         "--quiet",
     ])?;
 
-    // The error message varies by environment (GPG version, locale, whether GPG is installed).
-    // We just verify:
+    // The error message varies by environment (GPG version, locale, whether GPG
+    // is installed). We just verify:
     // 1. The command failed (run_err ensures this)
     // 2. There's some error output mentioning signing-related keywords
     let output_lower = output.to_lowercase();
@@ -558,7 +565,8 @@ fn default_scan_cache_uses_turso_db_and_jsonl_uses_os_cache_dir_with_eviction() 
     run_git(&proj, &["init", "-q"])?;
 
     let bin = env!("CARGO_BIN_EXE_trueflow");
-    // 1. Default TursoDB backend stores scan cache in repo-local `.trueflow/cache/trueflow.db`.
+    // 1. Default TursoDB backend stores scan cache in repo-local
+    //    `.trueflow/cache/trueflow.db`.
     let turso_cold = Command::new(bin)
         .args(["scan", "--json"])
         .env("HOME", &home)
@@ -599,7 +607,8 @@ fn default_scan_cache_uses_turso_db_and_jsonl_uses_os_cache_dir_with_eviction() 
     assert_eq!(warm_json["cache"]["read"].as_str(), Some("hit"));
     assert_eq!(warm_json["cache"]["write"].as_str(), Some("skipped"));
 
-    // 2. Under TursoDB, TRUEFLOW_CACHE_DIR redirects scan cache into `<dir>/scan-cache.db`.
+    // 2. Under TursoDB, TRUEFLOW_CACHE_DIR redirects scan cache into
+    //    `<dir>/scan-cache.db`.
     let turso_override_cache = temp_test_dir("scan_cache_turso_override");
     let turso_override = Command::new(bin)
         .args(["scan", "--json"])
@@ -617,7 +626,8 @@ fn default_scan_cache_uses_turso_db_and_jsonl_uses_os_cache_dir_with_eviction() 
         "TRUEFLOW_CACHE_DIR under TursoDB must create scan-cache.db"
     );
 
-    // 3. Legacy JSONL backend preserves OS cache directory and bounded JSON eviction.
+    // 3. Legacy JSONL backend preserves OS cache directory and bounded JSON
+    //    eviction.
     let output = Command::new(bin)
         .args(["--store-backend", "jsonl", "scan", "--json"])
         .env("HOME", &home)
@@ -657,6 +667,7 @@ fn default_scan_cache_uses_turso_db_and_jsonl_uses_os_cache_dir_with_eviction() 
 
     let bounded_cache = temp_test_dir("scan_cache_bounded_override");
     fs::create_dir_all(&bounded_cache)?;
+
     for idx in 0..135_u32 {
         fs::write(
             bounded_cache.join(format!("scan-stale-{idx:03}-0000.json")),

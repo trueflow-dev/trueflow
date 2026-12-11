@@ -41,11 +41,13 @@ pub(crate) fn body_is_non_trivial(body: Node<'_>, content: &str) -> bool {
         .children(&mut cursor)
         .filter(|child| map_member_kind(*child, content).is_some())
         .count();
+
     if member_count >= 2 {
         return true;
     }
 
     let body_content = &content[body.start_byte()..body.end_byte()];
+
     body_content
         .lines()
         .filter(|line| !line.trim().is_empty())
@@ -64,16 +66,19 @@ pub(crate) fn collect_type_member_spans<'a>(
 
     for child in body.children(&mut cursor) {
         let ts_kind = child.kind();
+
         if matches!(ts_kind, "{" | "}") {
             continue;
         }
 
         let start_byte = child.start_byte();
         let end_byte = child.end_byte();
+
         if is_attribute_node(ts_kind) {
             if pending_start.is_none() {
                 pending_start = Some(start_byte);
             }
+
             pending_end = end_byte;
             continue;
         }
@@ -94,6 +99,7 @@ pub(crate) fn collect_type_member_spans<'a>(
 
     if let Some(start) = pending_start {
         let end = pending_end.max(start);
+
         if end > start {
             members.push(TypeMemberSpan {
                 start_byte: start,
@@ -140,10 +146,12 @@ fn declaration_keyword(node: Node<'_>) -> Option<&str> {
 
 fn map_property_kind(node: Node<'_>, content: &str) -> BlockKind {
     let mut cursor = node.walk();
+
     for child in node.children(&mut cursor) {
         if child.kind() != "value_binding_pattern" {
             continue;
         }
+
         if let Some(mutability) = child.child_by_field_name("mutability") {
             return if mutability.kind() == "let" {
                 BlockKind::Const
@@ -154,6 +162,7 @@ fn map_property_kind(node: Node<'_>, content: &str) -> BlockKind {
     }
 
     let node_content = &content[node.start_byte()..node.end_byte()];
+
     if node_content.contains("let ") {
         BlockKind::Const
     } else {
@@ -193,6 +202,7 @@ mod tests {
         parser
             .set_language(&tree_sitter_swift::LANGUAGE.into())
             .unwrap_or_else(|error| panic!("load swift grammar: {error}"));
+
         parser
             .parse(source, None)
             .unwrap_or_else(|| panic!("parse swift"))
@@ -201,6 +211,7 @@ mod tests {
     fn find_type_body(root: Node<'_>) -> Node<'_> {
         let type_node = find_named_descendant(root, "class_declaration")
             .unwrap_or_else(|| panic!("expected swift class_declaration"));
+
         type_node
             .child_by_field_name("body")
             .unwrap_or_else(|| panic!("expected swift type body"))
@@ -212,6 +223,7 @@ mod tests {
         }
 
         let mut cursor = node.walk();
+
         for child in node.named_children(&mut cursor) {
             if let Some(found) = find_named_descendant(child, kind) {
                 return Some(found);

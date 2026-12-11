@@ -59,6 +59,7 @@ fn candidates_exclude_approved_content_and_include_changed_content() -> Result<(
             .iter()
             .any(|candidate| candidate["target"]["start_line"] == first["target"]["start_line"])
     );
+
     Ok(())
 }
 
@@ -85,6 +86,7 @@ fn portable_plan_rejects_stale_source_and_duplicate_targets() -> Result<()> {
         repo.run_err(&["onboard", "--plan", ".trueflow/onboarding.json", "--json"])?
             .contains("stale")
     );
+
     Ok(())
 }
 
@@ -100,9 +102,11 @@ fn portable_plan_enforces_card_and_reading_budgets() -> Result<()> {
             .contains("64")
     );
     let mut source = String::from("pub fn long_operation() {\n");
+
     for index in 0..450 {
         source.push_str(&format!("    let _value_{index} = {index};\n"));
     }
+
     source.push_str("}\n");
     repo.write("src/lib.rs", &source)?;
     let large = candidates(&repo)?;
@@ -112,6 +116,7 @@ fn portable_plan_enforces_card_and_reading_budgets() -> Result<()> {
         repo.run_err(&["onboard", "--plan", ".trueflow/onboarding.json", "--json"])?
             .contains("reading budget")
     );
+
     Ok(())
 }
 
@@ -122,6 +127,7 @@ fn candidate_pagination_and_subdirectory_queries_are_repository_scoped() -> Resu
     let all = candidates(&repo)?;
     let mut paged = Vec::new();
     let total = all["total_candidates"].as_u64().context("total")?;
+
     for offset in 0..total {
         let page = parse_json(&repo.run(&[
             "onboard",
@@ -133,6 +139,7 @@ fn candidate_pagination_and_subdirectory_queries_are_repository_scoped() -> Resu
         ])?)?;
         paged.push(page["candidates"][0].clone());
     }
+
     assert_eq!(Value::Array(paged), all["candidates"]);
     let nested = parse_json(&repo.run_in(&["onboard", "--candidates"], &repo.path.join("src"))?)?;
     assert_eq!(nested, all);
@@ -147,7 +154,8 @@ fn candidate_query_rejects_a_path_that_matches_no_file() -> Result<()> {
     Ok(())
 }
 
-/// Runs `onboard` against a fake Codex CLI that writes `plan` as its final message.
+/// Runs `onboard` against a fake Codex CLI that writes `plan` as its final
+/// message.
 #[cfg(unix)]
 fn generate_with_fake_codex(
     repo: &TestRepo,
@@ -190,6 +198,7 @@ exit 24
         std::fs::Permissions::from_mode(0o755),
     )?;
     let path = std::env::join_paths([directory.join("bin"), "/usr/bin".into(), "/bin".into()])?;
+
     Ok(std::process::Command::new(env!("CARGO_BIN_EXE_trueflow"))
         .args(["onboard", "--json"])
         .args(extra)
@@ -225,6 +234,7 @@ fn onboarding_generation_has_a_configurable_agentic_deadline() -> Result<()> {
         String::from_utf8_lossy(&repo.run_raw(&["onboard", "--timeout", "0"])?.stderr)
             .contains("--timeout")
     );
+
     Ok(())
 }
 

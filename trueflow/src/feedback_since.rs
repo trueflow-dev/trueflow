@@ -17,9 +17,11 @@ pub struct FeedbackSinceExpr(String);
 impl FeedbackSinceExpr {
     pub fn new(value: impl AsRef<str>) -> Result<Self> {
         let value = value.as_ref().trim();
+
         if value.is_empty() {
             return Err(anyhow!("feedback since value cannot be empty"));
         }
+
         validate_feedback_since_expr(value)?;
         Ok(Self(value.to_string()))
     }
@@ -78,15 +80,19 @@ fn validate_feedback_since_expr(raw: &str) -> Result<()> {
 
 fn resolve_feedback_since(raw: &str, now: DateTime<Utc>) -> Result<ResolvedFeedbackSince> {
     let raw = raw.trim();
+
     if raw.eq_ignore_ascii_case("all") {
         return Ok(ResolvedFeedbackSince::All);
     }
+
     if raw.eq_ignore_ascii_case("last") {
         return Ok(ResolvedFeedbackSince::Last);
     }
+
     if let Ok(timestamp) = raw.parse::<i64>() {
         return Ok(ResolvedFeedbackSince::Timestamp(timestamp));
     }
+
     if let Some(timestamp) = parse_relative_since_timestamp(raw, now)? {
         return Ok(ResolvedFeedbackSince::Timestamp(timestamp));
     }
@@ -98,6 +104,7 @@ fn resolve_feedback_since(raw: &str, now: DateTime<Utc>) -> Result<ResolvedFeedb
                 "Invalid feedback since value '{raw}'. Use 'all', 'last', relative durations like '1h', unix timestamp, or RFC3339 ({error})"
             )
         })?;
+
     Ok(ResolvedFeedbackSince::Timestamp(parsed))
 }
 
@@ -114,10 +121,12 @@ fn parse_relative_since_timestamp(raw: &str, now: DateTime<Utc>) -> Result<Optio
             .chars()
             .filter(|ch| !ch.is_ascii_whitespace())
             .collect::<String>();
+
         compact_storage.as_str()
     } else {
         trimmed
     };
+
     if compact.is_empty() {
         return Ok(None);
     }
@@ -125,6 +134,7 @@ fn parse_relative_since_timestamp(raw: &str, now: DateTime<Utc>) -> Result<Optio
     let split_at = compact
         .find(|ch: char| !ch.is_ascii_digit())
         .unwrap_or(compact.len());
+
     if split_at == 0 || split_at == compact.len() {
         return Ok(None);
     }
@@ -144,6 +154,7 @@ fn parse_relative_since_timestamp(raw: &str, now: DateTime<Utc>) -> Result<Optio
         .timestamp()
         .checked_sub(seconds)
         .ok_or_else(|| anyhow!("relative duration is too large in '{raw}'"))?;
+
     Ok(Some(timestamp))
 }
 

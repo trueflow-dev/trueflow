@@ -19,6 +19,7 @@ fn test_repo_review_summary_collects_in_process_review() -> Result<()> {
             .iter()
             .any(|file| file.path.as_str() == "src/lib.rs")
     );
+
     Ok(())
 }
 
@@ -42,6 +43,7 @@ fn test_repo_scan_without_cache_returns_scanner_results() -> Result<()> {
             .iter()
             .any(|file| file.path.as_str() == "src/lib.rs")
     );
+
     Ok(())
 }
 

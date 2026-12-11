@@ -110,6 +110,7 @@ fn dirty_query(paths: &[&str]) -> Result<ResolvedReviewQuery> {
         .iter()
         .map(|path| RepoPath::new(*path).map(ChangedPath::identity))
         .collect::<Result<HashSet<_>>>()?;
+
     Ok(ResolvedReviewQuery {
         filters: BlockFilters::default(),
         scan_options: ScanOptions::default(),
@@ -192,6 +193,7 @@ impl ReviewFixture {
             .map_err(|()| anyhow::anyhow!("cannot make src/a.rs URI"))?;
         let z_uri = Url::from_file_path(uri_root.join("src/z.rs"))
             .map_err(|()| anyhow::anyhow!("cannot make src/z.rs URI"))?;
+
         Ok(Self {
             repo,
             prepared,
@@ -294,6 +296,7 @@ impl DeclarationRelationshipProvider for FakeProvider {
             .scripts
             .pop_front()
             .unwrap_or_else(|| panic!("unexpected relationship request: {request:#?}"));
+
         match script {
             Script::ProviderFailure => {
                 return Err(ProviderError::ExecutableNotFound(
@@ -407,6 +410,7 @@ impl DeclarationRelationshipProvider for FakeProvider {
                     RelationshipOutcome::Complete { edges: Vec::new() },
                 );
                 let mut stale = current.clone();
+
                 match dimension {
                     StaleDimension::Generation => {
                         rewrite_result_keys(&mut stale, |key| {
@@ -425,10 +429,12 @@ impl DeclarationRelationshipProvider for FakeProvider {
                         });
                     }
                 }
+
                 self.completions.push_back(stale);
                 self.completions.push_back(current);
             }
         }
+
         Ok(())
     }
 
@@ -502,6 +508,7 @@ fn rewrite_result_keys(
         | ProviderCallHierarchyState::Failed { key, .. } => rewrite(key),
         ProviderCallHierarchyState::Stale { received, .. } => rewrite(received),
     }
+
     rewrite(&mut results.uses_types.key);
     rewrite(&mut results.used_by.key);
 }
@@ -666,6 +673,7 @@ fn full_results(
             )],
         }],
     };
+
     Ok(results(request, call_hierarchy, uses_types, used_by))
 }
 
@@ -715,6 +723,7 @@ fn construction_is_lazy_and_untrusted_or_unconfigured_requests_never_reach_the_p
             "not configured",
         ),
     ];
+
     for (case, trust, profile, reason) in cases {
         let mut bridge = RelationshipBridge::new(
             &fixture.prepared,
@@ -728,6 +737,7 @@ fn construction_is_lazy_and_untrusted_or_unconfigured_requests_never_reach_the_p
         assert_unavailable(&update, reason);
         assert!(bridge.poll().is_none(), "{case} queued background work");
     }
+
     Ok(())
 }
 
@@ -764,6 +774,7 @@ fn loading_empty_unsupported_partial_and_provider_failure_reach_distinct_live_gr
             .clone();
 
         let loading = bridge.request(&fixture.alpha)?;
+
         if case == "provider failure" {
             assert_unavailable(&loading, "injected-rust-analyzer");
             assert!(apply(&mut bridge, &mut runtime, loading)?);
@@ -775,6 +786,7 @@ fn loading_empty_unsupported_partial_and_provider_failure_reach_distinct_live_gr
             let completed = bridge
                 .poll()
                 .with_context(|| format!("missing {case} completion"))?;
+
             match (case, completed.state()) {
                 ("supported empty", GraphRelationshipState::NoRelationships) => {}
                 ("unsupported", GraphRelationshipState::Unavailable { reason }) => {
@@ -789,6 +801,7 @@ fn loading_empty_unsupported_partial_and_provider_failure_reach_distinct_live_gr
                 }
                 (_, other) => bail!("{case} completed as {other:?}"),
             }
+
             assert!(apply(&mut bridge, &mut runtime, completed)?, "{case}");
         }
 
@@ -803,6 +816,7 @@ fn loading_empty_unsupported_partial_and_provider_failure_reach_distinct_live_gr
             "{case} relationship state moved the canonical review cursor"
         );
     }
+
     Ok(())
 }
 
@@ -832,9 +846,11 @@ fn inspected_relationship_destination_accepts_its_updates_without_advancing_queu
         }]),
     )?;
     let controller = runtime.controller_mut().context("missing controller")?;
+
     for key in [KeyCode::Tab, KeyCode::Down, KeyCode::Enter] {
         controller.handle_key(key)?;
     }
+
     let selected = runtime
         .selected_target()
         .context("missing inspected destination")?
@@ -853,6 +869,7 @@ fn inspected_relationship_destination_accepts_its_updates_without_advancing_queu
         Some(&fixture.alpha),
         "updates to inspected beta must leave queued alpha pending"
     );
+
     Ok(())
 }
 
@@ -899,9 +916,11 @@ fn completion_for_a_declaration_left_while_in_flight_is_stored_for_its_return() 
         }]),
     )?;
     let controller = runtime.controller_mut().context("missing controller")?;
+
     for key in [KeyCode::Tab, KeyCode::Down, KeyCode::Enter] {
         controller.handle_key(key)?;
     }
+
     assert_eq!(
         runtime
             .selected_target()
@@ -913,6 +932,7 @@ fn completion_for_a_declaration_left_while_in_flight_is_stored_for_its_return() 
         visible.contains("No relationships found") && !visible.contains("Checking…"),
         "returning to alpha must show its finished result: {visible}"
     );
+
     Ok(())
 }
 
@@ -1002,12 +1022,14 @@ fn provider_results_map_exact_targets_into_stable_advisory_groups_without_reorde
             )
         })
         .context("missing external type use")?;
+
     let RelationshipDestination::External {
         context: external_context,
     } = &external_type.destination
     else {
         bail!("selected type-use relationship was not external");
     };
+
     for retained in [
         "file:///registry/types/index.d.ts",
         "5:3-5:21",
@@ -1020,6 +1042,7 @@ fn provider_results_map_exact_targets_into_stable_advisory_groups_without_reorde
             "external type relationship lost {retained:?} provenance: {external_context}"
         );
     }
+
     let unresolved = uses_types
         .iter()
         .find(|relationship| relationship.destination == RelationshipDestination::Unresolved)
@@ -1064,6 +1087,7 @@ fn provider_results_map_exact_targets_into_stable_advisory_groups_without_reorde
         Some(&fixture.config),
         "graph order replaced alpha's canonical successor with beta"
     );
+
     Ok(())
 }
 
@@ -1109,6 +1133,7 @@ fn stale_generation_snapshot_or_declaration_completions_never_mutate_the_live_pa
         assert!(apply(&mut bridge, &mut runtime, current)?);
         assert!(runtime.visible_text().contains("No relationships found"));
     }
+
     Ok(())
 }
 
@@ -1143,6 +1168,7 @@ fn shutdown_discards_in_flight_work_instead_of_applying_it_late() -> Result<()> 
         &GraphRelationshipState::NoRelationships,
         "fixture accidentally completed synchronously"
     );
+
     Ok(())
 }
 
@@ -1190,6 +1216,7 @@ fn documented_declaration_reconciles_the_projected_identifier_instead_of_its_pro
         },
         "the identifier range on the declaration line must reconcile to the review target even when prose names it first"
     );
+
     Ok(())
 }
 
@@ -1223,6 +1250,7 @@ fn historical_snapshot_cannot_become_ready_from_a_different_live_workspace_gener
     )?;
 
     let initial = bridge.request(&alpha)?;
+
     if !matches!(initial.state(), GraphRelationshipState::Unavailable { .. }) {
         let completed = bridge
             .poll()
@@ -1236,6 +1264,7 @@ fn historical_snapshot_cannot_become_ready_from_a_different_live_workspace_gener
             completed.state()
         );
     }
+
     Ok(())
 }
 
@@ -1324,6 +1353,7 @@ fn same_uri_snapshots_with_distinct_hashes_reconcile_within_their_captured_gener
             "same-URI relationship escaped its snapshot/hash generation"
         );
     }
+
     Ok(())
 }
 

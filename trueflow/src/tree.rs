@@ -73,8 +73,9 @@ pub struct TreeNode {
     pub children: Vec<TreeNodeId>,
     pub block: Option<Block>,
     pub language: Option<Language>,
-    /// What reviewing the node covers. A diff review's base-only block, and every block
-    /// expanded from one, shows a deletion; every other node shows content.
+    /// What reviewing the node covers. A diff review's base-only block, and
+    /// every block expanded from one, shows a deletion; every other node shows
+    /// content.
     pub change: ReviewedBlockChange,
 }
 
@@ -87,11 +88,13 @@ enum SpanBlockNodes {
 impl SpanBlockNodes {
     fn insert(&mut self, nodes: &[TreeNode], candidate_id: TreeNodeId) -> bool {
         let candidate_hash = &nodes[candidate_id.0].hash;
+
         match self {
             Self::One(existing_id) => {
                 if &nodes[existing_id.0].hash == candidate_hash {
                     return false;
                 }
+
                 *self = Self::Many(vec![*existing_id, candidate_id]);
                 true
             }
@@ -102,6 +105,7 @@ impl SpanBlockNodes {
                 {
                     return false;
                 }
+
                 existing.push(candidate_id);
                 true
             }
@@ -162,12 +166,14 @@ impl Tree {
                     "hash": node.hash,
                     "children": children,
                 });
+
                 if let Some(block) = node.block.as_ref() {
                     value["start_line"] = json!(block.start_line);
                     value["end_line"] = json!(block.end_line);
                     value["start_byte"] = json!(block.start_byte);
                     value["end_byte"] = json!(block.end_byte);
                 }
+
                 values.insert(id, value);
                 continue;
             }
@@ -184,6 +190,7 @@ impl Tree {
         if let Some(node_id) = self.files_by_path.get(path) {
             return Some(*node_id);
         }
+
         let normalized = RepoPath::new(path).ok()?;
         self.files_by_path.get(&normalized).copied()
     }
@@ -192,6 +199,7 @@ impl Tree {
         if let Some(node_id) = self.dirs_by_path.get(path) {
             return Some(*node_id);
         }
+
         let normalized = RepoPath::new(path).ok()?;
         self.dirs_by_path.get(&normalized).copied()
     }
@@ -208,10 +216,12 @@ impl Tree {
     pub fn ancestors(&self, id: TreeNodeId) -> Vec<TreeNodeId> {
         let mut current = Some(id);
         let mut ancestors = Vec::new();
+
         while let Some(node_id) = current {
             ancestors.push(node_id);
             current = self.node(node_id).parent;
         }
+
         ancestors
     }
 
@@ -224,10 +234,12 @@ impl Tree {
                 self.block_nodes_by_path_span.get(&normalized)?
             }
         };
+
         by_span
             .get(&block.byte_span())?
             .find(&self.nodes, &block.hash)
     }
+
     fn block_has_child_blocks(&self, id: TreeNodeId) -> bool {
         self.node(id)
             .children
@@ -317,8 +329,10 @@ impl Tree {
         workdir_prefix: Option<&str>,
     ) -> bool {
         let mut current = Some(id);
+
         while let Some(node_id) = current {
             let node = self.node(node_id);
+
             match node.kind {
                 TreeNodeKind::Root | TreeNodeKind::Directory => {
                     if approved_targets.contains_tree(&node.hash, &node.path, workdir_prefix) {
@@ -335,6 +349,7 @@ impl Tree {
                         current = node.parent;
                         continue;
                     };
+
                     if approved_targets.contains_block(
                         &node.hash,
                         &node.path,
@@ -345,8 +360,10 @@ impl Tree {
                     }
                 }
             }
+
             current = node.parent;
         }
+
         false
     }
 }
@@ -382,6 +399,7 @@ impl TreeBuilder {
         };
         let mut dirs_by_path = HashMap::new();
         dirs_by_path.insert(RepoPath::root(), root);
+
         Self {
             nodes: vec![root_node],
             root,
@@ -416,10 +434,12 @@ impl TreeBuilder {
         P::Error: std::fmt::Debug,
     {
         let id = self.add_node(parent, TreeNodeKind::File, name, path);
+
         if let Some(node) = self.nodes.get_mut(id.0) {
             node.hash = hash.into();
             node.language = Some(language);
         }
+
         id
     }
 
@@ -461,12 +481,14 @@ impl TreeBuilder {
     {
         let hash = block.hash.clone();
         let id = self.add_node(parent, TreeNodeKind::Block, name, path);
+
         if let Some(node) = self.nodes.get_mut(id.0) {
             node.hash = hash;
             node.block = Some(block);
             node.language = Some(language);
             node.change = change;
         }
+
         id
     }
 
@@ -510,6 +532,7 @@ impl TreeBuilder {
             change: ReviewedBlockChange::Content,
         };
         self.nodes.push(node);
+
         match kind {
             TreeNodeKind::File => {
                 let previous = self.files_by_path.insert(index_path.clone(), id);
@@ -527,6 +550,7 @@ impl TreeBuilder {
             }
             TreeNodeKind::Root | TreeNodeKind::Block => {}
         }
+
         self.children_by_id.entry(parent).or_default().push(id);
         id
     }
@@ -536,6 +560,7 @@ impl TreeBuilder {
         self.attach_children(self.root, root_children);
         self.compute_hashes(self.root);
         let block_nodes_by_path_span = build_block_lookup_indexes(&self.nodes);
+
         Tree {
             nodes: self.nodes,
             root: self.root,
@@ -547,23 +572,28 @@ impl TreeBuilder {
 
     fn attach_children(&mut self, id: TreeNodeId, children: Vec<TreeNodeId>) {
         let mut stack = vec![(id, children)];
+
         while let Some((current, mut children)) = stack.pop() {
             let kind = self.nodes[current.0].kind;
+
             if kind.should_sort_children() {
                 children.sort_by(|a, b| {
                     let a_node = &self.nodes[a.0];
                     let b_node = &self.nodes[b.0];
+
                     a_node
                         .kind
                         .sort_key(&a_node.name)
                         .cmp(&b_node.kind.sort_key(&b_node.name))
                 });
             }
+
             for &child in children.iter().rev() {
                 if let Some(grand_children) = self.children_by_id.remove(&child) {
                     stack.push((child, grand_children));
                 }
             }
+
             if let Some(node) = self.nodes.get_mut(current.0) {
                 node.children = children;
             }
@@ -573,14 +603,18 @@ impl TreeBuilder {
     fn compute_hashes(&mut self, id: TreeNodeId) {
         let mut stack = vec![(id, false)];
         let mut concatenated = String::new();
+
         while let Some((current, visited)) = stack.pop() {
             let kind = self.nodes[current.0].kind;
+
             if matches!(kind, TreeNodeKind::Block | TreeNodeKind::File) {
                 continue;
             }
+
             if !visited {
                 stack.push((current, true));
                 let children = &self.nodes[current.0].children;
+
                 for &child in children.iter().rev() {
                     if !matches!(
                         self.nodes[child.0].kind,
@@ -589,15 +623,19 @@ impl TreeBuilder {
                         stack.push((child, false));
                     }
                 }
+
                 continue;
             }
 
             concatenated.clear();
+
             for &child in &self.nodes[current.0].children {
                 let node = &self.nodes[child.0];
+
                 if !node.kind.is_hash_entry() {
                     continue;
                 }
+
                 concatenated.push_str(node.kind.entry_prefix());
                 concatenated.push(':');
                 concatenated.push_str(&node.name);
@@ -605,6 +643,7 @@ impl TreeBuilder {
                 concatenated.push_str(node.hash.as_str());
                 concatenated.push('|');
             }
+
             self.nodes[current.0].hash = TreeHash::new(hash_str(&concatenated));
         }
     }
@@ -648,6 +687,7 @@ fn build_block_lookup_indexes(
         let Some(block) = node.block.as_ref() else {
             continue;
         };
+
         insert_span_block_node(
             &mut by_path_span,
             nodes,
@@ -711,8 +751,10 @@ pub fn build_tree_from_files_owned(files: Vec<FileState>) -> (Tree, Vec<IndexedT
         );
         container_stack.clear();
         let mut block_nodes = Vec::with_capacity(file.blocks.len());
+
         for block in file.blocks {
             let byte_span = block.byte_span();
+
             while let Some((_, container_span)) = container_stack.last() {
                 if byte_span.start_byte >= container_span.end_byte
                     || !container_span.properly_contains(&byte_span)
@@ -734,6 +776,7 @@ pub fn build_tree_from_files_owned(files: Vec<FileState>) -> (Tree, Vec<IndexedT
                 container_stack.push((node_id, byte_span));
             }
         }
+
         indexed_files.push(IndexedTreeFile {
             path: file.path,
             language: file.language,
@@ -755,6 +798,7 @@ mod tests {
         let end_byte = start_byte
             .checked_add(content.len())
             .unwrap_or_else(|| panic!("test block byte end overflow"));
+
         Block::new(
             content,
             kind,

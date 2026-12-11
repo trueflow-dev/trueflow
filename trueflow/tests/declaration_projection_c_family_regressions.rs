@@ -38,11 +38,13 @@ fn exact_range(source: &str, exact: &str) -> Result<Range<usize>> {
         !source[start + exact.len()..].contains(exact),
         "fixture contains {exact:?} more than once"
     );
+
     Ok(start..start + exact.len())
 }
 
 fn merged_component_ranges(declaration: &DeclarationNode) -> Vec<Range<usize>> {
     let mut merged = Vec::<Range<usize>>::new();
+
     for component in &declaration.components {
         if let Some(previous) = merged.last_mut()
             && previous.end == component.source_range.start
@@ -52,6 +54,7 @@ fn merged_component_ranges(declaration: &DeclarationNode) -> Vec<Range<usize>> {
             merged.push(component.source_range.clone());
         }
     }
+
     merged
 }
 
@@ -68,6 +71,7 @@ fn assert_single_component(
             declaration.components
         );
     };
+
     assert_eq!(component.role, role);
     assert_eq!(component.source_range, exact_range(source, exact)?);
     assert_eq!(component.text, exact);
@@ -83,6 +87,7 @@ fn cpp_same_path_pair(pair_id: &str, base: &str, head: &str) -> SnapshotPair {
             source,
         )
     };
+
     SnapshotPair::new(
         SnapshotPairId::new(pair_id),
         Some(snapshot("base", base)),
@@ -173,6 +178,7 @@ fn cpp_method_prototype_is_owned_only_by_the_method_and_not_its_aggregate() -> R
     assert_eq!(decode.parent_part.as_ref(), Some(&codec.id));
     assert_eq!(codec.review_owner, codec.id);
     assert_eq!(decode.review_owner, decode.id);
+
     for aggregate_component in &codec.components {
         for method_component in &decode.components {
             assert!(
@@ -182,6 +188,7 @@ fn cpp_method_prototype_is_owned_only_by_the_method_and_not_its_aggregate() -> R
             );
         }
     }
+
     assert!(facts.diagnostics.is_empty(), "{:?}", facts.diagnostics);
 
     Ok(())
@@ -242,6 +249,7 @@ fn cpp_overload_documentation_edits_keep_signature_keys_and_pair_as_changed() ->
 
     let base_facts = project("src/conversion.cpp", Language::Cpp, BASE)?;
     let head_facts = project("src/conversion.cpp", Language::Cpp, HEAD)?;
+
     for (signature, base_projection, head_projection, expected_span) in &CASES {
         let base = base_facts
             .declarations()
@@ -261,6 +269,7 @@ fn cpp_overload_documentation_edits_keep_signature_keys_and_pair_as_changed() ->
         assert_eq!(base.source_span, *expected_span);
         assert_eq!(head.source_span, *expected_span);
     }
+
     assert_ne!(
         base_facts.declarations()[0].key,
         base_facts.declarations()[1].key,
@@ -751,6 +760,7 @@ fn c_field_and_enumerator_documentation_is_part_of_the_aggregate_shape() -> Resu
             "};",
         )
     );
+
     for (declaration, documentation) in [
         (config, "/** Port to bind. */\n"),
         (config, "///< Pending connection limit.\n"),
@@ -817,13 +827,17 @@ fn cpp_method_documentation_stays_with_the_method_not_the_class_shape() -> Resul
 #[test]
 fn large_cpp_class_projects_without_quadratic_error_walk() -> Result<()> {
     let mut source = String::from("class BigRecord {\npublic:\n");
+
     for idx in 0..400 {
         source.push_str(&format!("    int field_{idx:03};\n"));
     }
+
     source.push_str("    int compute(int x) {\n");
+
     for idx in 0..400 {
         source.push_str(&format!("        x += field_{idx:03};\n"));
     }
+
     source.push_str("        return x;\n    }\n};\n");
 
     let start = std::time::Instant::now();

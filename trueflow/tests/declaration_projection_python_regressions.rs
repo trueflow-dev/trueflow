@@ -39,6 +39,7 @@ fn abstract_property_surface_is_owned_only_by_the_class_aggregate() -> Result<()
         .find(ABSTRACT_PROPERTY_SURFACE)
         .context("abstract-property fixture surface")?;
     let property_end = property_start + ABSTRACT_PROPERTY_SURFACE.len();
+
     for offset in property_start..property_end {
         let owners = facts
             .declarations()

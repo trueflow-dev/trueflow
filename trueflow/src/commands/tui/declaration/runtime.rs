@@ -28,7 +28,8 @@ use super::{
     DeclarationReviewActionKind, DeclarationReviewStatus, OutlineRow, RelationshipState,
 };
 
-/// One collected declaration together with the immutable capture endpoint that produced it.
+/// One collected declaration together with the immutable capture endpoint that
+/// produced it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreparedDeclarationTarget {
     pub snapshot_pair_id: crate::declaration::snapshot::SnapshotPairId,
@@ -49,8 +50,9 @@ struct MergedDeclarationOccurrence {
     provenance: TargetProvenance,
 }
 
-/// Where a target's source was captured and, for a deleted surface, which comparison head
-/// deleted it. Feedback filters deletion records by that head, not by the source endpoint.
+/// Where a target's source was captured and, for a deleted surface, which
+/// comparison head deleted it. Feedback filters deletion records by that head,
+/// not by the source endpoint.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct TargetProvenance {
     source: CaptureEndpointProvenance,
@@ -94,6 +96,7 @@ impl PreparedDeclarationLaunch {
     pub fn targets(&self) -> &[PreparedDeclarationTarget] {
         &self.targets
     }
+
     pub fn capability_notices(&self) -> &[DeclarationFileCapability] {
         &self.capability_notices
     }
@@ -108,8 +111,8 @@ pub trait DeclarationRecordAppender {
     fn append(&mut self, record: &Record) -> Result<()>;
 }
 
-/// Capture once, diff every captured batch, collect against raw records, and retain endpoint
-/// provenance for each resulting target.
+/// Capture once, diff every captured batch, collect against raw records, and
+/// retain endpoint provenance for each resulting target.
 pub fn prepare_declaration_launch(
     repo_root: &Path,
     query: &ResolvedReviewQuery,
@@ -117,6 +120,7 @@ pub fn prepare_declaration_launch(
 ) -> Result<PreparedDeclarationLaunch> {
     let captures = capture_declaration_sources(repo_root, query)?;
     let mut review_batches = Vec::with_capacity(captures.len());
+
     for capture in &captures {
         let diff = diff_declarations(&capture.pairs)?;
         review_batches.push(
@@ -130,21 +134,26 @@ pub fn prepare_declaration_launch(
     let collected = collect_declaration_review(&collection_query)?;
     let mut seen: BTreeMap<(DeclarationId, String, bool), usize> = BTreeMap::new();
     let mut targets: Vec<PreparedDeclarationTarget> = Vec::with_capacity(collected.items.len());
+
     for item in collected.items {
-        // Overlapping diff targets (for example `rev:HEAD` and `HEAD^..HEAD`) capture the
-        // same surface once per target. Merge identical occurrences onto one target and retain
-        // each occurrence so submitting a review records against every merged occurrence.
+        // Overlapping diff targets (for example `rev:HEAD` and `HEAD^..HEAD`)
+        // capture the same surface once per target. Merge identical occurrences
+        // onto one target and retain each occurrence so submitting a review
+        // records against every merged occurrence.
         let provenance = resolve_target_provenance(&captures, &item)?;
         let merge_key = (
             item.declaration.id.clone(),
             item.snapshot.bytes_hash().as_str().to_owned(),
             matches!(item.diff_unit.change_kind, DeclarationChangeKind::Deleted),
         );
+
         if let Some(&target_index) = seen.get(&merge_key) {
             let existing = &mut targets[target_index];
+
             if existing.latest_verdict.is_none() {
                 existing.latest_verdict = item.latest_verdict;
             }
+
             existing
                 .merged_occurrences
                 .push(MergedDeclarationOccurrence {
@@ -155,9 +164,11 @@ pub fn prepare_declaration_launch(
                 });
             continue;
         }
+
         seen.insert(merge_key, targets.len());
         targets.push(PreparedDeclarationTarget::from_collected(item, provenance));
     }
+
     let documents = build_documents(&targets)?;
     let canonical_order = targets
         .iter()
@@ -178,11 +189,13 @@ fn resolve_target_provenance(
     item: &CollectedDeclarationItem,
 ) -> Result<TargetProvenance> {
     let mut matches = Vec::new();
+
     for capture in captures {
         for pair in &capture.pairs {
             if pair.id != item.snapshot_pair_id {
                 continue;
             }
+
             if pair
                 .base
                 .as_ref()
@@ -194,6 +207,7 @@ fn resolve_target_provenance(
                         pair.id.as_str()
                     )
                 })?;
+
                 // Only a deleted surface is displayed from the comparison base.
                 let RepoRef::Vcs { revision, .. } = &capture.provenance.head.repo_ref else {
                     bail!(
@@ -201,6 +215,7 @@ fn resolve_target_provenance(
                         pair.id.as_str()
                     );
                 };
+
                 matches.push(TargetProvenance {
                     source,
                     deletion: Some(DeclarationDeletion {
@@ -208,6 +223,7 @@ fn resolve_target_provenance(
                     }),
                 });
             }
+
             if pair
                 .head
                 .as_ref()
@@ -220,6 +236,7 @@ fn resolve_target_provenance(
             }
         }
     }
+
     match matches.len() {
         1 => Ok(matches.remove(0)),
         0 => bail!(
@@ -238,6 +255,7 @@ fn resolve_target_provenance(
 fn build_documents(targets: &[PreparedDeclarationTarget]) -> Result<Vec<DeclarationDocument>> {
     let mut grouped: BTreeMap<(RepoPath, String), Vec<&PreparedDeclarationTarget>> =
         BTreeMap::new();
+
     for target in targets {
         grouped
             .entry((
@@ -279,6 +297,7 @@ fn build_documents(targets: &[PreparedDeclarationTarget]) -> Result<Vec<Declarat
             let mut canonical_order = Vec::with_capacity(group.len());
             let mut expanded = std::collections::BTreeSet::new();
             let mut relationships = BTreeMap::new();
+
             for target in group {
                 let declaration = &target.declaration;
                 let owner_id = declaration.id.as_str().to_owned();
@@ -301,18 +320,21 @@ fn build_documents(targets: &[PreparedDeclarationTarget]) -> Result<Vec<Declarat
                 row.status = status_for_verdict(target.latest_verdict.as_ref());
                 canonical_order.push(owner_id.clone());
                 rows.push(row);
+
                 for (index, component) in declaration.components.iter().enumerate() {
                     if component.role == SourceComponentRole::Layout
                         || component.text.trim().is_empty()
                     {
                         continue;
                     }
+
                     rows.push(OutlineRow::aggregate_component(
                         format!("{}::{}:{index}", owner_id, component.role.protocol_tag()),
                         owner_id.clone(),
                         component.source_range.clone(),
                     ));
                 }
+
                 expanded.insert(owner_id.clone());
                 relationships.insert(
                     owner_id,
@@ -377,12 +399,14 @@ fn status_for_verdict(verdict: Option<&Verdict>) -> DeclarationReviewStatus {
     }
 }
 
-/// Marker used when the terminal owns the persistence boundary so it can suspend itself for GPG.
+/// Marker used when the terminal owns the persistence boundary so it can
+/// suspend itself for GPG.
 pub struct ExternalDeclarationPersistence {
     _private: (),
 }
 
-/// Runtime coordinator that persists a validated V5 record before changing review state.
+/// Runtime coordinator that persists a validated V5 record before changing
+/// review state.
 pub struct DeclarationAppRuntime<A> {
     prepared: PreparedDeclarationLaunch,
     identity: Identity,
@@ -433,6 +457,7 @@ impl<A> DeclarationAppRuntime<A> {
             })
             .transpose()?;
         let completed = vec![false; prepared.targets.len()];
+
         Ok(Self {
             prepared,
             identity,
@@ -460,6 +485,7 @@ impl<A> DeclarationAppRuntime<A> {
 
     fn selected_target_index(&self) -> Option<usize> {
         let owner = self.controller.as_ref()?.active_declaration_id();
+
         self.prepared
             .targets
             .iter()
@@ -487,6 +513,7 @@ impl<A> DeclarationAppRuntime<A> {
                     format!("{status}\n\n{review_text}")
                 });
         }
+
         collection_status_text(self.prepared.status())
     }
 
@@ -504,6 +531,7 @@ impl<A> DeclarationAppRuntime<A> {
     pub fn resize(&mut self, inner_width: u16, inner_height: u16) {
         self.inner_width = inner_width;
         self.inner_height = inner_height;
+
         if let Some(controller) = &mut self.controller {
             controller.resize(inner_width, inner_height);
         }
@@ -527,6 +555,7 @@ impl<A> DeclarationAppRuntime<A> {
             .controller
             .as_mut()
             .context("declaration review is already finished")?;
+
         controller.apply_relationship_state(declaration_id, state)
     }
 
@@ -539,16 +568,20 @@ impl<A> DeclarationAppRuntime<A> {
         F: FnMut(&Record) -> Result<()>,
     {
         let (target_index, records) = self.prepare_submission(action)?;
-        // Atomicity boundary: neither status nor cursor changes until persistence succeeds.
+
+        // Atomicity boundary: neither status nor cursor changes until
+        // persistence succeeds.
         for record in &records {
             persist(record)?;
         }
+
         self.finish_submission(target_index, action.kind)
     }
 
-    /// Persists the controller's queued actions in order. A failed save (signing cancelled,
-    /// unwritable store) must not end the session: the review state stays as it was, a typed
-    /// note returns to the editor, and the error stays visible until the next key press.
+    /// Persists the controller's queued actions in order. A failed save
+    /// (signing cancelled, unwritable store) must not end the session: the
+    /// review state stays as it was, a typed note returns to the editor, and
+    /// the error stays visible until the next key press.
     pub fn submit_actions_with_persistence<F>(
         &mut self,
         actions: Vec<DeclarationReviewAction>,
@@ -563,8 +596,10 @@ impl<A> DeclarationAppRuntime<A> {
                 for record in &records {
                     persist(record)?;
                 }
+
                 Ok(())
             })();
+
             match persisted {
                 Ok(()) => self.finish_submission(target_index, action.kind)?,
                 Err(error) => {
@@ -574,6 +609,7 @@ impl<A> DeclarationAppRuntime<A> {
                 }
             }
         }
+
         Ok(())
     }
 
@@ -597,12 +633,14 @@ impl<A> DeclarationAppRuntime<A> {
             DeclarationReviewActionKind::Comment => DeclarationReviewStatus::Commented,
             DeclarationReviewActionKind::Reject => DeclarationReviewStatus::Rejected,
         };
+
         if let Some(controller) = &mut self.controller {
             controller.apply_review_status(
                 self.prepared.targets[target_index].declaration.id.as_str(),
                 status,
             );
         }
+
         self.completed[target_index] = true;
         self.rebuild_controller()
     }
@@ -611,6 +649,7 @@ impl<A> DeclarationAppRuntime<A> {
         while self.completed.get(self.queue_index) == Some(&true) {
             self.queue_index += 1;
         }
+
         let Some(declaration_id) = self
             .queue_current()
             .map(|target| target.declaration.id.as_str().to_owned())
@@ -618,6 +657,7 @@ impl<A> DeclarationAppRuntime<A> {
             self.controller = None;
             return Ok(());
         };
+
         self.controller
             .as_mut()
             .context("declaration document catalog disappeared before review completed")?
@@ -648,9 +688,11 @@ impl<A: DeclarationRecordAppender> DeclarationAppRuntime<A> {
         let action = full_declaration_action(target, kind, note);
         validate_action_for_target(&action, target)?;
         let records = build_records(target, &self.identity, &action)?;
+
         for record in &records {
             self.appender.append(record)?;
         }
+
         self.finish_submission(target_index, kind)
     }
 
@@ -705,6 +747,7 @@ fn validate_action_for_target(
         !anchor.ranges.is_empty(),
         "declaration action anchor has no ranges"
     );
+
     for range in &anchor.ranges {
         ensure!(
             target.snapshot.source().get(range.source_range.clone())
@@ -712,6 +755,7 @@ fn validate_action_for_target(
             "declaration action anchor does not match the captured source"
         );
     }
+
     Ok(())
 }
 
@@ -719,6 +763,7 @@ fn validate_note(action: DeclarationReviewActionKind, note: Option<&str>) -> Res
     if note.is_some_and(|note| note.trim().is_empty()) {
         bail!("declaration review notes cannot be empty");
     }
+
     if matches!(
         action,
         DeclarationReviewActionKind::Comment | DeclarationReviewActionKind::Reject
@@ -728,6 +773,7 @@ fn validate_note(action: DeclarationReviewActionKind, note: Option<&str>) -> Res
             "comment and rejection actions require a non-empty note"
         );
     }
+
     Ok(())
 }
 
@@ -745,6 +791,7 @@ fn build_records(
         identity.clone(),
         action,
     )?);
+
     for merged in &target.merged_occurrences {
         records.push(build_record_for_occurrence(
             &merged.display_path,
@@ -755,6 +802,7 @@ fn build_records(
             action,
         )?);
     }
+
     Ok(records)
 }
 
@@ -805,6 +853,7 @@ fn build_record_for_occurrence(
     };
     let comment_context = (!matches!(action.kind, DeclarationReviewActionKind::Approve))
         .then(|| declaration.projection_text.clone());
+
     build_structured_record(StructuredMarkRequest {
         target: ReviewTargetRef::Declaration {
             hash: declaration.projection_hash.clone(),

@@ -366,6 +366,7 @@ impl<'a> SourceText<'a> {
     /// content and line coordinates are derived from the same slice.
     pub(crate) fn block(&self, kind: BlockKind, byte_span: ByteSpan) -> anyhow::Result<Block> {
         let content = self.slice(byte_span)?;
+
         Ok(Block::new(
             content.to_owned(),
             kind,
@@ -396,12 +397,15 @@ impl<'a> SourceText<'a> {
     /// `content` must be this text's slice for `byte_span`.
     fn line_span_of_slice(&self, byte_span: ByteSpan, content: &str) -> LineSpan {
         let start_line = self.newlines_before(byte_span.start_byte);
+
         if content.is_empty() {
             return LineSpan::new(start_line, start_line);
         }
+
         // A range that stops mid-line still occupies that line.
         let end_line =
             self.newlines_before(byte_span.end_byte) + usize::from(!content.ends_with('\n'));
+
         LineSpan::new(start_line, end_line)
     }
 
@@ -453,6 +457,7 @@ impl<'a> ParentBlock<'a> {
     /// translates its coordinates to the original file.
     pub(crate) fn child(&self, kind: BlockKind, relative_span: ByteSpan) -> anyhow::Result<Block> {
         let parent = self.block;
+
         if parent.content.len() != parent.byte_span().len() {
             return Err(anyhow!(
                 "parent content byte length does not match its source span"
@@ -480,6 +485,7 @@ impl<'a> ParentBlock<'a> {
             .checked_add(relative_span.end_byte)
             .ok_or_else(|| anyhow!("parent-relative end byte overflow"))?;
         let byte_span = ByteSpan::new(start_byte, end_byte);
+
         if byte_span.end_byte > parent.end_byte {
             return Err(anyhow!(
                 "parent-relative byte range {}..{} escapes parent {}..{}",
@@ -592,9 +598,9 @@ pub struct FileState {
     pub language: Language,
     /// Exact hash of the raw file bytes.
     pub bytes_hash: BytesHash,
-    /// Review-tree hash for this file. For files with blocks, this is the ordered
-    /// hash of child block hashes. For leaf-like files with no blocks, this reuses
-    /// the bytes hash.
+    /// Review-tree hash for this file. For files with blocks, this is the
+    /// ordered hash of child block hashes. For leaf-like files with no blocks,
+    /// this reuses the bytes hash.
     pub tree_hash: TreeHash,
     pub blocks: Vec<Block>,
 }
@@ -861,6 +867,7 @@ mod tests {
     #[test]
     fn test_indexed_line_spans_match_newline_counts_for_every_range() {
         const PREFIX: &str = "é\n\r\nab";
+
         for text in ["", "x", "\n", "\n\n", "ab\ncd", "ab\ncd\n", "\nβ\r\n\né\n"] {
             let source = SourceText::new(text);
             let parent =
@@ -874,6 +881,7 @@ mod tests {
                 .unwrap();
             let offset_parent = ParentBlock::new(&offset_parent);
             let boundaries = (0..=text.len()).filter(|&offset| text.is_char_boundary(offset));
+
             for start in boundaries.clone() {
                 for end in boundaries.clone().filter(|&end| end >= start) {
                     let span = ByteSpan::new(start, end);

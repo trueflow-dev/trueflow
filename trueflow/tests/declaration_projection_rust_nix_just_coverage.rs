@@ -19,6 +19,7 @@ fn assert_partial_mentions(capability: &Capability, expected: &str) {
     else {
         panic!("expected Partial capability mentioning {expected:?}, got {capability:?}");
     };
+
     assert!(
         missing_features
             .iter()
@@ -109,6 +110,7 @@ declare_handlers!(generated_handler);
         ("foreign", DeclarationKind::Function),
         ("declare_handlers", DeclarationKind::Macro),
     ];
+
     for (name, kind) in expected {
         assert!(
             declarations
@@ -134,6 +136,7 @@ declare_handlers!(generated_handler);
         "macro-generated omissions require an explicit per-file diagnostic: {:?}",
         facts.diagnostics
     );
+
     Ok(())
 }
 
@@ -185,6 +188,7 @@ fn nix_projects_root_let_and_output_bindings_without_splitting_nested_attrsets()
         "multi-name inherit omission must be explicit: {:?}",
         facts.diagnostics
     );
+
     Ok(())
 }
 
@@ -251,6 +255,7 @@ project_name := "declarations"
         "omitted Just variables require an explicit diagnostic: {:?}",
         facts.diagnostics
     );
+
     Ok(())
 }
 
@@ -279,5 +284,6 @@ fn nix_trailing_same_line_comment_is_not_the_next_binding_documentation() -> Res
         "a trailing comment on c's line must not document d: {:?}",
         documentation("d")?
     );
+
     Ok(())
 }

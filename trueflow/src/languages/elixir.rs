@@ -137,20 +137,24 @@ fn collect_container_blocks(
 
                 for child in do_block.children(&mut cursor) {
                     let ts_kind = child.kind();
+
                     if !child.is_named() && ts_kind != "comment" {
                         continue;
                     }
 
                     let start_byte = child.start_byte();
                     let end_byte = child.end_byte();
+
                     if is_attribute_node(ts_kind) || is_elixir_attribute_node(child, content) {
                         if pending_start.is_none() {
                             pending_start = Some(start_byte);
                         }
+
                         continue;
                     }
 
                     let kind = map_kind(child, content);
+
                     if matches!(kind, BlockKind::Code | BlockKind::Comment) {
                         pending_start = None;
                         continue;
@@ -193,6 +197,7 @@ fn collect_container_blocks(
 fn collect_test_ranges(tree: &Tree, source: &str) -> Result<Vec<ByteSpan>> {
     let mut ranges = Vec::new();
     let mut stack = vec![tree.root_node()];
+
     while let Some(node) = stack.pop() {
         if node.kind() == "call"
             && let Some(target) = call_target_name(node, source)
@@ -206,6 +211,7 @@ fn collect_test_ranges(tree: &Tree, source: &str) -> Result<Vec<ByteSpan>> {
         let children = node.named_children(&mut cursor).collect::<Vec<_>>();
         stack.extend(children.into_iter().rev());
     }
+
     Ok(ranges)
 }
 
@@ -217,6 +223,7 @@ fn split_function_like_block(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
     )
     .context("Failed to parse Elixir function-like block")?;
     let root = tree.root_node();
+
     let Some(call_node) = find_call_with_targets(
         root,
         content,
@@ -239,6 +246,7 @@ fn split_function_like_block(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
     };
 
     let signature_end = signature_end_offset(content, do_block.start_byte());
+
     if signature_end == 0 || signature_end >= content.len() {
         return crate::sub_splitter::split_code_review_units(block);
     }
@@ -261,6 +269,7 @@ fn split_module_like_block(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
     )
     .context("Failed to parse Elixir module-like block")?;
     let root = tree.root_node();
+
     let Some(container) = find_call_with_targets(
         root,
         content,
@@ -270,13 +279,16 @@ fn split_module_like_block(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
     };
 
     let mut nested_blocks = collect_immediate_nested_blocks_in_container(container, content);
+
     if nested_blocks.is_empty() {
         return crate::sub_splitter::split_code_review_units(block);
     }
+
     nested_blocks.sort_by_key(|nested| nested.start_byte);
 
     let mut blocks = Vec::new();
     let mut current = 0;
+
     for nested in nested_blocks {
         if current < nested.start_byte {
             push_non_child_chunk(block, current, nested.start_byte, &mut blocks)?;
@@ -333,6 +345,7 @@ fn split_review_tail(parent: &ParentBlock<'_>, start_offset: usize) -> Result<Ve
                     BlockKind::CodeParagraph,
                 )?);
             }
+
             return Ok(());
         }
 
@@ -347,9 +360,11 @@ fn split_review_tail(parent: &ParentBlock<'_>, start_offset: usize) -> Result<Ve
     };
 
     let mut start = 0;
+
     for mat in re.find_iter(rest) {
         if start < mat.start() {
             let chunk = &rest[start..mat.start()];
+
             if !chunk.is_empty() {
                 push_chunk(chunk, start, mat.start(), false)?;
             }
@@ -362,6 +377,7 @@ fn split_review_tail(parent: &ParentBlock<'_>, start_offset: usize) -> Result<Ve
 
     if start < rest.len() {
         let chunk = &rest[start..];
+
         if !chunk.is_empty() {
             push_chunk(chunk, start, rest.len(), false)?;
         }
@@ -376,10 +392,12 @@ fn leading_hash_comment_prefix_len(chunk: &str) -> Option<usize> {
 
     for line in chunk.split_inclusive('\n') {
         let trimmed = line.trim_start();
+
         if trimmed.trim().is_empty() {
             offset += line.len();
             continue;
         }
+
         if trimmed.starts_with('#') {
             saw_comment = true;
             offset += line.len();
@@ -417,6 +435,7 @@ fn push_non_child_chunk(
 
 fn is_within_exunit_case_module(node: Node<'_>, source: &str) -> bool {
     let mut current = node.parent();
+
     while let Some(candidate) = current {
         if candidate.kind() == "call"
             && let Some(target) = call_target_name(candidate, source)
@@ -424,6 +443,7 @@ fn is_within_exunit_case_module(node: Node<'_>, source: &str) -> bool {
         {
             return module_uses_exunit_case(candidate, source);
         }
+
         current = candidate.parent();
     }
 
@@ -436,13 +456,16 @@ fn module_uses_exunit_case(module_node: Node<'_>, source: &str) -> bool {
     };
 
     let mut cursor = do_block.walk();
+
     for child in do_block.named_children(&mut cursor) {
         if child.kind() != "call" {
             continue;
         }
+
         if call_target_name(child, source).as_deref() != Some("use") {
             continue;
         }
+
         if first_call_argument_text(child, source).as_deref() == Some("ExUnit.Case") {
             return true;
         }
@@ -454,6 +477,7 @@ fn module_uses_exunit_case(module_node: Node<'_>, source: &str) -> bool {
 fn first_call_argument_text(node: Node<'_>, source: &str) -> Option<String> {
     let arguments = first_named_child_of_kind(node, "arguments")?;
     let mut cursor = arguments.walk();
+
     arguments
         .named_children(&mut cursor)
         .next()
@@ -479,6 +503,7 @@ fn call_target_name(node: Node<'_>, source: &str) -> Option<String> {
 
 fn find_call_with_targets<'a>(node: Node<'a>, source: &str, targets: &[&str]) -> Option<Node<'a>> {
     let mut stack = vec![node];
+
     while let Some(current) = stack.pop() {
         if current.kind() == "call"
             && let Some(target) = call_target_name(current, source)
@@ -497,17 +522,20 @@ fn find_call_with_targets<'a>(node: Node<'a>, source: &str, targets: &[&str]) ->
 
 fn first_named_child_of_kind<'a>(node: Node<'a>, kind: &str) -> Option<Node<'a>> {
     let mut cursor = node.walk();
+
     node.named_children(&mut cursor)
         .find(|child| child.kind() == kind)
 }
 
 fn signature_end_offset(content: &str, do_start: usize) -> usize {
     let bytes = content.as_bytes();
+
     if do_start >= bytes.len() {
         return bytes.len();
     }
 
     let mut end = do_start.saturating_add(2);
+
     if bytes.get(end) == Some(&b'\r') && bytes.get(end + 1) == Some(&b'\n') {
         end += 2;
     } else if bytes.get(end) == Some(&b'\n') {

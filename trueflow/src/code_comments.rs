@@ -73,8 +73,9 @@ impl BlockCommentTracker {
         Self::default()
     }
 
-    /// Classifies `chunk` while advancing `/* ... */` block-comment state across
-    /// every line of `chunk` so subsequent paragraph chunks see accurate state.
+    /// Classifies `chunk` while advancing `/* ... */` block-comment state
+    /// across every line of `chunk` so subsequent paragraph chunks see accurate
+    /// state.
     pub fn chunk_is_comment_only(&mut self, chunk: &str, syntax: CommentSyntax) -> bool {
         let mut saw_comment = false;
         let mut saw_code = false;
@@ -96,22 +97,27 @@ impl BlockCommentTracker {
         loop {
             if self.in_block_comment {
                 saw_comment = true;
+
                 if let Some(end) = rest.find("*/") {
                     rest = &rest[end + 2..];
                     self.in_block_comment = false;
                     continue;
                 }
+
                 break;
             }
 
             let trimmed = rest.trim_start();
+
             if trimmed.is_empty() {
                 break;
             }
+
             if syntax.starts_line_comment(trimmed) {
                 saw_comment = true;
                 break;
             }
+
             if let Some(after_open) = trimmed.strip_prefix("/*") {
                 saw_comment = true;
                 self.in_block_comment = true;
@@ -120,6 +126,7 @@ impl BlockCommentTracker {
             }
 
             saw_code = true;
+
             match advance_code_until_comment(trimmed, syntax) {
                 CodeAdvance::EndOfLine => break,
                 CodeAdvance::LineComment => {
@@ -151,14 +158,17 @@ fn advance_code_until_comment(code: &str, syntax: CommentSyntax) -> CodeAdvance<
 
     while idx < bytes.len() {
         let b = bytes[idx];
+
         if let Some(q) = quote {
             if b == b'\\' {
                 idx = (idx + 2).min(bytes.len());
                 continue;
             }
+
             if b == q {
                 quote = None;
             }
+
             idx += 1;
             continue;
         }
@@ -188,8 +198,8 @@ pub fn chunk_is_comment_only(chunk: &str, syntax: CommentSyntax) -> bool {
     BlockCommentTracker::new().chunk_is_comment_only(chunk, syntax)
 }
 
-/// Byte length of leading blank/comment-only lines before the first line of code
-/// in `chunk`, using C-style (`//` and `/* ... */`) comment rules.
+/// Byte length of leading blank/comment-only lines before the first line of
+/// code in `chunk`, using C-style (`//` and `/* ... */`) comment rules.
 pub fn leading_c_style_comment_prefix_len(chunk: &str) -> Option<usize> {
     let mut tracker = BlockCommentTracker::new();
     let mut offset = 0;
@@ -200,15 +210,19 @@ pub fn leading_c_style_comment_prefix_len(chunk: &str) -> Option<usize> {
             offset += line.len();
             continue;
         }
+
         let (line_saw_comment, line_saw_code) = tracker.scan_line(line, CommentSyntax::CStyle);
+
         if line_saw_code {
             return saw_comment.then_some(offset);
         }
+
         if line_saw_comment {
             saw_comment = true;
             offset += line.len();
             continue;
         }
+
         return saw_comment.then_some(offset);
     }
 
@@ -249,6 +263,7 @@ mod tests {
             assert!(!chunk_is_comment_only("*out = value;", syntax));
             assert!(!chunk_is_comment_only("**slot = value;", syntax));
         }
+
         assert_eq!(leading_c_style_comment_prefix_len("*out = value;\n"), None);
     }
 

@@ -482,29 +482,36 @@ fn validate_speed_read_bounds(
     if config.default_wpm == 0 || config.min_wpm == 0 || config.max_wpm == 0 {
         return Err("speed-read WPM values must be greater than 0");
     }
+
     if config.default_chunk_words == 0 || config.min_chunk_words == 0 || config.max_chunk_words == 0
     {
         return Err("speed-read chunk word values must be greater than 0");
     }
+
     if config.min_wpm > config.max_wpm {
         return Err("min_wpm must be <= max_wpm");
     }
+
     if config.default_wpm < config.min_wpm || config.default_wpm > config.max_wpm {
         return Err("default_wpm must be between min_wpm and max_wpm");
     }
+
     if config.min_chunk_words > config.max_chunk_words {
         return Err("min_chunk_words must be <= max_chunk_words");
     }
+
     if config.default_chunk_words < config.min_chunk_words
         || config.default_chunk_words > config.max_chunk_words
     {
         return Err("default_chunk_words must be between min_chunk_words and max_chunk_words");
     }
+
     if !config.punctuation_dwell_multiplier.is_finite()
         || config.punctuation_dwell_multiplier <= 0.0
     {
         return Err("punctuation_dwell_multiplier must be finite and greater than 0");
     }
+
     Ok(())
 }
 
@@ -770,7 +777,8 @@ pub struct BlockFilterConfig {
 impl BlockFilterConfig {
     /// CLI lists replace the matching config list. Kinds named by CLI `only`
     /// are also dropped from an inherited config `exclude`, so asking for a
-    /// kind on the command line never yields nothing; a CLI `exclude` still wins.
+    /// kind on the command line never yields nothing; a CLI `exclude` still
+    /// wins.
     pub fn resolve_filters(
         &self,
         cli_only: &[BlockKind],
@@ -790,6 +798,7 @@ impl BlockFilterConfig {
         } else {
             Cow::Borrowed(cli_exclude)
         };
+
         BlockFilters::from_lists(only_values, &exclude_values)
     }
 }
@@ -839,6 +848,7 @@ impl TrueflowConfig {
         let location = StoreLocation::discover_readonly()?;
         let settings = ResolvedStoreSettings::resolve(store_overrides, &self.store)?;
         let db_path = location.resolve_db_path(&settings)?;
+
         Ok(resolve_scan_options_for_backend(
             &self.scan,
             settings.backend,
@@ -864,10 +874,12 @@ fn resolve_scan_options_for_backend(
                 Some(dir) => dir.join("scan-cache.db"),
                 None => store_db_path,
             };
+
             ScanCacheStorage::Turso { db_path }
         }
         StoreBackendKind::Jsonl => ScanCacheStorage::JsonFiles,
     };
+
     options
 }
 
@@ -896,6 +908,7 @@ impl BlockFilters {
         } else {
             Some(only_set)
         };
+
         Self {
             only,
             exclude: exclude_set,
@@ -907,6 +920,7 @@ impl BlockFilters {
         if self.exclude.contains(&kind) {
             return false;
         }
+
         match &self.only {
             Some(only) => only.contains(&kind),
             None => !self.default_exclude.contains(&kind),
@@ -917,6 +931,7 @@ impl BlockFilters {
         if self.exclude.contains(&kind) {
             return false;
         }
+
         self.only_contains(kind) || !self.default_exclude.contains(&kind)
     }
 
@@ -947,8 +962,10 @@ fn load_from_start_dir(start_dir: &Path, home_dir: Option<&Path>) -> Result<True
 
 fn config_paths_for_start_dir(start_dir: &Path, home_dir: Option<&Path>) -> Vec<PathBuf> {
     let mut paths = Vec::new();
+
     if let Some(home_dir) = home_dir {
         let global_config = home_dir.join(GLOBAL_CONFIG_FILE_NAME);
+
         if global_config.is_file() {
             paths.push(global_config);
         }
@@ -956,13 +973,17 @@ fn config_paths_for_start_dir(start_dir: &Path, home_dir: Option<&Path>) -> Vec<
 
     let mut ancestor_paths = Vec::new();
     let mut current = Some(start_dir);
+
     while let Some(dir) = current {
         let candidate = dir.join(CONFIG_FILE_NAME);
+
         if candidate.is_file() {
             ancestor_paths.push(candidate);
         }
+
         current = dir.parent();
     }
+
     ancestor_paths.reverse();
     paths.extend(ancestor_paths);
     paths
@@ -977,6 +998,7 @@ fn load_from_config_paths(paths: &[PathBuf]) -> Result<TrueflowConfig> {
         .iter()
         .map(|path| read_config_value(path))
         .collect::<Result<Vec<_>>>()?;
+
     merge_config_values(values).with_context(|| {
         format!(
             "Failed to parse merged config from {}",
@@ -985,20 +1007,24 @@ fn load_from_config_paths(paths: &[PathBuf]) -> Result<TrueflowConfig> {
     })
 }
 
-/// Merges config layers key-by-key, later layers winning, and parses the result.
+/// Merges config layers key-by-key, later layers winning, and parses the
+/// result.
 fn merge_config_values(
     values: impl IntoIterator<Item = toml::Value>,
 ) -> std::result::Result<TrueflowConfig, toml::de::Error> {
     let mut merged = toml::Value::Table(toml::Table::new());
+
     for value in values {
         merge_toml_values(&mut merged, value);
     }
+
     merged.try_into()
 }
 
 fn read_config_value(path: &Path) -> Result<toml::Value> {
     let content = std::fs::read_to_string(path)
         .with_context(|| format!("Failed to read config: {}", path.display()))?;
+
     toml::from_str(&content).with_context(|| format!("Failed to parse config: {}", path.display()))
 }
 
@@ -1031,6 +1057,7 @@ where
     D: Deserializer<'de>,
 {
     let values = Vec::<String>::deserialize(deserializer)?;
+
     values
         .into_iter()
         .map(|value| value.parse().map_err(serde::de::Error::custom))
@@ -1042,6 +1069,7 @@ where
     D: Deserializer<'de>,
 {
     let values = Vec::<String>::deserialize(deserializer)?;
+
     values
         .into_iter()
         .map(|value| RepoPath::new(value).map_err(serde::de::Error::custom))
@@ -1055,11 +1083,13 @@ where
     let values = Vec::<String>::deserialize(deserializer)?;
     let mut builder = GitignoreBuilder::new(".");
     builder.allow_unclosed_class(false);
+
     for pattern in &values {
         builder.add_line(None, pattern).map_err(|err| {
             serde::de::Error::custom(format!("invalid scan ignore glob {pattern:?}: {err}"))
         })?;
     }
+
     Ok(values)
 }
 
@@ -1069,12 +1099,15 @@ where
 {
     let value = String::deserialize(deserializer)?;
     let mut chars = value.chars();
+
     let Some(ch) = chars.next() else {
         return Err(serde::de::Error::custom("expected a single character"));
     };
+
     if chars.next().is_some() {
         return Err(serde::de::Error::custom("expected a single character"));
     }
+
     Ok(ch)
 }
 
@@ -1083,6 +1116,7 @@ where
     D: Deserializer<'de>,
 {
     let value = String::deserialize(deserializer)?;
+
     value.parse().map_err(|err| {
         serde::de::Error::custom(format!(
             "invalid pass_budget {value:?}: {err:#} (use seconds or minutes, e.g. \"90s\" or \"5m\", up to 60m)"
@@ -1150,6 +1184,7 @@ impl SpeedReadDefaultsWriter {
             )
         };
         let updated_value: toml::Value = toml::from_str(&updated).with_context(invalid_update)?;
+
         match layers.iter_mut().find(|(layer, _)| *layer == path) {
             Some((_, value)) => *value = updated_value,
             None => {
@@ -1157,6 +1192,7 @@ impl SpeedReadDefaultsWriter {
                 layers.insert(index, (path.clone(), updated_value));
             }
         }
+
         merge_config_values(layers.into_iter().map(|(_, value)| value))
             .with_context(invalid_update)?;
 
@@ -1168,6 +1204,7 @@ impl SpeedReadDefaultsWriter {
                 )
             })?;
         }
+
         std::fs::write(&path, updated)
             .with_context(|| format!("Failed to write config update: {}", path.display()))?;
 
@@ -1211,6 +1248,7 @@ fn project_layer_insert_index(layers: &[(PathBuf, toml::Value)], path: &Path) ->
     let Some(dir) = path.parent() else {
         return layers.len();
     };
+
     layers
         .iter()
         .position(|(layer, _)| {
@@ -1238,7 +1276,8 @@ fn speed_read_defaults_document(
     Ok(document.to_string())
 }
 
-/// Returns `parent[key]` as a standard or inline table, creating a table when absent.
+/// Returns `parent[key]` as a standard or inline table, creating a table when
+/// absent.
 fn child_table_like<'a>(
     parent: &'a mut dyn TableLike,
     key: &str,
@@ -1247,6 +1286,7 @@ fn child_table_like<'a>(
     if parent.get(key).is_none() {
         parent.insert(key, Item::Table(Table::new()));
     }
+
     parent
         .get_mut(key)
         .and_then(Item::as_table_like_mut)
@@ -1452,6 +1492,7 @@ cache = false
                 "unexpected error for {budget:?}: {err}"
             );
         }
+
         let err =
             toml::from_str::<TrueflowConfig>("[tui.keybinds]\nfocused_pass = \"a\"\n").unwrap_err();
         assert!(
@@ -2061,6 +2102,7 @@ max_context_lines = 24
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).unwrap_or_else(|err| panic!("create parent: {err}"));
         }
+
         std::fs::write(path, content).unwrap_or_else(|err| panic!("write config: {err}"));
     }
 
@@ -2073,6 +2115,7 @@ max_context_lines = 24
         let dir = path
             .parent()
             .unwrap_or_else(|| panic!("config path should have a parent"));
+
         SpeedReadDefaultsWriter::in_dir(dir.to_path_buf()).save(default_wpm, chunk_words)
     }
 

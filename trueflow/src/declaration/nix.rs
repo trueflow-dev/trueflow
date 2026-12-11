@@ -58,17 +58,20 @@ pub(super) fn project(
         diagnostics: Vec::new(),
     };
     let root = tree.root_node();
+
     if let Some(expression) = root.child_by_field_name("expression").or_else(|| {
         let mut cursor = root.walk();
         root.named_children(&mut cursor).next()
     }) {
         projector.collect_root_expression(expression)?;
     }
+
     if root.has_error() {
         projector.diagnostics.push(ProjectionDiagnostic::new(
             "Nix source contains syntax errors; bindings with malformed projected surfaces were omitted",
         ));
     }
+
     Ok((projector.declarations, projector.diagnostics))
 }
 
@@ -84,6 +87,7 @@ impl Projector<'_> {
                 if let Some(bindings) = binding_set(expression) {
                     self.collect_binding_set(bindings, BindingScope::Let)?;
                 }
+
                 if let Some(body) = expression.child_by_field_name("body") {
                     self.collect_root_expression(body)?;
                 }
@@ -113,6 +117,7 @@ impl Projector<'_> {
             )),
             _ => {}
         }
+
         Ok(())
     }
 
@@ -120,19 +125,23 @@ impl Projector<'_> {
         let mut pending_comments = Vec::<Range<usize>>::new();
         let mut previous_item_end_row = None;
         let mut cursor = bindings.walk();
+
         for child in bindings.named_children(&mut cursor) {
             match child.kind() {
                 "comment" => {
-                    // A comment trailing the previous item on its line never documents the next.
+                    // A comment trailing the previous item on its line never
+                    // documents the next.
                     if previous_item_end_row == Some(child.start_position().row) {
                         pending_comments.clear();
                         continue;
                     }
+
                     if pending_comments.last().is_some_and(|previous| {
                         !comments_are_contiguous(self.source, previous.end, child.start_byte())
                     }) {
                         pending_comments.clear();
                     }
+
                     pending_comments.push(child.byte_range());
                     continue;
                 }
@@ -154,8 +163,10 @@ impl Projector<'_> {
                 }
                 _ => pending_comments.clear(),
             }
+
             previous_item_end_row = Some(child.end_position().row);
         }
+
         Ok(())
     }
 
@@ -169,10 +180,12 @@ impl Projector<'_> {
             self.omitted(binding, "binding without an attribute path");
             return Ok(());
         };
+
         let Some(name) = static_attribute_name(attrpath, self.source) else {
             self.omitted(binding, "binding with a nested or dynamic attribute path");
             return Ok(());
         };
+
         let Some(expression) = binding.child_by_field_name("expression") else {
             self.omitted(binding, &format!("binding {name} without a value"));
             return Ok(());
@@ -191,6 +204,7 @@ impl Projector<'_> {
                 trim_ascii_end(self.source, binding.start_byte(), binding.end_byte()),
             )
         };
+
         if projection_end <= binding.start_byte() || binding.has_error() || expression.is_missing()
         {
             self.omitted(binding, &format!("malformed binding {name}"));
@@ -218,6 +232,7 @@ impl Projector<'_> {
             self.omitted(inherit, "inherit statement without attributes");
             return Ok(());
         };
+
         let mut cursor = attrs.walk();
         let names = attrs
             .named_children(&mut cursor)
@@ -227,6 +242,7 @@ impl Projector<'_> {
             let mut cursor = attrs.walk();
             attrs.named_children(&mut cursor).count()
         };
+
         if names.len() != 1 || all_attr_count != 1 {
             let statement = node_text(inherit, self.source).unwrap_or("inherit").trim();
             self.diagnostics.push(ProjectionDiagnostic::new(format!(
@@ -234,10 +250,13 @@ impl Projector<'_> {
             )));
             return Ok(());
         }
+
         let Some(name) = names.into_iter().next() else {
             return Ok(());
         };
+
         let end = trim_ascii_end(self.source, inherit.start_byte(), inherit.end_byte());
+
         self.push_declaration(
             inherit,
             name,
@@ -297,6 +316,7 @@ impl Projector<'_> {
             children: Vec::<DeclarationId>::new(),
             type_use_sites: Vec::new(),
         });
+
         Ok(())
     }
 
@@ -310,6 +330,7 @@ impl Projector<'_> {
 
 fn binding_set(node: Node<'_>) -> Option<Node<'_>> {
     let mut cursor = node.walk();
+
     node.named_children(&mut cursor)
         .find(|child| child.kind() == "binding_set")
 }
@@ -318,17 +339,22 @@ fn static_attribute_name(node: Node<'_>, source: &str) -> Option<String> {
     if node.kind() == "interpolation" || has_descendant_kind(node, "interpolation") {
         return None;
     }
+
     if node.kind() == "attrpath" {
         let mut cursor = node.walk();
         let attrs = node.named_children(&mut cursor).collect::<Vec<_>>();
+
         if attrs.len() != 1 {
             return None;
         }
     }
+
     let text = node_text(node, source)?.trim();
+
     if text.is_empty() {
         return None;
     }
+
     Some(
         text.strip_prefix('"')
             .and_then(|text| text.strip_suffix('"'))
@@ -339,6 +365,7 @@ fn static_attribute_name(node: Node<'_>, source: &str) -> Option<String> {
 
 fn has_descendant_kind(node: Node<'_>, kind: &str) -> bool {
     let mut cursor = node.walk();
+
     node.named_children(&mut cursor)
         .any(|child| child.kind() == kind || has_descendant_kind(child, kind))
 }
@@ -347,6 +374,7 @@ fn function_signature_end(function: Node<'_>, source: &str) -> usize {
     let Some(body) = function.child_by_field_name("body") else {
         return trim_ascii_end(source, function.start_byte(), function.end_byte());
     };
+
     if body.kind() == "function_expression" {
         function_signature_end(body, source)
     } else {
@@ -363,6 +391,7 @@ fn trim_ascii_end(source: &str, start: usize, mut end: usize) -> usize {
     {
         end -= 1;
     }
+
     end
 }
 
@@ -374,6 +403,7 @@ fn take_attached_comments(
     let attached = pending
         .last()
         .is_some_and(|comment| comments_are_contiguous(source, comment.end, item_start));
+
     if attached {
         std::mem::take(pending)
     } else {
@@ -386,6 +416,7 @@ fn comments_are_contiguous(source: &str, start: usize, end: usize) -> bool {
     let Some(gap) = source.get(start..end) else {
         return false;
     };
+
     gap.bytes().all(|byte| byte.is_ascii_whitespace())
         && gap.bytes().filter(|byte| *byte == b'\n').count() <= 1
 }
@@ -400,6 +431,7 @@ fn declaration_components(
     let mut cursor = documentation
         .first()
         .map_or(item.start, |range| range.start);
+
     for range in documentation {
         push_component(
             &mut components,
@@ -415,6 +447,7 @@ fn declaration_components(
         )?;
         cursor = range.end;
     }
+
     push_component(
         &mut components,
         source,
@@ -434,6 +467,7 @@ fn push_component(
     if range.is_empty() {
         return Ok(());
     }
+
     let text = source
         .get(range.clone())
         .context("Nix declaration component was not on UTF-8 boundaries")?;
@@ -442,6 +476,7 @@ fn push_component(
         source_range: range,
         text: text.to_owned(),
     });
+
     Ok(())
 }
 

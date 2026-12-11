@@ -27,6 +27,7 @@ fn added_rust_pair(pair_id: &str, snapshot_id: &str, path: &str, source: &str) -
 
 fn describes_missing_endpoints(message: &str) -> bool {
     let message = message.to_ascii_lowercase();
+
     (message.contains("endpoint")
         && (message.contains("missing")
             || message.contains("neither")

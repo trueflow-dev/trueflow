@@ -7,6 +7,7 @@ use std::collections::HashSet;
 
 pub fn action_block_ids(navigator: &ReviewNavigator, node_id: TreeNodeId) -> Vec<TreeNodeId> {
     let node = navigator.tree.node(node_id);
+
     match node.kind {
         TreeNodeKind::Block => {
             if navigator.tree.is_container_block(node_id) {
@@ -63,6 +64,7 @@ pub fn action_record_shape(
                     ReviewTreeContent::FullScan => every_block_under_is_shown(navigator, node_id),
                     ReviewTreeContent::Diff => false,
                 };
+
             if node_is_exactly_its_shown_blocks {
                 ActionRecordShape::Node
             } else {
@@ -74,8 +76,10 @@ pub fn action_record_shape(
 
 fn every_block_under_is_shown(navigator: &ReviewNavigator, node_id: TreeNodeId) -> bool {
     let mut stack = vec![node_id];
+
     while let Some(id) = stack.pop() {
         let node = navigator.tree.node(id);
+
         if matches!(node.kind, TreeNodeKind::Block)
             && !navigator.is_visible_block(id)
             && !navigator.is_collapsible_approved_block(id)
@@ -86,8 +90,10 @@ fn every_block_under_is_shown(navigator: &ReviewNavigator, node_id: TreeNodeId) 
         {
             return false;
         }
+
         stack.extend(node.children.iter().copied());
     }
+
     true
 }
 
@@ -98,10 +104,12 @@ pub fn next_review_target(
     node_id: TreeNodeId,
 ) -> Option<TreeNodeId> {
     let node = navigator.tree.node(node_id);
+
     match node.kind {
         TreeNodeKind::Block => {
             if navigator.tree.is_container_block(node_id) {
                 let subtree_blocks = navigator.visible_descendant_block_id_set(node_id);
+
                 review_order.next_remaining_after(
                     ReviewAnchor::Subtree(&subtree_blocks),
                     remaining_reviewable,
@@ -113,6 +121,7 @@ pub fn next_review_target(
         }
         _ => {
             let subtree_blocks = navigator.visible_descendant_block_id_set(node_id);
+
             review_order
                 .next_remaining_after(ReviewAnchor::Subtree(&subtree_blocks), remaining_reviewable)
         }
@@ -135,6 +144,7 @@ mod tests {
 
     fn navigator_from_blocks(tree: Tree, block_ids: &[TreeNodeId]) -> ReviewNavigator {
         let unreviewed = block_ids.iter().copied().collect::<HashSet<_>>();
+
         ReviewNavigator::new(tree, unreviewed)
             .unwrap_or_else(|error| panic!("failed to build navigator: {error}"))
     }
@@ -270,6 +280,7 @@ mod tests {
                 test_block(BlockKind::Struct, 10),
                 Language::Rust,
             );
+
             (builder.finalize(), root, file, first, second)
         };
         let (tree, root, file, first, second) = build();
@@ -297,6 +308,7 @@ mod tests {
             action_record_shape(&first_shown, first, &approved, ReviewTreeContent::Diff),
             ActionRecordShape::Node
         );
+
         for verdict in [Verdict::Comment, Verdict::Rejected] {
             assert_eq!(
                 action_record_shape(&first_shown, file, &verdict, ReviewTreeContent::Diff),
@@ -435,8 +447,9 @@ mod tests {
             Language::Rust,
         );
         let tree = builder.finalize();
-        // Realistic full-scan navigator: leaf reviewable blocks (`method`, `tail`) are shown,
-        // while `impl_block` (container) and `gap` (whitespace) are skipped by default.
+        // Realistic full-scan navigator: leaf reviewable blocks (`method`,
+        // `tail`) are shown, while `impl_block` (container) and `gap`
+        // (whitespace) are skipped by default.
         let navigator = navigator_from_blocks(tree, &[method, tail]);
 
         assert_eq!(
@@ -449,8 +462,9 @@ mod tests {
             ActionRecordShape::Node
         );
 
-        // When `method` was already approved by the same reviewer (or earlier in this session),
-        // approving `file` still collapses to one File record instead of per-block records.
+        // When `method` was already approved by the same reviewer (or earlier
+        // in this session), approving `file` still collapses to one File record
+        // instead of per-block records.
         let mut partial = navigator;
         assert!(partial.remove_visible_block(method));
         assert_eq!(

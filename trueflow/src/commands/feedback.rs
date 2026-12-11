@@ -246,6 +246,7 @@ fn write_feedback_cursor_update(update: Option<FeedbackCursorUpdate>) -> Result<
     {
         guard.commit(database.records(), &exported_record_ids)?;
     }
+
     Ok(())
 }
 
@@ -383,6 +384,7 @@ impl std::fmt::Display for PullRequestFeedbackSkipReason {
             }
             Self::DeclarationAnchorUnsupported => "declaration comment delivery is not supported",
         };
+
         f.write_str(message)
     }
 }
@@ -562,6 +564,7 @@ where
             load_pull_request_feedback_snapshot_with(&store, effective_since.resolve()?, || {
                 store.load_database()
             })?;
+
         filter_pull_request_feedback_records(
             &config,
             repo_root,
@@ -639,6 +642,7 @@ fn ensure_delivery_snapshot_matches_metadata(
             metadata.pr
         ));
     }
+
     if snapshot.head_sha != metadata.head_sha {
         return Err(anyhow!(
             "GitHub delivery snapshot head {} does not match local pull request head {}; refusing delivery",
@@ -646,6 +650,7 @@ fn ensure_delivery_snapshot_matches_metadata(
             metadata.head_sha
         ));
     }
+
     Ok(())
 }
 
@@ -704,9 +709,11 @@ where
             | GitHubDeliveryIntent::CreatePendingReviewWithGeneralFeedback { .. } => {
                 let may_create =
                     find_trueflow_pending_review(session.ledger(), metadata, &snapshot)?.is_none();
+
                 if may_create {
                     ensure_viewer_has_no_pending_review(&snapshot)?;
                 }
+
                 may_create
             }
             GitHubDeliveryIntent::AppendReviewThread {
@@ -724,15 +731,18 @@ where
                 },
             ),
         };
+
         if !may_dispatch {
             session.ledger_mut().cancel_prepared(&operation.id)?;
             session.save()?;
             continue;
         }
+
         dispatch_prepared_delivery_operation(session, metadata, &operation, client)?;
         snapshot = client.pull_request_delivery_snapshot(&metadata.pr)?;
         ensure_delivery_snapshot_matches_metadata(&snapshot, metadata)?;
     }
+
     Ok(snapshot)
 }
 
@@ -792,6 +802,7 @@ where
                     comments: delivery_record_receipts(&operation.intent),
                 },
             )?;
+
             review.html_url
         }
         GitHubDeliveryIntent::AppendReviewThread {
@@ -814,6 +825,7 @@ where
                 &comment.comment,
                 &operation.id.to_string(),
             )?;
+
             if receipt.operation_id != operation.id.to_string() {
                 return Err(anyhow!(
                     "GitHub returned review thread receipt for operation {}, expected {}; leaving delivery InFlight",
@@ -821,6 +833,7 @@ where
                     operation.id
                 ));
             }
+
             session.ledger_mut().accept_append(
                 &operation.id,
                 GitHubDeliveryCommentReceipt {
@@ -830,6 +843,7 @@ where
                     comment_node_id: None,
                 },
             )?;
+
             review.html_url
         }
         GitHubDeliveryIntent::AppendReviewBody {
@@ -852,6 +866,7 @@ where
                     })
                     .collect(),
             )?;
+
             review_url.clone()
         }
     };
@@ -913,10 +928,13 @@ fn reconcile_in_flight_delivery_operation(
                         )
                 })
                 .collect::<Vec<_>>();
+
             if matching_reviews.len() != 1 {
                 return Err(unreconciled_in_flight_error(operation));
             }
+
             let review = matching_reviews[0];
+
             let Some(review_id) = review.database_id.filter(|id| *id != 0) else {
                 return Err(unreconciled_in_flight_error(operation));
             };
@@ -945,6 +963,7 @@ fn reconcile_in_flight_delivery_operation(
                     comments: receipts,
                 },
             )?;
+
             if review.state.is_terminal() {
                 session.ledger_mut().tombstone_pending_review(
                     &metadata.pr,
@@ -952,6 +971,7 @@ fn reconcile_in_flight_delivery_operation(
                     GitHubDeliveryTerminalReason::Submitted,
                 )?;
             }
+
             Ok(())
         }
         GitHubDeliveryIntent::AppendReviewThread {
@@ -971,9 +991,11 @@ fn reconcile_in_flight_delivery_operation(
             }) else {
                 return Err(unreconciled_in_flight_error(operation));
             };
+
             let receipt = remote_comment_receipt(snapshot, review_node_id, comment)?
                 .ok_or_else(|| unreconciled_in_flight_error(operation))?;
             session.ledger_mut().accept_append(&operation.id, receipt)?;
+
             if review.state.is_terminal() {
                 session.ledger_mut().tombstone_pending_review(
                     &metadata.pr,
@@ -981,6 +1003,7 @@ fn reconcile_in_flight_delivery_operation(
                     GitHubDeliveryTerminalReason::Submitted,
                 )?;
             }
+
             Ok(())
         }
         GitHubDeliveryIntent::AppendReviewBody {
@@ -1002,6 +1025,7 @@ fn reconcile_in_flight_delivery_operation(
             }) else {
                 return Err(unreconciled_in_flight_error(operation));
             };
+
             session.ledger_mut().accept_append_body(
                 &operation.id,
                 records
@@ -1014,6 +1038,7 @@ fn reconcile_in_flight_delivery_operation(
                     })
                     .collect(),
             )?;
+
             if review.state.is_terminal() {
                 session.ledger_mut().tombstone_pending_review(
                     &metadata.pr,
@@ -1021,6 +1046,7 @@ fn reconcile_in_flight_delivery_operation(
                     GitHubDeliveryTerminalReason::Submitted,
                 )?;
             }
+
             Ok(())
         }
     }
@@ -1047,12 +1073,15 @@ fn remote_comment_receipt(
 
         for comment in &thread.comments {
             let marker = parse_trueflow_delivery_marker(&comment.body)?;
+
             let Some(GitHubDeliveryMarker::ReviewThread { operation_id }) = marker else {
                 continue;
             };
+
             if operation_id != expected_operation_id {
                 continue;
             }
+
             if comment.reply_to_node_id.is_some()
                 || !comment.viewer_did_author
                 || comment.review_node_id.as_deref() != Some(review_node_id)
@@ -1063,6 +1092,7 @@ fn remote_comment_receipt(
                     expected.operation_id
                 ));
             }
+
             receipts.push(GitHubDeliveryCommentReceipt {
                 record_id: expected.record_id.clone(),
                 operation_id: expected.operation_id,
@@ -1114,6 +1144,7 @@ fn reconcile_pending_delivery_reviews(
             }
             Some(_) => None,
         };
+
         if let Some(reason) = reason {
             session
                 .ledger_mut()
@@ -1121,6 +1152,7 @@ fn reconcile_pending_delivery_reviews(
             session.save()?;
         }
     }
+
     Ok(())
 }
 
@@ -1206,12 +1238,14 @@ where
         build_general_declaration_feedback_body(&plan.general_declaration_feedback)
     {
         let body = format!("{}\n\n{general_body}", review.body.trim_end());
+
         if body == review.body {
             return Err(anyhow!(
                 "general feedback did not change pending review {}; refusing a no-op receipt",
                 review.id
             ));
         }
+
         let operation_id = GitHubDeliveryOperationId::new();
         let records = plan
             .general_declaration_feedback
@@ -1256,6 +1290,7 @@ where
         session.save()?;
         dispatch_prepared_delivery_operation(session, metadata, &operation, client)?;
     }
+
     Ok(review.html_url.clone())
 }
 
@@ -1272,6 +1307,7 @@ fn materialize_delivery_comment_with_id(
     let mut comment = staged.comment.clone();
     comment.body =
         materialize_review_thread_delivery_body(&comment.body, &operation_id.to_string())?;
+
     Ok(GitHubDeliveryComment {
         record_id: staged.record_id.clone(),
         operation_id,
@@ -1293,6 +1329,7 @@ where
     O: FnMut(&str) -> Result<()>,
 {
     let pr = &metadata.pr;
+
     let Some(review) = find_trueflow_pending_review(session.ledger(), metadata, snapshot)? else {
         return Ok(PullRequestFeedbackOutcome {
             plan: empty_pull_request_feedback_plan(),
@@ -1399,6 +1436,7 @@ fn find_trueflow_pending_review(
         if pending.pr != metadata.pr || pending.head_sha != metadata.head_sha {
             continue;
         }
+
         let Some(review) = snapshot
             .reviews
             .iter()
@@ -1406,6 +1444,7 @@ fn find_trueflow_pending_review(
         else {
             continue;
         };
+
         if review.node_id != pending.review_node_id
             || review.state != PullRequestReviewState::Pending
             || !review.viewer_did_author
@@ -1414,6 +1453,7 @@ fn find_trueflow_pending_review(
         {
             continue;
         }
+
         return Ok(Some(PostedPullRequestReview {
             id: pending.review_id,
             html_url: review.html_url.clone(),
@@ -1430,6 +1470,7 @@ fn review_matches_pending_receipt(body: &str, pending: &GitHubDeliveryPendingRev
     let Some(operation_id) = pending.create_operation_id else {
         return false;
     };
+
     matches!(
         parse_trueflow_delivery_marker(body),
         Ok(Some(GitHubDeliveryMarker::CreatePendingReview {
@@ -1523,6 +1564,7 @@ pub fn build_pull_request_feedback_plan(
         if excluded_ids.contains(&record.id) {
             continue;
         }
+
         let Some(note) = record.note.as_ref().filter(|note| !note.trim().is_empty()) else {
             continue;
         };
@@ -1540,6 +1582,7 @@ pub fn build_pull_request_feedback_plan(
                     let Some(locator) = record.declaration_locator.as_ref() else {
                         continue;
                     };
+
                     general_declaration_feedback.push(GeneralDeclarationFeedback {
                         record_id: record.id.clone(),
                         path: locator.path.clone(),
@@ -1548,15 +1591,18 @@ pub fn build_pull_request_feedback_plan(
                     });
                 }
             }
+
             continue;
         }
 
         let Some(record_revision) = effective_pull_request_record_revision(record) else {
             continue;
         };
+
         if !pull_request_contains_revision(metadata, record_revision) {
             continue;
         }
+
         match map_record_to_github_comment(repo, metadata, &merge_base, record, note)? {
             Ok(comment) => staged_comments.push(StagedPullRequestComment {
                 record_id: record.id.clone(),
@@ -1654,25 +1700,31 @@ fn map_declaration_anchor_to_github_comment(
             PullRequestFeedbackSkipReason::DeclarationAnchorUnsupported,
         ));
     }
+
     let Some(effective_revision) = effective_pull_request_record_revision(record) else {
         return Ok(Err(PullRequestFeedbackSkipReason::MissingPullRequestCommit));
     };
+
     if !pull_request_contains_revision(metadata, effective_revision) {
         return Ok(Err(PullRequestFeedbackSkipReason::MissingPullRequestCommit));
     }
+
     let Some(source_revision) = record_revision(record) else {
         return Ok(Err(PullRequestFeedbackSkipReason::MissingPullRequestCommit));
     };
+
     let Some(locator) = record.declaration_locator.as_ref() else {
         return Ok(Err(
             PullRequestFeedbackSkipReason::DeclarationAnchorUnsupported,
         ));
     };
+
     let Some(source) = source_blob_in_revision(repo, source_revision, &locator.path)? else {
         return Ok(Err(
             PullRequestFeedbackSkipReason::RangeDeletedByLaterCommit,
         ));
     };
+
     let path = Path::new(locator.path.as_str());
     let language = path
         .extension()
@@ -1693,6 +1745,7 @@ fn map_declaration_anchor_to_github_comment(
         &source,
     );
     let catalog = [DeclarationFeedbackSource::from_snapshot(snapshot)?];
+
     if resolve_declaration_feedback(record, &catalog)?.is_none() {
         return Ok(Err(
             PullRequestFeedbackSkipReason::DeclarationAnchorUnsupported,
@@ -1700,6 +1753,7 @@ fn map_declaration_anchor_to_github_comment(
     }
 
     let range = &anchor.ranges[0];
+
     let Some(source_anchor) = declaration_range_source_anchor(
         source_revision,
         &locator.path,
@@ -1709,6 +1763,7 @@ fn map_declaration_anchor_to_github_comment(
     ) else {
         return Ok(Err(PullRequestFeedbackSkipReason::InvalidSourceAnchorRange));
     };
+
     match &record.declaration_deletion {
         None => {
             map_source_anchor_to_github_comment(repo, metadata, merge_base, &source_anchor, note)
@@ -1741,6 +1796,7 @@ fn map_deleted_declaration_anchor_to_github_comment(
                 PullRequestFeedbackSkipReason::RangeDeletedByLaterCommit,
             ));
         }
+
         TranslatedSourceAnchor {
             path: source_anchor.path.clone(),
             first_line: first_source_line,
@@ -1754,6 +1810,7 @@ fn map_deleted_declaration_anchor_to_github_comment(
         let Some(deleting_commit) = metadata.commits.get(base_commit_index + 1) else {
             return Ok(Err(PullRequestFeedbackSkipReason::MissingPullRequestCommit));
         };
+
         let diff_anchor = DiffCommentAnchor {
             revision: deleting_commit.sha.clone(),
             path: source_anchor.path.clone(),
@@ -1766,6 +1823,7 @@ fn map_deleted_declaration_anchor_to_github_comment(
                 })
                 .collect(),
         };
+
         match translate_left_diff_anchor_to_base(repo, metadata, merge_base, &diff_anchor, &lines)?
         {
             Ok(translated) => translated,
@@ -1774,12 +1832,14 @@ fn map_deleted_declaration_anchor_to_github_comment(
     } else if source_anchor.revision == metadata.base_sha {
         let mut path = source_anchor.path.clone();
         let mut mapped_lines = lines;
+
         if !path_exists_in_revision(repo, merge_base, &path)? {
             let Some(source_path) =
                 pure_rename_source(repo, merge_base, &metadata.base_sha, &path)?
             else {
                 return Ok(Err(PullRequestFeedbackSkipReason::PathRemappingUnsupported));
             };
+
             path = source_path;
         } else {
             let hunks = vcs::diff_hunks_for_file_in_range(
@@ -1788,6 +1848,7 @@ fn map_deleted_declaration_anchor_to_github_comment(
                 metadata.base_sha.as_str(),
                 &path,
             )?;
+
             if !hunks.is_empty() {
                 let Some(previous_lines) = mapped_lines
                     .into_iter()
@@ -1798,16 +1859,21 @@ fn map_deleted_declaration_anchor_to_github_comment(
                         PullRequestFeedbackSkipReason::RangeDeletedByLaterCommit,
                     ));
                 };
+
                 if !is_contiguous(&previous_lines) {
                     return Ok(Err(PullRequestFeedbackSkipReason::AmbiguousLineTranslation));
                 }
+
                 mapped_lines = previous_lines;
             }
         }
+
         let Some(&first_line) = mapped_lines.first() else {
             return Ok(Err(PullRequestFeedbackSkipReason::InvalidSourceAnchorRange));
         };
+
         let last_line = *mapped_lines.last().unwrap_or(&first_line);
+
         TranslatedSourceAnchor {
             path,
             first_line,
@@ -1854,6 +1920,7 @@ fn declaration_range_source_anchor(
     {
         return None;
     }
+
     let newlines_before = |end: usize| {
         source.as_bytes()[..end]
             .iter()
@@ -1862,6 +1929,7 @@ fn declaration_range_source_anchor(
     };
     let start_line = u32::try_from(newlines_before(start_byte)).ok()?;
     let last_line = u32::try_from(newlines_before(end_byte - 1)).ok()?;
+
     Some(SourceCommentAnchor {
         revision: revision.clone(),
         path: path.clone(),
@@ -1887,6 +1955,7 @@ fn map_source_anchor_to_github_comment(
     };
     let first_line = translated.first_line;
     let last_line = translated.last_line;
+
     if !head_diff_contains_right_side_range(
         repo,
         metadata,
@@ -1919,6 +1988,7 @@ fn map_diff_anchor_to_github_comment(
         Ok(lines) => lines,
         Err(reason) => return Ok(Err(reason)),
     };
+
     if let Some(mapped_lines) = right_lines {
         let source_anchor = SourceCommentAnchor {
             revision: anchor.revision.clone(),
@@ -1939,6 +2009,7 @@ fn map_diff_anchor_to_github_comment(
         Ok(lines) => lines,
         Err(reason) => return Ok(Err(reason)),
     };
+
     if let Some(mapped_lines) = left_lines {
         let translated = match translate_left_diff_anchor_to_base(
             repo,
@@ -1952,6 +2023,7 @@ fn map_diff_anchor_to_github_comment(
         };
         let first_line = translated.first_line;
         let last_line = translated.last_line;
+
         if !head_diff_contains_left_side_range(
             repo,
             metadata,
@@ -1962,6 +2034,7 @@ fn map_diff_anchor_to_github_comment(
         )? {
             return Ok(Err(PullRequestFeedbackSkipReason::NotPresentInPrHeadDiff));
         }
+
         return Ok(Ok(GitHubInlineComment {
             path: translated.path,
             line: last_line,
@@ -1987,15 +2060,19 @@ fn diff_anchor_lines_for_side(
             GitHubCommentSide::Right => row.new_line,
         })
         .collect::<Option<Vec<_>>>();
+
     let Some(lines) = lines else {
         return Ok(None);
     };
+
     if lines.is_empty() {
         return Ok(None);
     }
+
     if !is_contiguous(&lines) {
         return Err(PullRequestFeedbackSkipReason::AmbiguousLineTranslation);
     }
+
     Ok(Some(lines))
 }
 
@@ -2013,11 +2090,13 @@ fn translate_left_diff_anchor_to_base(
     else {
         return Ok(Err(PullRequestFeedbackSkipReason::MissingPullRequestCommit));
     };
+
     let parent_revision = if anchor_commit_index == 0 {
         merge_base
     } else {
         &metadata.commits[anchor_commit_index - 1].sha
     };
+
     if !path_exists_in_revision(repo, parent_revision, &anchor.path)? {
         return Ok(Err(
             PullRequestFeedbackSkipReason::RangeDeletedByLaterCommit,
@@ -2026,6 +2105,7 @@ fn translate_left_diff_anchor_to_base(
 
     let mut path = anchor.path.clone();
     let mut mapped_lines = lines.to_vec();
+
     for commit_index in (0..anchor_commit_index).rev() {
         let current = &metadata.commits[commit_index].sha;
         let previous = if commit_index == 0 {
@@ -2033,18 +2113,23 @@ fn translate_left_diff_anchor_to_base(
         } else {
             &metadata.commits[commit_index - 1].sha
         };
+
         if !path_exists_in_revision(repo, previous, &path)? {
             let Some(source_path) = pure_rename_source(repo, previous, current, &path)? else {
                 return Ok(Err(PullRequestFeedbackSkipReason::PathRemappingUnsupported));
             };
+
             path = source_path;
             continue;
         }
+
         let hunks =
             vcs::diff_hunks_for_file_in_range(repo, previous.as_str(), current.as_str(), &path)?;
+
         if hunks.is_empty() {
             continue;
         }
+
         let Some(previous_lines) = mapped_lines
             .into_iter()
             .map(|line| translate_new_line_to_old_line_strict(line, &hunks))
@@ -2054,7 +2139,9 @@ fn translate_left_diff_anchor_to_base(
                 PullRequestFeedbackSkipReason::RangeDeletedByLaterCommit,
             ));
         };
+
         mapped_lines = previous_lines;
+
         if !is_contiguous(&mapped_lines) {
             return Ok(Err(PullRequestFeedbackSkipReason::AmbiguousLineTranslation));
         }
@@ -2091,15 +2178,19 @@ fn validate_source_anchor_zero_based_half_open_range(
     if anchor.start_line >= anchor.end_line {
         return Err(PullRequestFeedbackSkipReason::InvalidSourceAnchorRange);
     }
+
     let Ok(end_line) = usize::try_from(anchor.end_line) else {
         return Err(PullRequestFeedbackSkipReason::InvalidSourceAnchorRange);
     };
+
     if end_line > source_blob_line_count {
         return Err(PullRequestFeedbackSkipReason::InvalidSourceAnchorRange);
     }
+
     let Some(first_line) = anchor.start_line.checked_add(1) else {
         return Err(PullRequestFeedbackSkipReason::InvalidSourceAnchorRange);
     };
+
     Ok(InclusiveSourceLineRange {
         first_line,
         last_line: anchor.end_line,
@@ -2117,16 +2208,19 @@ fn translate_inclusive_source_line_range_to_next(
         let Some(mapped_line) = translate_old_line_to_new_line_strict(old_line, hunks)? else {
             return Err(PullRequestFeedbackSkipReason::RangeDeletedByLaterCommit);
         };
+
         if let Some(previous_line) = previous_mapped {
             let Some(expected_line) = previous_line.checked_add(1) else {
                 return Err(PullRequestFeedbackSkipReason::AmbiguousLineTranslation);
             };
+
             if mapped_line != expected_line {
                 return Err(PullRequestFeedbackSkipReason::AmbiguousLineTranslation);
             }
         } else {
             first_mapped = Some(mapped_line);
         }
+
         previous_mapped = Some(mapped_line);
     }
 
@@ -2152,6 +2246,7 @@ fn translate_source_anchor_to_head(
     else {
         return Ok(Err(PullRequestFeedbackSkipReason::MissingPullRequestCommit));
     };
+
     let Some(source_blob_line_count) =
         source_blob_line_count_in_revision(repo, &anchor.revision, &anchor.path)?
     else {
@@ -2159,6 +2254,7 @@ fn translate_source_anchor_to_head(
             PullRequestFeedbackSkipReason::RangeDeletedByLaterCommit,
         ));
     };
+
     let mut mapped_range =
         match validate_source_anchor_zero_based_half_open_range(anchor, source_blob_line_count) {
             Ok(range) => range,
@@ -2169,18 +2265,23 @@ fn translate_source_anchor_to_head(
     for pair in metadata.commits[start_index..].windows(2) {
         let current = &pair[0].sha;
         let next = &pair[1].sha;
+
         if !path_exists_in_revision(repo, next, &path)? {
             let Some(renamed_path) = pure_rename_target(repo, current, next, &path)? else {
                 return Ok(Err(PullRequestFeedbackSkipReason::PathRemappingUnsupported));
             };
+
             path = renamed_path;
             continue;
         }
+
         let hunks =
             vcs::diff_hunks_for_file_in_range(repo, current.as_str(), next.as_str(), &path)?;
+
         if hunks.is_empty() {
             continue;
         }
+
         mapped_range = match translate_inclusive_source_line_range_to_next(mapped_range, &hunks) {
             Ok(range) => range,
             Err(reason) => return Ok(Err(reason)),
@@ -2206,6 +2307,7 @@ fn translate_old_line_to_new_line_strict(
             if old_line == old_cursor {
                 return Ok(Some(new_cursor));
             }
+
             old_cursor = old_cursor
                 .checked_add(1)
                 .ok_or(PullRequestFeedbackSkipReason::AmbiguousLineTranslation)?;
@@ -2220,6 +2322,7 @@ fn translate_old_line_to_new_line_strict(
                     if old_line == old_cursor {
                         return Ok(Some(new_cursor));
                     }
+
                     old_cursor = old_cursor
                         .checked_add(1)
                         .ok_or(PullRequestFeedbackSkipReason::AmbiguousLineTranslation)?;
@@ -2231,6 +2334,7 @@ fn translate_old_line_to_new_line_strict(
                     if old_line == old_cursor {
                         return Ok(None);
                     }
+
                     old_cursor = old_cursor
                         .checked_add(1)
                         .ok_or(PullRequestFeedbackSkipReason::AmbiguousLineTranslation)?;
@@ -2246,9 +2350,11 @@ fn translate_old_line_to_new_line_strict(
 
     let delta = i64::from(new_cursor) - i64::from(old_cursor);
     let mapped = i64::from(old_line) + delta;
+
     if mapped < 1 {
         return Err(PullRequestFeedbackSkipReason::AmbiguousLineTranslation);
     }
+
     u32::try_from(mapped)
         .map(Some)
         .map_err(|_error| PullRequestFeedbackSkipReason::AmbiguousLineTranslation)
@@ -2266,6 +2372,7 @@ fn translate_new_line_to_old_line_strict(
             if new_line == new_cursor {
                 return Some(old_cursor);
             }
+
             old_cursor = old_cursor.saturating_add(1);
             new_cursor = new_cursor.saturating_add(1);
         }
@@ -2276,6 +2383,7 @@ fn translate_new_line_to_old_line_strict(
                     if new_line == new_cursor {
                         return Some(old_cursor);
                     }
+
                     old_cursor = old_cursor.saturating_add(1);
                     new_cursor = new_cursor.saturating_add(1);
                 }
@@ -2286,6 +2394,7 @@ fn translate_new_line_to_old_line_strict(
                     if new_line == new_cursor {
                         return None;
                     }
+
                     new_cursor = new_cursor.saturating_add(1);
                 }
             }
@@ -2311,9 +2420,11 @@ fn head_diff_contains_right_side_range(
         metadata.head_sha.as_str(),
         path,
     )?;
+
     if hunks.is_empty() {
         return Ok(false);
     }
+
     Ok(diff_contains_visible_range_for_side(
         &hunks,
         GitHubCommentSide::Right,
@@ -2336,9 +2447,11 @@ fn head_diff_contains_left_side_range(
         metadata.head_sha.as_str(),
         path,
     )?;
+
     if hunks.is_empty() {
         return Ok(false);
     }
+
     Ok(diff_contains_visible_range_for_side(
         &hunks,
         GitHubCommentSide::Left,
@@ -2358,9 +2471,11 @@ fn diff_contains_visible_range_for_side(
     }
 
     let mut next_required = first_line;
+
     for hunk in hunks {
         let mut old_line = hunk.old_start;
         let mut new_line = hunk.new_start;
+
         for line in &hunk.lines {
             let visible_line = match line.kind {
                 crate::vcs::DiffLineKind::Context => Some(match side {
@@ -2379,10 +2494,12 @@ fn diff_contains_visible_range_for_side(
                 if visible_line > next_required {
                     return false;
                 }
+
                 if visible_line == next_required {
                     if next_required == last_line {
                         return true;
                     }
+
                     next_required = next_required.saturating_add(1);
                 }
             }
@@ -2469,6 +2586,7 @@ fn pure_rename_path(
         ])
         .current_dir(workdir)
         .output()?;
+
     if !output.status.success() {
         return Err(anyhow!(
             "git diff --name-status failed while remapping rename history: {}{}",
@@ -2480,6 +2598,7 @@ fn pure_rename_path(
     let stdout = String::from_utf8(output.stdout)?;
     let mut fields = stdout.split_terminator('\0');
     let mut matches = Vec::new();
+
     // Each rename entry is `R<score>\0<old>\0<new>\0`.
     while let Some(status) = fields.next() {
         let (Some(old_path), Some(new_path)) = (fields.next(), fields.next()) else {
@@ -2487,6 +2606,7 @@ fn pure_rename_path(
                 "git diff --name-status -z returned a truncated rename entry"
             ));
         };
+
         if status == "R100"
             && let Some(remapped_path) = direction.remapped_path(old_path, new_path, path)
         {
@@ -2509,6 +2629,7 @@ fn path_exists_in_revision(
     let object = repo.rev_parse_single(revision.as_str())?;
     let commit = object.object()?.peel_to_commit()?;
     let tree = commit.tree()?;
+
     Ok(tree
         .lookup_entry_by_path(Path::new(path.as_str()))?
         .is_some())
@@ -2522,13 +2643,17 @@ fn source_blob_in_revision(
     let object = repo.rev_parse_single(revision.as_str())?;
     let commit = object.object()?.peel_to_commit()?;
     let tree = commit.tree()?;
+
     let Some(entry) = tree.lookup_entry_by_path(Path::new(path.as_str()))? else {
         return Ok(None);
     };
+
     if entry.mode().kind() == EntryKind::Tree {
         return Ok(None);
     }
+
     let blob = entry.object()?.try_into_blob()?;
+
     Ok(Some(
         std::str::from_utf8(&blob.data)
             .with_context(|| format!("{} contains invalid UTF-8", path.as_str()))?
@@ -2544,12 +2669,15 @@ fn source_blob_line_count_in_revision(
     let object = repo.rev_parse_single(revision.as_str())?;
     let commit = object.object()?.peel_to_commit()?;
     let tree = commit.tree()?;
+
     let Some(entry) = tree.lookup_entry_by_path(Path::new(path.as_str()))? else {
         return Ok(None);
     };
+
     if entry.mode().kind() == EntryKind::Tree {
         return Ok(None);
     }
+
     let blob = entry.object()?.try_into_blob()?;
     Ok(Some(source_blob_logical_line_count(&blob.data)?))
 }
@@ -2564,9 +2692,11 @@ fn source_blob_logical_line_count(source: &[u8]) -> Result<usize> {
                     .checked_add(1)
                     .ok_or_else(|| anyhow!("source blob line count exceeds usize"))
             })?;
+
     if source.last() == Some(&b'\n') || source.is_empty() {
         return Ok(newline_count);
     }
+
     newline_count
         .checked_add(1)
         .ok_or_else(|| anyhow!("source blob line count exceeds usize"))
@@ -2613,12 +2743,14 @@ fn build_pull_request_review_body(
         general_declaration_feedback.len(),
         skipped_comments,
     );
+
     if let Some(general_body) =
         build_general_declaration_feedback_body(general_declaration_feedback)
     {
         body.push_str("\n\n");
         body.push_str(&general_body);
     }
+
     body
 }
 
@@ -2628,13 +2760,16 @@ fn build_general_declaration_feedback_body(
     if feedback.is_empty() {
         return None;
     }
+
     let mut body = "## General declaration feedback".to_string();
+
     for feedback in feedback {
         body.push_str(&format!(
             "\n\n### `{}`\nPath: `{}`  \nRecord: `{}`\n\n{}",
             feedback.semantic_key, feedback.path, feedback.record_id, feedback.note,
         ));
     }
+
     Some(body)
 }
 
@@ -2699,6 +2834,7 @@ fn pull_request_feedback_outcome_lines(
             skipped.record_id, skipped.reason
         ));
     }
+
     lines
 }
 
@@ -2744,9 +2880,11 @@ fn open_url_in_browser(url: &str) -> Result<()> {
     };
 
     let status = command.arg(url).status()?;
+
     if !status.success() {
         return Err(anyhow!("browser opener exited with status {status}"));
     }
+
     Ok(())
 }
 
@@ -2761,6 +2899,7 @@ fn render_feedback(format: FeedbackFormat, entries: &[FeedbackEntry]) -> Result<
         FeedbackFormat::Json => print_feedback_json(entries)?,
         FeedbackFormat::Xml => print!("{}", feedback_entries_to_xml(entries)?),
     }
+
     Ok(())
 }
 
@@ -2784,9 +2923,11 @@ fn feedback_entry_to_json_value(entry: &FeedbackEntry) -> serde_json::Value {
         "latest_verdict".to_string(),
         serde_json::json!(entry.latest_verdict),
     );
+
     match &entry.kind {
         FeedbackEntryKind::Block => {
             object.insert("target".to_string(), serde_json::json!({ "kind": "block" }));
+
             if let Some(block) = &entry.block {
                 object.insert("block".to_string(), serde_json::json!(block));
             }
@@ -2811,28 +2952,33 @@ fn feedback_entry_to_json_value(entry: &FeedbackEntry) -> serde_json::Value {
             object.insert("resolution_error".to_string(), serde_json::json!(reason));
         }
     }
+
     serde_json::Value::Object(object)
 }
 
 pub fn feedback_entries_to_xml(entries: &[FeedbackEntry]) -> Result<String> {
     let mut xml = String::from("<trueflow_feedback>\n");
     let mut current_file_path: Option<&str> = None;
+
     for entry in entries {
         if current_file_path != Some(entry.file_path.as_str()) {
             if current_file_path.is_some() {
                 xml.push_str("  </file>\n");
             }
+
             xml.push_str(&format!(
                 "  <file path=\"{}\">\n",
                 escape_xml(&entry.file_path)
             ));
             current_file_path = Some(entry.file_path.as_str());
         }
+
         match &entry.kind {
             FeedbackEntryKind::Block => {
                 let Some(block) = entry.block.as_ref() else {
                     return Err(anyhow!("block feedback entry is missing its block surface"));
                 };
+
                 xml.push_str(&block_xml(block, &entry.reviews));
             }
             FeedbackEntryKind::Declaration => {
@@ -2841,6 +2987,7 @@ pub fn feedback_entries_to_xml(entries: &[FeedbackEntry]) -> Result<String> {
                         "declaration feedback entry is missing its declaration surface"
                     ));
                 };
+
                 xml.push_str(&declaration_xml(declaration, &entry.reviews));
             }
             FeedbackEntryKind::DeclarationResolutionFailed { reason } => {
@@ -2848,9 +2995,11 @@ pub fn feedback_entries_to_xml(entries: &[FeedbackEntry]) -> Result<String> {
             }
         }
     }
+
     if current_file_path.is_some() {
         xml.push_str("  </file>\n");
     }
+
     xml.push_str("</trueflow_feedback>\n");
     Ok(xml)
 }
@@ -2875,6 +3024,7 @@ fn declaration_xml(
         escape_xml(declaration.path.as_str()),
         escape_xml(declaration.projection_hash.as_str()),
     );
+
     for range in &declaration.ranges {
         xml.push_str(&format!(
             "        <range start_byte=\"{}\" end_byte=\"{}\"><![CDATA[{}]]></range>\n",
@@ -2883,14 +3033,17 @@ fn declaration_xml(
             escape_cdata(&range.exact_text),
         ));
     }
+
     xml.push_str("      </ranges>\n      <projection><![CDATA[");
     xml.push_str(&escape_cdata(&declaration.projection_text));
     xml.push_str("]]></projection>\n");
+
     if let Some(context) = &declaration.context {
         xml.push_str("      <context><![CDATA[");
         xml.push_str(&escape_cdata(context));
         xml.push_str("]]></context>\n");
     }
+
     xml.push_str(&reviews_xml(reviews));
     xml.push_str("    </declaration>\n");
     xml
@@ -2908,6 +3061,7 @@ fn declaration_resolution_failure_xml(reason: &str, reviews: &[crate::store::Rec
 
 fn reviews_xml(reviews: &[crate::store::Record]) -> String {
     let mut xml = String::from("      <reviews>\n");
+
     for review in reviews {
         let author = match &review.identity {
             crate::store::Identity::Email { email, .. } => email,
@@ -2917,20 +3071,24 @@ fn reviews_xml(reviews: &[crate::store::Record]) -> String {
             escape_xml(review.verdict.as_str()),
             escape_xml(author),
         ));
+
         if let Some(note) = &review.note {
             xml.push_str(&format!(
                 "          <comment>{}</comment>\n",
                 escape_xml(note),
             ));
         }
+
         xml.push_str("        </review>\n");
     }
+
     xml.push_str("      </reviews>\n");
     xml
 }
 
 fn escape_cdata(s: &str) -> Cow<'_, str> {
     let s = replace_xml_forbidden_chars(s);
+
     if s.contains("]]>") {
         Cow::Owned(s.replace("]]>", "]]]]><![CDATA[>"))
     } else {
@@ -2969,6 +3127,7 @@ fn block_xml_open_tag(block: &FeedbackBlockView) -> String {
         escape_xml(block.kind.as_str()),
         block.hash
     );
+
     match block.byte_span {
         Some(byte_span) => format!(
             "{common} start_byte=\"{}\" end_byte=\"{}\">",
@@ -2987,6 +3146,7 @@ fn escape_xml(s: &str) -> Cow<'_, str> {
 
     let mut escaped = String::with_capacity(s.len() + 8);
     escaped.push_str(&s[..first_escape]);
+
     for ch in s[first_escape..].chars() {
         match ch {
             '&' => escaped.push_str("&amp;"),
@@ -3091,6 +3251,7 @@ mod tests {
             )
             .is_none()
         );
+
         Ok(())
     }
 
@@ -3109,6 +3270,7 @@ mod tests {
                 resolved_revision_exprs
                     .borrow_mut()
                     .push(revision.as_str().to_string());
+
                 match revision.as_str() {
                     "start" => Ok(start.clone()),
                     "end" => Ok(end.clone()),
@@ -3166,6 +3328,7 @@ mod tests {
                 writer.try_lock_exclusive().is_err(),
                 "the shared cursor guard must be acquired before loading the database"
             );
+
             store.load_database()
         })?;
 
@@ -3337,6 +3500,7 @@ mod tests {
                 .any(|line| line
                     == "Skipped record outside-source-anchor: source anchor range is outside the anchored source file")
         );
+
         Ok(())
     }
 
@@ -3374,6 +3538,7 @@ mod tests {
                 }]
             );
         }
+
         Ok(())
     }
 
@@ -3414,6 +3579,7 @@ mod tests {
                 last_line: 3,
             })
         );
+
         for invalid_anchor in [anchor(0, 1), anchor(1, 1), anchor(2, 1), anchor(0, 4)] {
             assert_eq!(
                 validate_source_anchor_zero_based_half_open_range(&invalid_anchor, 0),
@@ -3462,6 +3628,7 @@ mod tests {
         store.append(&record)?;
 
         let database = store.load_database()?;
+
         let CommentAnchor::Source(anchor) = database.records()[0]
             .comment_anchor
             .as_ref()
@@ -3469,6 +3636,7 @@ mod tests {
         else {
             panic!("persisted anchor must remain a source anchor");
         };
+
         assert_eq!(anchor.end_line, u32::MAX);
 
         let repo = gix::discover(&repo_root)?;
@@ -3479,6 +3647,7 @@ mod tests {
             validate_source_anchor_zero_based_half_open_range(anchor, source_blob_line_count),
             Err(PullRequestFeedbackSkipReason::InvalidSourceAnchorRange)
         );
+
         Ok(())
     }
 
@@ -3581,6 +3750,7 @@ mod tests {
             translate_source_anchor_to_head(&repo, &metadata, &anchor)?,
             Err(PullRequestFeedbackSkipReason::RangeDeletedByLaterCommit)
         );
+
         Ok(())
     }
 
@@ -3664,6 +3834,7 @@ mod tests {
             pure_rename_path(&repo, &start, &end, &new, PureRenameDirection::Source)?,
             Some(old)
         );
+
         Ok(())
     }
 
@@ -3719,6 +3890,7 @@ mod tests {
             plan.draft.comments[0].path,
             crate::repo_path::RepoPath::new("src/main.rs")?
         );
+
         Ok(())
     }
 
@@ -3779,6 +3951,7 @@ mod tests {
             plan.draft.comments[0].path,
             crate::repo_path::RepoPath::new("src/app.rs")?
         );
+
         Ok(())
     }
 
@@ -3894,6 +4067,7 @@ mod tests {
             plan.skipped[0].reason,
             PullRequestFeedbackSkipReason::PathRemappingUnsupported
         );
+
         Ok(())
     }
 
@@ -4214,6 +4388,7 @@ mod tests {
             parse_trueflow_delivery_marker(&client.created.borrow()[0].body)?,
             Some(GitHubDeliveryMarker::CreatePendingReview { .. })
         ));
+
         Ok(())
     }
 
@@ -4351,6 +4526,7 @@ mod tests {
                 .any(|receipt| receipt.record_id == "recovered-record"
                     && receipt.operation_id == expected.operation_id)
         );
+
         Ok(())
     }
 
@@ -4406,6 +4582,7 @@ mod tests {
                         && receipt.operation_id == expected.operation_id
                 })
         }));
+
         Ok(())
     }
 
@@ -4444,6 +4621,7 @@ mod tests {
                 .excluded_record_ids_for_head(&metadata.pr, &metadata.head_sha)
                 .contains("prepared-record")
         );
+
         Ok(())
     }
 
@@ -4465,6 +4643,7 @@ mod tests {
                 .iter()
                 .all(|operation| operation.status == GitHubDeliveryIntentStatus::Prepared)
         );
+
         Ok(())
     }
 
@@ -4502,6 +4681,7 @@ mod tests {
                 .active_operations()
                 .is_empty()
         );
+
         Ok(())
     }
 
@@ -4538,6 +4718,7 @@ mod tests {
                 .active_operations()
                 .is_empty()
         );
+
         Ok(())
     }
 
@@ -4555,6 +4736,7 @@ mod tests {
         let review_url = web_draft.html_url.clone();
 
         let client = FeedbackTestGitHubClient::new(&metadata, vec![web_draft]);
+
         for dry_run in [true, false] {
             let error = run_prepared_pull_request_feedback(
                 &repo_root,
@@ -4573,11 +4755,13 @@ mod tests {
                 &review_url,
             )?;
         }
+
         assert!(
             delivery_ledger_snapshot(&store)?
                 .active_operations()
                 .is_empty()
         );
+
         Ok(())
     }
 
@@ -4785,6 +4969,7 @@ mod tests {
                 .pending_reviews()
                 .is_empty()
         );
+
         Ok(())
     }
 
@@ -4875,6 +5060,7 @@ mod tests {
             "new general feedback must retain the body written by recovery: {}",
             remote.body
         );
+
         Ok(())
     }
 
@@ -5176,6 +5362,7 @@ mod tests {
             plan.skipped[0].reason,
             PullRequestFeedbackSkipReason::MixedDiffRowsUnsupported
         );
+
         Ok(())
     }
 
@@ -5216,6 +5403,7 @@ mod tests {
             plan.skipped[0].reason,
             PullRequestFeedbackSkipReason::AmbiguousLineTranslation
         );
+
         Ok(())
     }
 
@@ -5267,6 +5455,7 @@ mod tests {
                 (head_sha.clone(), "Delete l5 and l6"),
             ],
         );
+
         Ok((repo_root, metadata, head_sha))
     }
 
@@ -5330,6 +5519,7 @@ mod tests {
             plan.skipped[0].reason,
             PullRequestFeedbackSkipReason::NotPresentInPrHeadDiff
         );
+
         Ok(())
     }
 
@@ -5416,6 +5606,7 @@ mod tests {
                     .read(true)
                     .write(true)
                     .open(directory.join(GITHUB_DELIVERY_LEDGER_LOCK_FILE))?;
+
                 if lock.try_lock_exclusive().is_ok() {
                     lock.unlock()?;
                     anyhow::bail!(
@@ -5423,8 +5614,10 @@ mod tests {
                     );
                 }
             }
+
             if let Some(ledger_store) = &self.delivery_state_probe_store {
                 let ledger = ledger_store.read_snapshot()?;
+
                 let Some(operation) = ledger
                     .active_operations()
                     .iter()
@@ -5434,6 +5627,7 @@ mod tests {
                         "remote dispatch for {operation_id} occurred before its intent was persisted"
                     );
                 };
+
                 if operation.status != GitHubDeliveryIntentStatus::InFlight {
                     anyhow::bail!(
                         "remote dispatch for {operation_id} observed {:?}, expected InFlight",
@@ -5441,6 +5635,7 @@ mod tests {
                     );
                 }
             }
+
             *self.dispatch_observations.borrow_mut() += 1;
             Ok(())
         }
@@ -5449,6 +5644,7 @@ mod tests {
             let Some(lock_path) = &self.cursor_lock_probe_path else {
                 return Ok(());
             };
+
             use fs2::FileExt as _;
 
             let lock = fs::OpenOptions::new()
@@ -5484,6 +5680,7 @@ mod tests {
             else {
                 anyhow::bail!("create dispatch did not receive a durable delivery marker");
             };
+
             self.assert_dispatch_preconditions(&operation_id)?;
             self.assert_cursor_guard_released()?;
             self.created.borrow_mut().push(draft.clone());
@@ -5503,12 +5700,15 @@ mod tests {
             self.assert_dispatch_preconditions(operation_id)?;
             self.assert_cursor_guard_released()?;
             let append_index = self.appended.borrow().len() + 1;
+
             if self.append_failure_at == Some(append_index) {
                 anyhow::bail!("injected append failure at {append_index}");
             }
+
             self.appended
                 .borrow_mut()
                 .push((review.id, comment.clone()));
+
             Ok(crate::github::PostedPullRequestReviewThread {
                 operation_id: operation_id.to_string(),
                 thread_id: format!("THREAD_{append_index}"),
@@ -5537,7 +5737,9 @@ mod tests {
             if pr != &self.snapshot_pr {
                 anyhow::bail!("unexpected pull request snapshot request for {pr}");
             }
+
             self.assert_cursor_guard_released()?;
+
             Ok(crate::github::GitHubPullRequestDeliverySnapshot {
                 pr: self.snapshot_pr.clone(),
                 head_sha: self.snapshot_head.clone(),
@@ -5558,6 +5760,7 @@ mod tests {
                 threads: self.snapshot_threads.clone(),
             })
         }
+
         fn submit_pending_pull_request_review(
             &self,
             _pr: &ResolvedPullRequestRef,
@@ -5700,6 +5903,7 @@ mod tests {
         session
             .ledger_mut()
             .transition_to_in_flight(&operation.id)?;
+
         session.save()
     }
 

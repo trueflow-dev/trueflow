@@ -50,6 +50,7 @@ pub(in crate::commands::tui) fn run(
     let mut session = TerminalSession::enter()?;
     let run_result = (|| {
         let mut prepared = first_launch;
+
         loop {
             let area = session.terminal_mut().size()?;
             let identity = mark::structured_identity_from_workdir();
@@ -67,9 +68,11 @@ pub(in crate::commands::tui) fn run(
                 terminal_pane_row_height(area.height, false),
             )?;
             let has_status = runtime.incomplete_status_text().is_some();
+
             if has_status {
                 runtime.resize(area.width, terminal_pane_row_height(area.height, true));
             }
+
             let exit = run_runtime(
                 context,
                 &mut session,
@@ -79,6 +82,7 @@ pub(in crate::commands::tui) fn run(
                 !requests.is_empty(),
             )?;
             relationships.shutdown();
+
             match exit {
                 RuntimeExit::Quit => return Ok(()),
                 RuntimeExit::AdvanceScope => {
@@ -92,6 +96,7 @@ pub(in crate::commands::tui) fn run(
         }
     })();
     let restore_result = session.restore();
+
     match (run_result, restore_result) {
         (Ok(()), Ok(())) => Ok(()),
         (Err(primary), Ok(())) => Err(primary),
@@ -114,6 +119,7 @@ fn declaration_requests(
 
     let request = cli_review_request(all, target, since, &[], &[])?
         .unwrap_or(resolve_cli_review_request(false, &[], None)?);
+
     Ok(VecDeque::from([request]))
 }
 
@@ -145,6 +151,7 @@ fn run_runtime(
         while let Some(update) = relationships.poll() {
             let _ = relationships.apply(runtime, update)?;
         }
+
         session.terminal_mut().draw(|frame| {
             let incomplete_status = runtime.incomplete_status_text();
             let [scope_area, status_area, review_area] = Layout::vertical([
@@ -154,9 +161,11 @@ fn run_runtime(
             ])
             .areas(frame.area());
             frame.render_widget(Paragraph::new(scope_label), scope_area);
+
             if let Some(status) = incomplete_status {
                 frame.render_widget(Paragraph::new(status), status_area);
             }
+
             if let Some(controller) = runtime.controller() {
                 render_declaration_review(frame, review_area, controller);
             } else {
@@ -177,7 +186,9 @@ fn run_runtime(
         if !event::poll(EVENT_TICK)? {
             continue;
         }
+
         let event = event::read()?;
+
         match event {
             Event::Resize(width, height) => {
                 let has_status = runtime.incomplete_status_text().is_some();
@@ -194,15 +205,18 @@ fn run_runtime(
                 let editing = runtime
                     .controller()
                     .is_some_and(|controller| controller.is_editing());
+
                 if key
                     .modifiers
                     .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER)
                 {
                     continue;
                 }
+
                 if !editing && key.code == KeyCode::Char('q') {
                     return Ok(RuntimeExit::Quit);
                 }
+
                 let request_relationships = !editing
                     && (key.code == KeyCode::Char('o')
                         || (key.code == KeyCode::Enter
@@ -215,6 +229,7 @@ fn run_runtime(
                                     }
                                 )
                             })));
+
                 if !editing
                     && runtime.is_finished()
                     && has_later_scope
@@ -222,6 +237,7 @@ fn run_runtime(
                 {
                     return Ok(RuntimeExit::AdvanceScope);
                 }
+
                 if !editing && !runtime.is_finished() && key.code == KeyCode::Char(' ') {
                     runtime.skip_current()?;
                 } else if let Some(controller) = runtime.controller_mut() {
@@ -265,5 +281,6 @@ fn terminal_pane_row_height(terminal_height: u16, has_status_line: bool) -> u16 
     let review_height = terminal_height
         .saturating_sub(1)
         .saturating_sub(u16::from(has_status_line));
+
     declaration_pane_row_height(review_height)
 }

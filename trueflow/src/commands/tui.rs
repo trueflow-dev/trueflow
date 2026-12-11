@@ -94,8 +94,9 @@ const SCOPE_SELECTOR_STATUS_WORKER_COUNT: usize = 1;
 const SCOPE_SELECTOR_STATUS_WORKER_STACK_BYTES: usize = 16 * 1024 * 1024;
 /// Commits added to the scope selector per history page.
 const SCOPE_SELECTOR_COMMIT_PAGE_SIZE: usize = 50;
-/// Bounds the first-parent walk per page when a workdir prefix filters commits, so
-/// loading a page cannot stall on history that rarely touches the subdirectory.
+/// Bounds the first-parent walk per page when a workdir prefix filters commits,
+/// so loading a page cannot stall on history that rarely touches the
+/// subdirectory.
 const SCOPE_SELECTOR_MAX_COMMITS_SCANNED_PER_PAGE: usize = 10 * SCOPE_SELECTOR_COMMIT_PAGE_SIZE;
 /// Load the next page once the selection is this close to the last loaded row.
 const SCOPE_SELECTOR_HISTORY_LOAD_AHEAD_ROWS: usize = 10;
@@ -126,7 +127,8 @@ struct ScopeSelectorOption {
     status_check: ScopeStatusCheck,
 }
 
-/// Background status work for one selector row. Rows are checked only while visible.
+/// Background status work for one selector row. Rows are checked only while
+/// visible.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ScopeStatusCheck {
     NotNeeded,
@@ -173,6 +175,7 @@ impl CommitHistoryPager {
         } else {
             CommitHistoryState::More
         };
+
         Self {
             repo,
             history,
@@ -189,6 +192,7 @@ impl CommitHistoryPager {
         if !self.has_more() {
             return Vec::new();
         }
+
         let Self {
             repo,
             history,
@@ -211,11 +215,13 @@ impl CommitHistoryPager {
             CommitHistoryState::More if history.is_exhausted() => CommitHistoryState::End,
             next_state => next_state,
         };
+
         commits
     }
 }
 
-/// Collects up to `page_size` relevant commits, consulting at most `scan_limit` commits.
+/// Collects up to `page_size` relevant commits, consulting at most `scan_limit`
+/// commits.
 fn collect_commit_page<N, R>(
     mut next_commit: N,
     mut is_relevant: R,
@@ -227,11 +233,13 @@ where
     R: FnMut(&vcs::CommitInfo) -> bool,
 {
     let mut page = Vec::new();
+
     for _ in 0..scan_limit {
         match next_commit() {
             Ok(Some(commit)) => {
                 if is_relevant(&commit) {
                     page.push(commit);
+
                     if page.len() >= page_size {
                         break;
                     }
@@ -241,6 +249,7 @@ where
             Err(error) => return (page, CommitHistoryState::Failed(format!("{error:#}"))),
         }
     }
+
     (page, CommitHistoryState::More)
 }
 
@@ -266,6 +275,7 @@ impl ScopeSelectorStatus {
             .iter()
             .map(|file| file.blocks.len())
             .sum::<usize>();
+
         match (summary.total_blocks, remaining_blocks) {
             (0, _) => Self::Empty,
             (_, 0) => Self::Reviewed {
@@ -305,7 +315,8 @@ struct LoadedScopeSelector {
     status_poller: ScopeSelectorStatusPoller,
 }
 
-/// Everything besides the scope itself that identifies a cached selector status.
+/// Everything besides the scope itself that identifies a cached selector
+/// status.
 #[derive(Debug, Clone, Default)]
 struct ScopeStatusKeyContext {
     filters: BlockFilters,
@@ -365,11 +376,13 @@ enum ReviewCoverageStatusCacheStorage {
 #[derive(Debug, Clone)]
 struct ReviewCoverageStatusCacheStore {
     storage: ReviewCoverageStatusCacheStorage,
-    /// Statuses computed against the current review database fingerprint; the only entries ever persisted.
+    /// Statuses computed against the current review database fingerprint; the
+    /// only entries ever persisted.
     entries: HashMap<String, ScopeSelectorStatus>,
     entry_updated_unix_ms: HashMap<String, u64>,
-    /// Statuses read from a cache written for an older review database. They seed
-    /// the display until each row is re-checked, and are never written back.
+    /// Statuses read from a cache written for an older review database. They
+    /// seed the display until each row is re-checked, and are never written
+    /// back.
     stale_entries: HashMap<String, ScopeSelectorStatus>,
     dirty: bool,
 }
@@ -396,11 +409,13 @@ impl ReviewCoverageStatusCacheStore {
                 let mut entries = HashMap::new();
                 let mut entry_updated_unix_ms = HashMap::new();
                 let mut stale_entries = HashMap::new();
+
                 for row in stored_rows {
                     let Ok(status) = serde_json::from_str::<ScopeSelectorStatus>(&row.status_json)
                     else {
                         continue;
                     };
+
                     if row.review_db_fingerprint == fingerprint {
                         entries.insert(row.cache_key.clone(), status);
                         entry_updated_unix_ms.insert(row.cache_key, row.updated_unix_ms);
@@ -408,6 +423,7 @@ impl ReviewCoverageStatusCacheStore {
                         stale_entries.insert(row.cache_key, status);
                     }
                 }
+
                 let mut cache = Self {
                     storage: ReviewCoverageStatusCacheStorage::Turso {
                         backend: backend.clone(),
@@ -418,10 +434,12 @@ impl ReviewCoverageStatusCacheStore {
                     stale_entries,
                     dirty: false,
                 };
+
                 if cache.prune_to_bound() {
                     cache.dirty = true;
                     cache.flush();
                 }
+
                 Ok(cache)
             }
             None => Ok(Self::open(
@@ -447,15 +465,18 @@ impl ReviewCoverageStatusCacheStore {
             stale_entries,
             dirty: false,
         };
+
         if store.prune_to_bound() {
             store.dirty = true;
             store.flush();
         }
+
         store
     }
 
     fn cached_status(&self, cache_key: &str) -> Option<CachedScopeStatus> {
         let cacheable = |status: &&ScopeSelectorStatus| status.is_cacheable();
+
         self.entries
             .get(cache_key)
             .filter(cacheable)
@@ -485,6 +506,7 @@ impl ReviewCoverageStatusCacheStore {
     fn prune_to_bound(&mut self) -> bool {
         self.entry_updated_unix_ms
             .retain(|key, _| self.entries.contains_key(key));
+
         if self.entries.len() <= REVIEW_COVERAGE_STATUS_CACHE_MAX_ENTRIES {
             return false;
         }
@@ -509,10 +531,12 @@ impl ReviewCoverageStatusCacheStore {
             .entries
             .len()
             .saturating_sub(REVIEW_COVERAGE_STATUS_CACHE_MAX_ENTRIES);
+
         for key in ordered_keys.into_iter().take(remove_count) {
             self.entries.remove(&key);
             self.entry_updated_unix_ms.remove(&key);
         }
+
         true
     }
 
@@ -522,16 +546,19 @@ impl ReviewCoverageStatusCacheStore {
         }
 
         self.prune_to_bound();
+
         match &self.storage {
             ReviewCoverageStatusCacheStorage::Turso {
                 backend,
                 fingerprint,
             } => {
                 let mut rows = Vec::with_capacity(self.entries.len());
+
                 for (cache_key, status) in &self.entries {
                     let Ok(status_json) = serde_json::to_string(status) else {
                         return;
                     };
+
                     let updated_unix_ms = self
                         .entry_updated_unix_ms
                         .get(cache_key)
@@ -544,6 +571,7 @@ impl ReviewCoverageStatusCacheStore {
                         updated_unix_ms,
                     });
                 }
+
                 if backend.replace_coverage_status_entries(&rows).is_ok() {
                     self.dirty = false;
                 }
@@ -561,9 +589,11 @@ impl ReviewCoverageStatusCacheStore {
                     entries: self.entries.clone(),
                     entry_updated_unix_ms: self.entry_updated_unix_ms.clone(),
                 };
+
                 let Ok(contents) = serde_json::to_string_pretty(&cache) else {
                     return;
                 };
+
                 if fs::write(path, format!("{contents}\n")).is_ok() {
                     self.dirty = false;
                 }
@@ -572,8 +602,8 @@ impl ReviewCoverageStatusCacheStore {
     }
 }
 
-/// Computes selector row statuses in the background, but only for rows the user can see.
-/// Workers are spawned on demand and retire when the queue drains.
+/// Computes selector row statuses in the background, but only for rows the user
+/// can see. Workers are spawned on demand and retire when the queue drains.
 struct ScopeSelectorStatusPoller {
     receiver: mpsc::Receiver<ScopeSelectorStatusUpdate>,
     sender: mpsc::Sender<ScopeSelectorStatusUpdate>,
@@ -594,6 +624,7 @@ impl ScopeSelectorStatusPoller {
     ) -> Self {
         let filters = key_context.filters.clone();
         let scan_options = key_context.scan_options.clone();
+
         Self::new(
             key_context,
             cache,
@@ -618,6 +649,7 @@ impl ScopeSelectorStatusPoller {
         L: Fn(ScopePreset) -> ScopeSelectorStatus + Send + Sync + 'static,
     {
         let (sender, receiver) = mpsc::channel();
+
         Self {
             receiver,
             sender,
@@ -630,8 +662,8 @@ impl ScopeSelectorStatusPoller {
         }
     }
 
-    /// Builds a selector row, seeding its status from the cache and recording whether
-    /// it still needs a background check once visible.
+    /// Builds a selector row, seeding its status from the cache and recording
+    /// whether it still needs a background check once visible.
     fn selector_option(&self, option: ScopeOption) -> ScopeSelectorOption {
         if matches!(option.scope, ScopePreset::All) {
             return ScopeSelectorOption::from_scope_option(
@@ -664,11 +696,13 @@ impl ScopeSelectorStatusPoller {
         } else {
             ScopeStatusCheck::NotNeeded
         };
+
         ScopeSelectorOption::from_scope_option(option, status, status_check)
     }
 
-    /// Restricts queued checks to `visible` rows, top to bottom. Rows that scrolled out
-    /// of view before a worker started them go back to needing a check.
+    /// Restricts queued checks to `visible` rows, top to bottom. Rows that
+    /// scrolled out of view before a worker started them go back to needing a
+    /// check.
     fn sync_visible(&mut self, selector: &mut ScopeSelector, visible: std::ops::Range<usize>) {
         let visible =
             visible.start.min(selector.options.len())..visible.end.min(selector.options.len());
@@ -676,11 +710,14 @@ impl ScopeSelectorStatusPoller {
         let mut dequeued = Vec::new();
         queue.jobs.retain(|job| {
             let keep = visible.contains(&job.index);
+
             if !keep {
                 dequeued.push((job.index, job.cache_key.clone()));
             }
+
             keep
         });
+
         for (index, cache_key) in dequeued {
             self.pending_jobs = self.pending_jobs.saturating_sub(1);
             selector.options[index].status_check = ScopeStatusCheck::Needed { cache_key };
@@ -688,11 +725,13 @@ impl ScopeSelectorStatusPoller {
 
         for index in visible {
             let option = &mut selector.options[index];
+
             let ScopeStatusCheck::Needed { cache_key } =
                 std::mem::replace(&mut option.status_check, ScopeStatusCheck::Queued)
             else {
                 continue;
             };
+
             queue.jobs.push_back(ScopeSelectorStatusJob {
                 index,
                 scope: option.scope.clone(),
@@ -702,11 +741,14 @@ impl ScopeSelectorStatusPoller {
         }
 
         let workers_wanted = SCOPE_SELECTOR_STATUS_WORKER_COUNT.min(queue.jobs.len());
+
         while queue.active_workers < workers_wanted {
             queue.active_workers += 1;
+
             if self.spawn_worker().is_err() {
                 // Without a worker, no queued row would ever leave `Checking`.
                 queue.active_workers -= 1;
+
                 if queue.active_workers == 0 {
                     for job in queue.jobs.drain(..) {
                         self.pending_jobs = self.pending_jobs.saturating_sub(1);
@@ -715,6 +757,7 @@ impl ScopeSelectorStatusPoller {
                         option.status_check = ScopeStatusCheck::NotNeeded;
                     }
                 }
+
                 break;
             }
         }
@@ -725,6 +768,7 @@ impl ScopeSelectorStatusPoller {
         let load_status = Arc::clone(&self.load_status);
         let sender = self.sender.clone();
         let cancelled = Arc::clone(&self.cancelled);
+
         thread::Builder::new()
             .name("trueflow-scope-selector-status".to_string())
             .stack_size(SCOPE_SELECTOR_STATUS_WORKER_STACK_BYTES)
@@ -742,10 +786,12 @@ impl ScopeSelectorStatusPoller {
 
     fn apply_update(&mut self, selector: &mut ScopeSelector, update: &ScopeSelectorStatusUpdate) {
         self.pending_jobs = self.pending_jobs.saturating_sub(1);
+
         if let Some(option) = selector.options.get_mut(update.index) {
             option.status = update.status;
             option.status_check = ScopeStatusCheck::NotNeeded;
         }
+
         if let Some(cache) = self.cache.as_mut() {
             cache.record(&update.cache_key, update.status);
         }
@@ -759,7 +805,9 @@ impl ScopeSelectorStatusPoller {
 
     fn drain_updates(&mut self, selector: &mut ScopeSelector) -> bool {
         let mut updated = false;
-        // The poller owns a sender, so the channel never disconnects while it lives.
+
+        // The poller owns a sender, so the channel never disconnects while it
+        // lives.
         while let Ok(update) = self.receiver.try_recv() {
             self.apply_update(selector, &update);
             updated = true;
@@ -802,8 +850,10 @@ fn run_scope_status_worker(
     loop {
         let job = {
             let mut queue = lock_scope_status_queue(queue);
-            // Retire under the same lock that observed the empty queue, so a concurrent
-            // `sync_visible` either sees this worker active or spawns a replacement.
+
+            // Retire under the same lock that observed the empty queue, so a
+            // concurrent `sync_visible` either sees this worker active or
+            // spawns a replacement.
             match queue.jobs.pop_front() {
                 Some(job) if !cancelled.load(Ordering::Relaxed) => job,
                 _ => {
@@ -821,6 +871,7 @@ fn run_scope_status_worker(
             status,
             cache_key: job.cache_key,
         };
+
         if cancelled.load(Ordering::Relaxed) || sender.send(update).is_err() {
             lock_scope_status_queue(queue).active_workers -= 1;
             return;
@@ -840,18 +891,22 @@ fn load_review_coverage_status_cache_file(
     fingerprint: ReviewDatabaseFingerprint,
 ) -> Option<ReviewCoverageStatusCacheFile> {
     let cache = read_review_coverage_status_cache_file(path)?;
+
     if cache.review_db_fingerprint != fingerprint {
         return None;
     }
+
     Some(cache)
 }
 
 fn read_review_coverage_status_cache_file(path: &Path) -> Option<ReviewCoverageStatusCacheFile> {
     let contents = fs::read_to_string(path).ok()?;
     let cache = serde_json::from_str::<ReviewCoverageStatusCacheFile>(&contents).ok()?;
+
     if cache.format_version != REVIEW_COVERAGE_STATUS_CACHE_FORMAT_VERSION {
         return None;
     }
+
     Some(cache)
 }
 
@@ -859,6 +914,7 @@ fn review_database_fingerprint(path: &Path) -> ReviewDatabaseFingerprint {
     let Ok(metadata) = fs::metadata(path) else {
         return ReviewDatabaseFingerprint::default();
     };
+
     ReviewDatabaseFingerprint {
         size_bytes: metadata.len(),
         modified_unix_ms: metadata
@@ -896,6 +952,7 @@ fn review_coverage_status_cache_key(
         "filters={filters:?}|scan_options={scan_options:?}|workdir_prefix={}",
         workdir_prefix.unwrap_or_default()
     ));
+
     format!("{scope_key}:{fingerprint}")
 }
 
@@ -912,6 +969,7 @@ impl ScopeSelector {
             .iter()
             .position(|option| matches!(option.scope, ScopePreset::MainDiff))
             .unwrap_or(0);
+
         Self {
             options,
             selected,
@@ -933,6 +991,7 @@ impl ScopeSelector {
         }) {
             self.selected = index;
         }
+
         self.load_failure = failure;
         self
     }
@@ -941,6 +1000,7 @@ impl ScopeSelector {
         if self.options.is_empty() {
             return;
         }
+
         self.selected = (self.selected + 1).min(self.options.len() - 1);
     }
 
@@ -948,6 +1008,7 @@ impl ScopeSelector {
         if self.options.is_empty() {
             return;
         }
+
         self.selected = self.selected.saturating_sub(1);
     }
 
@@ -961,15 +1022,19 @@ impl ScopeSelector {
         self.history.as_ref().map(|history| &history.state)
     }
 
-    /// Appends the next page of older commits once the selection nears the last row.
+    /// Appends the next page of older commits once the selection nears the last
+    /// row.
     fn load_more_history_if_near_end(&mut self, poller: &ScopeSelectorStatusPoller) {
         let near_end = self.selected + SCOPE_SELECTOR_HISTORY_LOAD_AHEAD_ROWS >= self.options.len();
+
         let Some(history) = self.history.as_mut().filter(|history| history.has_more()) else {
             return;
         };
+
         if !near_end {
             return;
         }
+
         let commits = history.next_page();
         self.options.extend(
             commits
@@ -996,6 +1061,7 @@ where
     L: FnMut(&ScopePreset, ReviewPass) -> Result<R>,
 {
     let mut failure = None;
+
     loop {
         match select(failure.take())? {
             ScopeSelection::Quit => return Ok(None),
@@ -1027,6 +1093,7 @@ fn collect_launch_review(
         filters.clone(),
         scan_options.clone(),
     )?;
+
     collect_review_with_overrides(&query, store_overrides)
 }
 
@@ -1260,8 +1327,9 @@ enum CardQueuePurpose {
     /// A portable `onboard`/`focus` plan pinned to captured source.
     Plan(crate::onboarding::ReviewPurpose),
     /// A focused pass over the scope's pending blocks; the rest stay pending.
-    /// `remainder` counts pending blocks outside the pass; `unpicked_candidates`
-    /// counts those a later pass could pick (not commented, not covering).
+    /// `remainder` counts pending blocks outside the pass;
+    /// `unpicked_candidates` counts those a later pass could pick (not
+    /// commented, not covering).
     FocusedPass {
         remainder: usize,
         unpicked_candidates: usize,
@@ -1276,7 +1344,8 @@ impl CardQueuePurpose {
         }
     }
 
-    /// Plans are pinned to captured source; passes keep the scope's diff/source toggle.
+    /// Plans are pinned to captured source; passes keep the scope's diff/source
+    /// toggle.
     const fn allows_view_toggle(self) -> bool {
         matches!(self, Self::FocusedPass { .. })
     }
@@ -1305,6 +1374,7 @@ fn pass_continuation(state: &AppState) -> Option<PassContinuation> {
                 && !state.commented_nodes.contains(&card.node_id)
         })
     };
+
     match queue.purpose {
         CardQueuePurpose::Plan(_) => None,
         CardQueuePurpose::FocusedPass { remainder: 0, .. } => Some(PassContinuation::Nothing),
@@ -1438,6 +1508,7 @@ impl TuiAiState {
         if !self.mode.block_hints_enabled() {
             return None;
         }
+
         match &self.status {
             TuiAiStatus::Availability => self.availability.as_ref().map(|availability| {
                 if self.suggestion_provider.is_none()
@@ -1449,6 +1520,7 @@ impl TuiAiState {
                         provider.label()
                     );
                 }
+
                 availability.modeline_text()
             }),
             TuiAiStatus::Loading { frame, .. } => Some(ai_loading_hint_text(*frame).to_string()),
@@ -1463,9 +1535,11 @@ impl TuiAiState {
         if !self.mode.block_hints_enabled() {
             return None;
         }
+
         let TuiAiStatus::Suggestion { suggestion, .. } = &self.status else {
             return None;
         };
+
         suggestion.proposed_change_sentence()
     }
 
@@ -1516,6 +1590,7 @@ impl SessionRecap {
 
     fn record_action(&mut self, verdict: &Verdict, impact: ActionImpact) {
         self.blocks_touched = self.blocks_touched.saturating_add(impact.affected_blocks);
+
         match verdict {
             Verdict::Approved => {
                 self.approved_blocks = self
@@ -1662,10 +1737,12 @@ impl ContentFrameCache {
     fn insert(&mut self, key: ContentFrameCacheKey, content: Arc<BuiltContent>) {
         self.next_access = self.next_access.wrapping_add(1);
         let access = self.next_access;
+
         if let Some(existing) = self.entries.get_mut(&key) {
             *existing = (access, content);
             return;
         }
+
         if self.entries.len() >= self.max_entries
             && let Some(evict_key) = self
                 .entries
@@ -1675,6 +1752,7 @@ impl ContentFrameCache {
         {
             self.entries.remove(&evict_key);
         }
+
         self.entries.insert(key, (access, content));
     }
 
@@ -1718,6 +1796,7 @@ impl ContentNodeSnapshot {
         } else {
             None
         };
+
         Self {
             id: node.id,
             kind: node.kind,
@@ -1766,6 +1845,7 @@ impl TuiLaunchPayload {
                 "declaration review queries require declaration TUI mode"
             ));
         }
+
         Ok(DeclarationReviewQuery::new(batches))
     }
 }
@@ -1779,12 +1859,14 @@ pub fn resolve_tui_launch(
     exclude: &[BlockKind],
 ) -> Result<TuiLaunchPayload> {
     let mode = mode.unwrap_or(config.tui.mode);
+
     if mode == TuiReviewMode::Declarations {
         if !only.is_empty() {
             return Err(anyhow!(
                 "--only is a block filter and cannot be used in declaration review mode"
             ));
         }
+
         if !exclude.is_empty() {
             return Err(anyhow!(
                 "--exclude is a block filter and cannot be used in declaration review mode"
@@ -1827,7 +1909,8 @@ pub struct TuiRunRequest<'a> {
     pub budget: Option<ReviewDuration>,
 }
 
-/// The pass a launch starts with by default and the budget every focused pass uses.
+/// The pass a launch starts with by default and the budget every focused pass
+/// uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct PassDefaults {
     pass: ReviewPass,
@@ -1857,6 +1940,7 @@ pub fn run(context: &TrueflowContext, request: TuiRunRequest<'_>) -> Result<()> 
         request.only,
         request.exclude,
     )?;
+
     if launch.mode == TuiReviewMode::Declarations {
         anyhow::ensure!(
             request.pass.is_none() && request.budget.is_none(),
@@ -1864,6 +1948,7 @@ pub fn run(context: &TrueflowContext, request: TuiRunRequest<'_>) -> Result<()> 
         );
         return declaration::terminal::run(context, &config, &request);
     }
+
     let scan_options = config.resolve_scan_options_for_overrides(&context.store_overrides())?;
     let filters = config.review.resolve_filters(request.only, request.exclude);
     let pass_defaults = PassDefaults::resolve(&config.tui, request.pass, request.budget);
@@ -1894,6 +1979,7 @@ pub fn run(context: &TrueflowContext, request: TuiRunRequest<'_>) -> Result<()> 
         pass: pass_defaults.pass,
     })
     .collect::<VecDeque<_>>();
+
     run_tui_review_loop(
         context,
         &config,
@@ -1911,22 +1997,27 @@ pub fn run_onboarding(
     prepared: crate::onboarding::PreparedOnboarding,
 ) -> Result<()> {
     let mut state = build_onboarding_state(context, config, prepared)?;
-    // Pin source before entering the terminal so later cards cannot display changed
-    // worktree bytes under the plan's captured approval identities.
+    // Pin source before entering the terminal so later cards cannot display
+    // changed worktree bytes under the plan's captured approval identities.
     let plan = state
         .onboarding
         .as_ref()
         .context("onboarding state is unavailable")?;
+
     for card in &plan.cards {
         let node = state.navigator.tree.node(card.node_id);
         let path = PathBuf::from(node.path.as_str());
+
         if state.file_cache.contains_key(&path) {
             continue;
         }
+
         let content = fs::read_to_string(&path)
             .with_context(|| format!("failed to capture onboarding source {}", path.display()))?;
+
         for selected in &plan.cards {
             let selected_node = state.navigator.tree.node(selected.node_id);
+
             if selected_node.path == node.path {
                 let block = selected_node
                     .block
@@ -1939,6 +2030,7 @@ pub fn run_onboarding(
                 );
             }
         }
+
         state.file_cache.insert(
             path,
             content
@@ -1948,9 +2040,11 @@ pub fn run_onboarding(
                 .into(),
         );
     }
+
     let mut session = TerminalSession::enter()?;
     let run_result = run_app(context, &mut session, state).map(|_| ());
     let restore_result = session.restore();
+
     match (run_result, restore_result) {
         (Ok(()), Ok(())) => Ok(()),
         (Err(error), Ok(())) | (Ok(()), Err(error)) => Err(error),
@@ -1995,6 +2089,7 @@ fn build_onboarding_state(
         cards,
         CardQueuePurpose::Plan(purpose),
     )?;
+
     Ok(state)
 }
 
@@ -2025,15 +2120,18 @@ fn configure_onboarding(
         }),
         "onboarding cards must be leaf blocks: container approvals cover unselected descendants"
     );
-    // Keep the captured tree for source context, but never expose its other targets.
+    // Keep the captured tree for source context, but never expose its other
+    // targets.
     let excluded = state
         .reviewable_nodes
         .difference(&selected)
         .copied()
         .collect::<Vec<_>>();
+
     for node_id in excluded {
         state.navigator.remove_visible_block(node_id);
     }
+
     state.reviewable_nodes = selected;
     state
         .commented_nodes
@@ -2058,6 +2156,7 @@ fn configure_onboarding(
         purpose,
         details_scroll: None,
     });
+
     Ok(())
 }
 
@@ -2077,6 +2176,7 @@ fn run_tui_review_loop(
             let (launch, review) = if let Some(launch) = pending_launches.pop_front() {
                 let review =
                     collect_launch_review(&launch, filters, scan_options, &store_overrides)?;
+
                 (launch, review)
             } else if allow_scope_selector {
                 let loaded = select_loaded_scope(
@@ -2085,6 +2185,7 @@ fn run_tui_review_loop(
                             selector,
                             status_poller,
                         } = load_scope_selector(filters, scan_options, &store_overrides);
+
                         run_scope_selector(
                             session.terminal_mut(),
                             selector.with_load_failure(failure),
@@ -2104,12 +2205,15 @@ fn run_tui_review_loop(
                             scan_options,
                             &store_overrides,
                         )?;
+
                         Ok((launch, review))
                     },
                 )?;
+
                 let Some(loaded) = loaded else {
                     return Ok(());
                 };
+
                 loaded
             } else {
                 return Ok(());
@@ -2161,6 +2265,7 @@ fn run_tui_review_loop(
         }
     })();
     let restore_result = session.restore();
+
     match (run_result, restore_result) {
         (Ok(()), Ok(())) => Ok(()),
         (Err(error), Ok(())) => Err(error),
@@ -2198,6 +2303,7 @@ fn run_pull_request_review(
             pass: pass_defaults.pass,
         })
         .collect();
+
     run_tui_review_loop(
         context,
         config,
@@ -2230,6 +2336,7 @@ fn build_pull_request_cli_requests(
             metadata.pr.number
         ));
     }
+
     if commits.is_empty() {
         return Err(anyhow!(
             "Pull request {} only merges {} into its branch; there are no commits to review",
@@ -2260,6 +2367,7 @@ fn pull_request_cli_review_request(
         summary: commit.summary.clone(),
     };
     let scope_label = pull_request_scope_label(metadata, index, commit_count, commit);
+
     Ok(CliReviewRequest {
         request,
         scope,
@@ -2277,6 +2385,7 @@ fn pull_request_scope_label(
     let pr_title = truncate_scope_text(&metadata.title, 28);
     let commit_summary = truncate_scope_text(&commit.summary, 40);
     let short_sha = short_commit_id(commit.sha.as_str());
+
     if pr_title.is_empty() && commit_summary.is_empty() {
         format!(
             "PR #{} [{}/{}] {}",
@@ -2322,21 +2431,26 @@ fn short_commit_id(id: &str) -> String {
 
 fn truncate_scope_text(text: &str, max_chars: usize) -> String {
     let trimmed = text.trim();
+
     if max_chars == 0 || trimmed.is_empty() {
         return String::new();
     }
+
     if trimmed.chars().count() <= max_chars {
         return trimmed.to_string();
     }
 
     let cutoff = max_chars.saturating_sub(3).max(1);
     let mut out = String::new();
+
     for (idx, ch) in trimmed.chars().enumerate() {
         if idx >= cutoff {
             break;
         }
+
         out.push(ch);
     }
+
     out.push_str("...");
     out
 }
@@ -2371,6 +2485,7 @@ where
 {
     let has_cli_overrides =
         all || !target.is_empty() || since.is_some() || !only.is_empty() || !exclude.is_empty();
+
     if !has_cli_overrides {
         return Ok(None);
     }
@@ -2387,6 +2502,7 @@ fn resolve_cli_review_request(
     let request = review_request_from_cli_targets(all, &targets)?;
     let (scope, scope_label) = scope_preset_for_cli_targets(all, &targets);
     let initial_view_mode = initial_view_mode_for_cli_targets(all, &targets);
+
     Ok(CliReviewRequest {
         request,
         scope,
@@ -2453,7 +2569,8 @@ fn build_review_state(
         file_change_kinds,
         block_change_kinds,
     } = review;
-    // Presentation and comment anchors must use the same pinned comparison as collection.
+    // Presentation and comment anchors must use the same pinned comparison as
+    // collection.
     let review_scope = match diff_selection.targets().and_then(|targets| targets.first()) {
         Some(
             crate::targets::ReviewDiffTarget::MainDiff(range)
@@ -2486,6 +2603,7 @@ fn build_review_state(
     let mut root_cursor = initial_root_cursor;
     let mut focus_block = None;
     let mut pending_focus_scroll = false;
+
     if let Some(initial_block) = review_order.first_reviewable_block() {
         navigator.set_current(initial_block);
         root_cursor = root_child_for_node(&navigator.tree, initial_block).or(root_cursor);
@@ -2494,6 +2612,7 @@ fn build_review_state(
     }
 
     let mut ai = options.ai;
+
     if ai.mode.block_hints_enabled() {
         ai.review_set = Some(ai_review_set_context_for_tree(
             &navigator.tree,
@@ -2562,14 +2681,17 @@ fn tui_ai_state_for_config(config: &TrueflowConfig) -> TuiAiState {
         config.ai.max_context_lines,
         config.ai.cache,
     );
+
     if config.ai.mode.block_hints_enabled() {
         state.suggestion_provider =
             ai_suggestion_provider_for_availability(state.availability.as_ref());
     }
+
     if config.ai.mode.review_plan_enabled() {
         state.review_plan_provider =
             ai_review_plan_provider_for_availability(state.availability.as_ref());
     }
+
     state
 }
 
@@ -2579,9 +2701,11 @@ fn ai_suggestion_provider_for_availability(
     let Some(AiAvailability::Ready { provider, model }) = availability else {
         return None;
     };
+
     if !matches!(provider, AiProvider::ClaudeCli | AiProvider::CodexCli) {
         return None;
     }
+
     CommandAiSuggestionProvider::new(*provider, model.clone())
         .map(|provider| Arc::new(provider) as Arc<dyn AiSuggestionProvider>)
         .ok()
@@ -2593,20 +2717,24 @@ fn ai_review_plan_provider_for_availability(
     let Some(AiAvailability::Ready { provider, model }) = availability else {
         return None;
     };
+
     CommandAiReviewPlanProvider::new(*provider, model.clone())
         .map(|provider| Arc::new(provider) as Arc<dyn AiReviewPlanProvider>)
         .ok()
 }
 
 fn ai_review_plan_blocks_for_state(state: &AppState) -> Vec<(TreeNodeId, AiReviewPlanBlock)> {
-    // The same estimates a focused pass charges, so the plan can fit its budget.
+    // The same estimates a focused pass charges, so the plan can fit its
+    // budget.
     let scope = pass_scope(state);
     let canonical_order = ReviewOrder::from_tree(&state.navigator.tree, &state.reviewable_nodes);
+
     canonical_order
         .iter_node_ids()
         .filter_map(|node_id| {
             let node = state.navigator.tree.node(node_id);
             let block = node.block.as_ref()?;
+
             Some((
                 node_id,
                 AiReviewPlanBlock {
@@ -2641,6 +2769,7 @@ fn ai_review_plan_hash(state: &AppState, blocks: &[(TreeNodeId, AiReviewPlanBloc
         "scope:{:?}\nlabel:{}\n",
         state.review_scope, state.scope_label
     );
+
     for (node_id, block) in blocks {
         input.push_str(&format!(
             "{:?}:{}:{}:{}:{}:{}:{}\n",
@@ -2653,6 +2782,7 @@ fn ai_review_plan_hash(state: &AppState, blocks: &[(TreeNodeId, AiReviewPlanBloc
             hash_str(&block.content),
         ));
     }
+
     TreeHash::new(hash_str(&input))
 }
 
@@ -2663,15 +2793,19 @@ fn ai_review_plan_request_for_state(
     if !state.ai.mode.review_plan_enabled() {
         return None;
     }
+
     let blocks = ai_review_plan_blocks_for_state(state);
+
     if blocks.is_empty() {
         return None;
     }
+
     let review_set_hash = ai_review_plan_hash(state, &blocks);
     let plan_blocks = blocks
         .into_iter()
         .map(|(_, block)| block)
         .collect::<Vec<_>>();
+
     Some(AiReviewPlanRequest::new(
         review_set_hash,
         &state.scope_label,
@@ -2684,6 +2818,7 @@ fn ai_review_plan_request_for_state(
 fn ai_review_plan_presented_node_ids(state: &AppState) -> HashMap<String, TreeNodeId> {
     let (nodes, blocks): (Vec<_>, Vec<_>) =
         ai_review_plan_blocks_for_state(state).into_iter().unzip();
+
     crate::ai::review_plan_manifest_indices(&blocks, 120)
         .into_iter()
         .map(|index| (format!("B{:04}", index + 1), nodes[index]))
@@ -2694,10 +2829,12 @@ fn apply_ai_review_plan_priorities(state: &mut AppState, plan: &AiReviewPlan) {
     let presented = ai_review_plan_presented_node_ids(state);
     let mut seen = HashSet::new();
     let mut prefix = Vec::new();
+
     for priority in &plan.priority_blocks {
         let Some(&node_id) = presented.get(&priority.block_id) else {
             continue;
         };
+
         if seen.insert(node_id) {
             prefix.push(node_id);
         }
@@ -2753,6 +2890,7 @@ fn ai_pass_for_state(
             })
         })
         .collect();
+
     crate::review_pass::ai_pass(&focused_pass_candidates(state), picks, budget)
 }
 
@@ -2762,6 +2900,7 @@ fn ai_pass_for_state(
 fn start_focused_pass(state: &mut AppState, plan: &PassPlan<TreeNodeId>) -> Result<()> {
     let title = state.scope_label.clone();
     let pending_blocks = state.reviewable_nodes.len();
+
     if plan.cards.is_empty() {
         if pending_blocks > 0 {
             state.onboarding = Some(OnboardingState {
@@ -2782,8 +2921,10 @@ fn start_focused_pass(state: &mut AppState, plan: &PassPlan<TreeNodeId>) -> Resu
                 details_scroll: None,
             });
         }
+
         return Ok(());
     }
+
     let card_ids = plan
         .cards
         .iter()
@@ -2793,6 +2934,7 @@ fn start_focused_pass(state: &mut AppState, plan: &PassPlan<TreeNodeId>) -> Resu
         .iter()
         .filter(|candidate| !card_ids.contains(&candidate.id))
         .count();
+
     configure_onboarding(
         state,
         title,
@@ -2828,6 +2970,7 @@ fn focused_pass_card(card: &PassCard<TreeNodeId>) -> crate::onboarding::Onboardi
         PassWhy::Signals(signals) => {
             let labels = signals.iter().map(PassSignal::label).collect::<Vec<_>>();
             let observed = signals.iter().map(ToString::to_string).collect::<Vec<_>>();
+
             (
                 format!("Why: {} · ~{estimate}", labels.join(" · ")),
                 format!(
@@ -2856,6 +2999,7 @@ fn focused_pass_card(card: &PassCard<TreeNodeId>) -> crate::onboarding::Onboardi
             ),
         ),
     };
+
     crate::onboarding::OnboardingCard {
         node_id: card.id,
         description,
@@ -2872,6 +3016,7 @@ fn reset_review_focus_to_first_block(state: &mut AppState) {
         state.pending_focus_scroll = false;
         return;
     };
+
     state.navigator.set_current(first_block);
     state.root_cursor = root_child_for_node(&state.navigator.tree, first_block);
     state.focus_block = Some(first_block);
@@ -2886,6 +3031,7 @@ fn ai_review_plan_coverage_line(coverage: &AiReviewPlanCoverage) -> String {
     } else {
         " (all)"
     };
+
     format!(
         "Context: {}/{} blocks listed{}; {} excerpt lines across {} blocks",
         coverage.presented_blocks,
@@ -2909,6 +3055,7 @@ fn ai_review_plan_lines(
         Line::from(""),
         Line::from("Things to look at"),
     ];
+
     if plan.global_checks.is_empty() {
         lines.push(Line::from("(none)"));
     } else {
@@ -2918,19 +3065,23 @@ fn ai_review_plan_lines(
                 .map(|check| Line::from(format!("• {check}"))),
         );
     }
+
     lines.push(Line::from(""));
     lines.push(Line::from("Targeted order"));
 
     let presented = ai_review_plan_presented_node_ids(state);
     let mut rendered_priority = 0;
     let mut seen = HashSet::new();
+
     for priority in &plan.priority_blocks {
         let Some(node_id) = presented.get(&priority.block_id) else {
             continue;
         };
+
         if !seen.insert(*node_id) {
             continue;
         }
+
         rendered_priority += 1;
         let node = state.navigator.tree.node(*node_id);
         let block = node.block.as_ref();
@@ -2947,13 +3098,16 @@ fn ai_review_plan_lines(
             rendered_priority, node.path,
         )));
         lines.push(Line::from(format!("   {}", priority.reason)));
+
         for check in &priority.checks {
             lines.push(Line::from(format!("   • {check}")));
         }
     }
+
     if rendered_priority == 0 {
         lines.push(Line::from("(none; canonical order unchanged)"));
     }
+
     lines
 }
 
@@ -2995,6 +3149,7 @@ fn ai_briefing_layout(area: Rect) -> (Rect, Rect) {
         Constraint::Length(AI_BRIEFING_FOOTER_ROWS),
     ])
     .split(area);
+
     (chunks[0], chunks[1])
 }
 
@@ -3026,6 +3181,7 @@ fn ai_review_plan_ready_footer(
 ) -> String {
     let scroll = format!("{}/{} scroll", keybinds.scroll_down, keybinds.scroll_up);
     let offer = focused_pass_offer(focused);
+
     match pass {
         ReviewPass::Full => format!(
             "{scroll}  •  Enter targeted order  •  {} {offer}  •  Esc canonical order  •  {} quit",
@@ -3069,6 +3225,7 @@ fn ai_review_plan_scroll_limit(
     )
     .rows
     .len();
+
     usize_to_u16_saturating(rows.saturating_sub(body.height.saturating_sub(2).into()))
 }
 
@@ -3196,6 +3353,7 @@ fn ai_review_kickoff_key_action_for_event(
     if !matches!(key_event.kind, KeyEventKind::Press | KeyEventKind::Repeat) {
         return None;
     }
+
     Some(ai_review_kickoff_key_action(key_event.code, keybinds))
 }
 
@@ -3219,6 +3377,7 @@ where
     });
     spawn(worker)
         .map_err(|error| truncate_ai_error(&format!("failed to start provider worker: {error}")))?;
+
     Ok(receiver)
 }
 
@@ -3235,13 +3394,15 @@ fn ai_review_plan_unavailable_message(state: &AppState) -> String {
     }
 }
 
-/// Starts without AI picks: canonical order for a full review, heuristics for a focused pass.
+/// Starts without AI picks: canonical order for a full review, heuristics for a
+/// focused pass.
 fn start_without_ai_picks(
     state: &mut AppState,
     pass: ReviewPass,
     budget: ReviewDuration,
 ) -> ReviewStart {
     clear_ai_review_plan_priorities(state);
+
     match pass {
         ReviewPass::Full => ReviewStart::Full,
         ReviewPass::Focused => ReviewStart::Focused(heuristic_pass_for_state(state, budget)),
@@ -3259,17 +3420,21 @@ fn run_ai_review_kickoff(
     } else {
         None
     };
+
     let Some(request) = request else {
         return Ok(match pass {
             ReviewPass::Full => ReviewStart::Full,
             ReviewPass::Focused => ReviewStart::Focused(heuristic_pass_for_state(state, budget)),
         });
     };
+
     let coverage = request.coverage.clone();
+
     let Some(provider) = state.ai.review_plan_provider.clone() else {
         let message = ai_review_plan_unavailable_message(state);
         return run_ai_review_plan_unavailable(terminal, state, &coverage, &message, pass, budget);
     };
+
     let options = crate::ai::AiExecutionOptions::default();
     let _cancel_on_exit = options.cancellation.cancel_on_drop();
     let receiver = match start_ai_review_plan_worker(provider, request, options, |worker| {
@@ -3288,6 +3453,7 @@ fn run_ai_review_kickoff(
     let mut event_pump = EventPump::default();
     let mut frame_index = 0;
     let mut next_frame_at = Instant::now() + AI_LOADING_FRAME_INTERVAL;
+
     loop {
         terminal.draw(|frame| {
             render_ai_review_kickoff_loading(frame, state, &coverage, frame_index, pass);
@@ -3317,6 +3483,7 @@ fn run_ai_review_kickoff(
         }
 
         let event = event_pump.read_with_deadline(Some(next_frame_at))?;
+
         match event {
             Some(Event::Key(key_event)) if key_event.kind == KeyEventKind::Press => {
                 match ai_review_kickoff_key_action(key_event.code, &state.keybinds) {
@@ -3347,13 +3514,15 @@ fn run_ai_review_plan_ready(
     pass: ReviewPass,
     budget: ReviewDuration,
 ) -> Result<ReviewStart> {
-    // An AI plan without usable picks offers the heuristic pass under its own label.
+    // An AI plan without usable picks offers the heuristic pass under its own
+    // label.
     let focused = Some(ai_pass_for_state(state, plan, budget))
         .filter(|focused| !focused.cards.is_empty())
         .unwrap_or_else(|| heuristic_pass_for_state(state, budget));
     let footer = ai_review_plan_ready_footer(&state.keybinds, pass, &focused);
     let mut scroll = 0;
     let mut needs_render = true;
+
     loop {
         if needs_render {
             terminal.draw(|frame| {
@@ -3361,7 +3530,9 @@ fn run_ai_review_plan_ready(
             })?;
             needs_render = false;
         }
+
         let event = event::read()?;
+
         match event {
             Event::Key(key_event) => {
                 let Some(action) =
@@ -3369,6 +3540,7 @@ fn run_ai_review_plan_ready(
                 else {
                     continue;
                 };
+
                 match action {
                     AiReviewKickoffKeyAction::Quit => return Ok(ReviewStart::Quit),
                     AiReviewKickoffKeyAction::StartTargeted => {
@@ -3449,6 +3621,7 @@ fn run_ai_review_plan_unavailable(
     budget: ReviewDuration,
 ) -> Result<ReviewStart> {
     let mut needs_render = true;
+
     loop {
         if needs_render {
             terminal.draw(|frame| {
@@ -3456,6 +3629,7 @@ fn run_ai_review_plan_unavailable(
             })?;
             needs_render = false;
         }
+
         match event::read()? {
             Event::Key(key_event) if key_event.kind == KeyEventKind::Press => {
                 match ai_review_kickoff_key_action(key_event.code, &state.keybinds) {
@@ -3479,12 +3653,15 @@ fn run_ai_review_plan_unavailable(
 fn root_child_for_node(tree: &Tree, node_id: TreeNodeId) -> Option<TreeNodeId> {
     let root = tree.root();
     let mut current = node_id;
+
     while let Some(parent) = tree.parent(current) {
         if parent == root {
             return Some(current);
         }
+
         current = parent;
     }
+
     None
 }
 
@@ -3533,6 +3710,7 @@ fn keybind_action_for_key_event(
     {
         return None;
     }
+
     keybind_action_for_key_code(keybinds, key_event.code)
 }
 
@@ -3563,6 +3741,7 @@ fn load_scope_selector(
         .into_iter()
         .map(|option| status_poller.selector_option(option))
         .collect();
+
     LoadedScopeSelector {
         selector: ScopeSelector::new(options).with_history(history),
         status_poller,
@@ -3586,9 +3765,11 @@ where
                 Ok(summary) => ScopeSelectorStatus::from_summary(&summary),
                 Err(_) => ScopeSelectorStatus::Unavailable,
             };
+
             ScopeSelectorOption::from_scope_option(option, status, ScopeStatusCheck::NotNeeded)
         })
         .collect();
+
     Ok(ScopeSelector::new(options))
 }
 
@@ -3613,7 +3794,8 @@ where
             path_utils::path_matches_workdir_prefix(path.source_location.as_str(), &prefix)
                 || path_utils::path_matches_workdir_prefix(path.location.as_str(), &prefix)
         }),
-        // If we can't resolve changed paths, keep the option instead of hiding it.
+        // If we can't resolve changed paths, keep the option instead of hiding
+        // it.
         Err(_) => true,
     }
 }
@@ -3632,6 +3814,7 @@ impl EventPump {
         if let Some(event) = self.pending.take() {
             return Ok(event);
         }
+
         Ok(event::read()?)
     }
 
@@ -3645,11 +3828,13 @@ impl EventPump {
         };
 
         let now = Instant::now();
+
         if deadline <= now {
             return Ok(None);
         }
 
         let timeout = deadline.saturating_duration_since(now);
+
         if event::poll(timeout)? {
             Ok(Some(event::read()?))
         } else {
@@ -3678,12 +3863,14 @@ where
     R: FnMut() -> Result<Event>,
 {
     let mut event = first_event;
+
     if !matches!(event, Event::Resize(_, _)) {
         return Ok(event);
     }
 
     while poll_ready()? {
         let next_event = read_event()?;
+
         if matches!(next_event, Event::Resize(_, _)) {
             event = next_event;
             continue;
@@ -3731,11 +3918,13 @@ fn run_scope_selector(
         } else {
             Some(event_pump.read_blocking()?)
         };
+
         let Some(event) = event else {
             continue;
         };
 
         let event = event_pump.coalesce_resize_burst(event)?;
+
         if should_rerender_on_event(&event) {
             needs_render = true;
             continue;
@@ -3744,6 +3933,7 @@ fn run_scope_selector(
         let Some(key_event) = key_event_for_press_or_repeat_event(&event) else {
             continue;
         };
+
         let key_code = key_event.code;
 
         if let Some(action) = keybind_action_for_key_event(keybinds, &key_event) {
@@ -3828,25 +4018,32 @@ fn run_app(
         }
 
         let event = read_next_app_event(&state, &mut event_pump)?;
+
         if event.is_none() {
             let now = Instant::now();
             let mut rerender = false;
+
             if handle_speed_read_autoplay_timeout(&mut state, now) {
                 rerender = true;
             }
+
             if flush_due_speed_read_defaults(&mut state, now) {
                 rerender = true;
             }
+
             if rerender {
                 needs_render = true;
             }
+
             continue;
         }
 
         let Some(event) = event else {
             continue;
         };
+
         let mut host = LiveAppEventHost { session, context };
+
         match dispatch_app_event(&mut state, &event, &mut host)? {
             DispatchOutcome::Noop => {}
             DispatchOutcome::Render => needs_render = true,
@@ -3941,9 +4138,11 @@ fn dispatch_app_event<H: AppEventHost>(
     }
 
     let mut cleared_error = false;
+
     if key_event_for_press_or_repeat_event(event).is_some() && clear_action_error(state) {
         cleared_error = true;
     }
+
     let default_outcome = if cleared_error {
         DispatchOutcome::Render
     } else {
@@ -3955,8 +4154,10 @@ fn dispatch_app_event<H: AppEventHost>(
             let Some(key_event) = key_event_for_press_or_repeat_event(event) else {
                 return Ok(default_outcome);
             };
+
             let key_code = key_event.code;
             let ui_mode = current_ui_mode(state);
+
             if handle_selected_review_details_key(state, key_code) {
                 return Ok(DispatchOutcome::Render);
             }
@@ -3967,6 +4168,7 @@ fn dispatch_app_event<H: AppEventHost>(
                 {
                     return Ok(host.on_recap_action(state, action));
                 }
+
                 return Ok(default_outcome);
             }
 
@@ -4013,6 +4215,7 @@ fn dispatch_app_event<H: AppEventHost>(
                     }
                     KeybindAction::Quit => return Ok(host.on_quit(state)),
                 }
+
                 return Ok(DispatchOutcome::Render);
             }
 
@@ -4052,6 +4255,7 @@ fn dispatch_app_event<H: AppEventHost>(
                 KeyCode::End => {
                     state.scroll_offset =
                         state.content_height.saturating_sub(state.viewport_height);
+
                     Ok(DispatchOutcome::Render)
                 }
                 KeyCode::Enter
@@ -4105,6 +4309,7 @@ fn read_next_app_event(state: &AppState, event_pump: &mut EventPump) -> Result<O
     let Some(event) = event_pump.read_with_deadline(next_app_deadline(state))? else {
         return Ok(None);
     };
+
     Ok(Some(event_pump.coalesce_resize_burst(event)?))
 }
 
@@ -4127,13 +4332,17 @@ fn refresh_ai_suggestion_state(state: &mut AppState) -> bool {
     if !state.ai.mode.block_hints_enabled() {
         return false;
     }
+
     let mut changed = poll_ai_suggestion_result(state);
+
     if ensure_ai_suggestion_for_current_focus(state) {
         changed = true;
     }
+
     if !changed && advance_ai_loading_frame(state) {
         changed = true;
     }
+
     changed
 }
 
@@ -4145,6 +4354,7 @@ fn poll_ai_suggestion_result(state: &mut AppState) -> bool {
     match pending.receiver.try_recv() {
         Ok(result) => {
             state.ai.pending = None;
+
             match result.result {
                 Ok(suggestion) => {
                     if state.ai.cache_enabled {
@@ -4153,6 +4363,7 @@ fn poll_ai_suggestion_result(state: &mut AppState) -> bool {
                             .cache
                             .insert(result.key.clone(), suggestion.clone());
                     }
+
                     state.ai.status = TuiAiStatus::Suggestion {
                         key: result.key,
                         suggestion,
@@ -4165,6 +4376,7 @@ fn poll_ai_suggestion_result(state: &mut AppState) -> bool {
                     };
                 }
             }
+
             true
         }
         Err(mpsc::TryRecvError::Empty) => false,
@@ -4175,6 +4387,7 @@ fn poll_ai_suggestion_result(state: &mut AppState) -> bool {
                 key,
                 message: "provider worker disconnected".to_string(),
             };
+
             true
         }
     }
@@ -4184,6 +4397,7 @@ fn ensure_ai_suggestion_for_current_focus(state: &mut AppState) -> bool {
     let Some(request) = ai_suggestion_request_for_current_focus(state) else {
         return reset_ai_status_to_availability(state);
     };
+
     let key = request.key.clone();
 
     if state.ai.status.key() == Some(&key) {
@@ -4265,13 +4479,17 @@ fn advance_ai_loading_frame(state: &mut AppState) -> bool {
     let Some(pending) = state.ai.pending.as_mut() else {
         return false;
     };
+
     let now = Instant::now();
+
     if pending.next_frame_at > now {
         return false;
     }
+
     let TuiAiStatus::Loading { frame, .. } = &mut state.ai.status else {
         return false;
     };
+
     *frame = frame.saturating_add(1);
     pending.next_frame_at = now + AI_LOADING_FRAME_INTERVAL;
     true
@@ -4283,9 +4501,11 @@ fn cancel_ai_suggestion(state: &mut AppState) -> bool {
 
 fn reset_ai_status_to_availability(state: &mut AppState) -> bool {
     state.ai.pending = None;
+
     if matches!(state.ai.status, TuiAiStatus::Availability) {
         return false;
     }
+
     state.ai.status = TuiAiStatus::Availability;
     true
 }
@@ -4330,6 +4550,7 @@ fn ai_review_set_entries(
                 right.block_hash.as_str(),
             ))
     });
+
     entries
 }
 
@@ -4339,6 +4560,7 @@ fn ai_review_set_hash(
     entries: &[AiReviewContext],
 ) -> TreeHash {
     let mut input = format!("scope:{review_scope:?}\nlabel:{scope_label}\n");
+
     for entry in entries {
         input.push_str(&format!(
             "{}:{}:{}:{}:{}:{}\n",
@@ -4350,6 +4572,7 @@ fn ai_review_set_hash(
             hash_str(&entry.content),
         ));
     }
+
     TreeHash::new(hash_str(&input))
 }
 
@@ -4376,6 +4599,7 @@ fn ai_review_set_overview(
             lines.push("...".to_string());
             break;
         }
+
         let line_start = entry.start_line.saturating_add(1);
         let line_end = entry.end_line.max(entry.start_line.saturating_add(1));
         lines.push(format!(
@@ -4409,11 +4633,14 @@ fn push_ai_review_set_snippet_lines(
     if max_lines == 0 {
         return 0;
     }
+
     let source = crate::ai::PlanSource::new(content);
+
     if source.line_count() == 0 {
         out.push("(empty block)".to_string());
         return 1;
     }
+
     out.extend(source.excerpt(max_lines));
     max_lines.min(source.line_count())
 }
@@ -4429,6 +4656,7 @@ fn ai_review_context_for_node(
 ) -> Option<AiReviewContext> {
     let node = tree.node(node_id);
     let block = node.block.as_ref()?;
+
     Some(AiReviewContext {
         path: node.path.as_str().to_string(),
         language: node.language.unwrap_or_default(),
@@ -4444,21 +4672,27 @@ fn ai_block_context_content(display_content: &str, sides: Option<&DiffBlockSides
     let Some(sides) = sides else {
         return display_content.to_string();
     };
+
     let mut out = String::new();
+
     if let Some(base) = sides.base.as_ref() {
         out.push_str("[base]\n");
         out.push_str(&base.content);
+
         if !base.content.ends_with('\n') {
             out.push('\n');
         }
     }
+
     if let Some(head) = sides.head.as_ref() {
         if !out.is_empty() {
             out.push('\n');
         }
+
         out.push_str("[head]\n");
         out.push_str(&head.content);
     }
+
     if out.trim().is_empty() {
         display_content.to_string()
     } else {
@@ -4470,9 +4704,11 @@ fn ai_suggestion_request_for_current_focus(state: &AppState) -> Option<AiSuggest
     if !state.ai.mode.block_hints_enabled() {
         return None;
     }
+
     let AiAvailability::Ready { provider, model } = state.ai.availability.as_ref()? else {
         return None;
     };
+
     let focus_block = state.focus_block?;
     let context =
         ai_review_context_for_node(&state.navigator.tree, focus_block, &state.diff_block_sides)?;
@@ -4486,6 +4722,7 @@ fn ai_suggestion_request_for_current_focus(state: &AppState) -> Option<AiSuggest
             state.ai.max_context_lines,
         )
     });
+
     Some(AiSuggestionRequest::with_response_char_limit(
         *provider,
         model.clone(),
@@ -4498,6 +4735,7 @@ fn ai_suggestion_request_for_current_focus(state: &AppState) -> Option<AiSuggest
 
 fn ai_response_char_limit(state: &AppState) -> usize {
     let viewport_width = usize::from(state.code_rect.width);
+
     if viewport_width == 0 {
         DEFAULT_AI_RESPONSE_CHAR_LIMIT
     } else {
@@ -4518,9 +4756,11 @@ impl TuiAiStatus {
 
 fn truncate_ai_error(message: &str) -> String {
     let max_chars = 120;
+
     if message.chars().count() <= max_chars {
         return message.to_string();
     }
+
     let mut out = message
         .chars()
         .take(max_chars.saturating_sub(1))
@@ -4538,6 +4778,7 @@ fn sync_speed_read_focus(state: &mut AppState) {
 fn toggle_speed_read_mode(state: &mut AppState) {
     let current_id = state.navigator.current_id();
     let node = state.navigator.tree.node(current_id);
+
     if state
         .speed_read
         .toggle_for_node(current_id, node.kind, node.block.as_ref())
@@ -4639,6 +4880,7 @@ fn editing_key_action_for_event(key_event: &KeyEvent) -> EditingKeyAction {
                 {
                     return EditingKeyAction::Ignore;
                 }
+
                 return EditingKeyAction::InsertChar(c);
             }
             _ => return EditingKeyAction::Ignore,
@@ -4690,6 +4932,7 @@ fn handle_editing_key_action(
         EditingKeyAction::Submit => EditingActionResult::Submit,
         EditingKeyAction::InsertNewline => {
             discard_input_draft(state);
+
             if insert_text_at_input_cursor(state, "\n") {
                 EditingActionResult::Handled
             } else {
@@ -4702,9 +4945,11 @@ fn handle_editing_key_action(
         }
         EditingKeyAction::Backspace => {
             let cleared_validation = state.editing_validation.is_some();
+
             if cleared_validation {
                 clear_editing_validation(state);
             }
+
             if discard_input_draft(state) || delete_before_input_cursor(state) || cleared_validation
             {
                 EditingActionResult::Handled
@@ -4714,9 +4959,11 @@ fn handle_editing_key_action(
         }
         EditingKeyAction::Delete => {
             let cleared_validation = state.editing_validation.is_some();
+
             if cleared_validation {
                 clear_editing_validation(state);
             }
+
             if discard_input_draft(state) || delete_after_input_cursor(state) || cleared_validation
             {
                 EditingActionResult::Handled
@@ -4769,6 +5016,7 @@ fn handle_editing_key_action(
         EditingKeyAction::InsertChar(c) => {
             discard_input_draft(state);
             let mut utf8 = [0u8; 4];
+
             if insert_text_at_input_cursor(state, c.encode_utf8(&mut utf8)) {
                 EditingActionResult::Handled
             } else {
@@ -4781,17 +5029,21 @@ fn handle_editing_key_action(
 
 fn clamp_cursor_offset_to_char_boundary(content: &str, offset: usize) -> usize {
     let mut clamped = offset.min(content.len());
+
     while clamped > 0 && !content.is_char_boundary(clamped) {
         clamped = clamped.saturating_sub(1);
     }
+
     clamped
 }
 
 fn previous_char_boundary(content: &str, offset: usize) -> usize {
     let offset = clamp_cursor_offset_to_char_boundary(content, offset);
+
     if offset == 0 {
         return 0;
     }
+
     content[..offset]
         .char_indices()
         .last()
@@ -4800,9 +5052,11 @@ fn previous_char_boundary(content: &str, offset: usize) -> usize {
 
 fn next_char_boundary(content: &str, offset: usize) -> usize {
     let offset = clamp_cursor_offset_to_char_boundary(content, offset);
+
     if offset >= content.len() {
         return content.len();
     }
+
     let next_char_len = content[offset..].chars().next().map_or(0, char::len_utf8);
     offset.saturating_add(next_char_len)
 }
@@ -4826,13 +5080,16 @@ fn char_column_for_offset(content: &str, line_start: usize, offset: usize) -> us
 fn byte_offset_for_char_column(content: &str, column: usize) -> usize {
     let mut byte_offset = 0usize;
     let mut chars_seen = 0usize;
+
     for ch in content.chars() {
         if chars_seen == column {
             break;
         }
+
         byte_offset = byte_offset.saturating_add(ch.len_utf8());
         chars_seen = chars_seen.saturating_add(1);
     }
+
     byte_offset
 }
 
@@ -4842,6 +5099,7 @@ fn previous_line_start(content: &str, current_line_start: usize) -> Option<usize
     }
 
     let search_end = current_line_start.saturating_sub(1);
+
     Some(
         content[..search_end]
             .rfind('\n')
@@ -4857,9 +5115,11 @@ fn accept_input_draft(state: &mut AppState) -> bool {
     if !matches!(state.input_mode, InputMode::Editing { .. }) || !state.input_buffer.is_empty() {
         return false;
     }
+
     let Some(draft) = state.input_draft.take() else {
         return false;
     };
+
     state.input_buffer = draft;
     state.input_cursor.offset = state.input_buffer.len();
     state.input_cursor.clear_goal_column();
@@ -4889,6 +5149,7 @@ fn insert_text_at_input_cursor(state: &mut AppState, inserted: &str) -> bool {
 
 fn delete_before_input_cursor(state: &mut AppState) -> bool {
     state.input_cursor = state.input_cursor.clamped_to_buffer(&state.input_buffer);
+
     if state.input_cursor.offset == 0 {
         return false;
     }
@@ -4905,6 +5166,7 @@ fn delete_before_input_cursor(state: &mut AppState) -> bool {
 
 fn delete_after_input_cursor(state: &mut AppState) -> bool {
     state.input_cursor = state.input_cursor.clamped_to_buffer(&state.input_buffer);
+
     if state.input_cursor.offset >= state.input_buffer.len() {
         return false;
     }
@@ -4920,6 +5182,7 @@ fn delete_after_input_cursor(state: &mut AppState) -> bool {
 
 fn move_input_cursor_left(state: &mut AppState) -> bool {
     state.input_cursor = state.input_cursor.clamped_to_buffer(&state.input_buffer);
+
     if state.input_cursor.offset == 0 {
         return false;
     }
@@ -4932,6 +5195,7 @@ fn move_input_cursor_left(state: &mut AppState) -> bool {
 
 fn move_input_cursor_right(state: &mut AppState) -> bool {
     state.input_cursor = state.input_cursor.clamped_to_buffer(&state.input_buffer);
+
     if state.input_cursor.offset >= state.input_buffer.len() {
         return false;
     }
@@ -4943,6 +5207,7 @@ fn move_input_cursor_right(state: &mut AppState) -> bool {
 
 fn move_input_cursor_to_comment_start(state: &mut AppState) -> bool {
     state.input_cursor = state.input_cursor.clamped_to_buffer(&state.input_buffer);
+
     if state.input_cursor.offset == 0 {
         state.input_cursor.clear_goal_column();
         return false;
@@ -4956,6 +5221,7 @@ fn move_input_cursor_to_comment_start(state: &mut AppState) -> bool {
 fn move_input_cursor_to_comment_end(state: &mut AppState) -> bool {
     state.input_cursor = state.input_cursor.clamped_to_buffer(&state.input_buffer);
     let end = state.input_buffer.len();
+
     if state.input_cursor.offset == end {
         state.input_cursor.clear_goal_column();
         return false;
@@ -4968,6 +5234,7 @@ fn move_input_cursor_to_comment_end(state: &mut AppState) -> bool {
 
 fn move_input_cursor_vertically(state: &mut AppState, direction: isize) -> bool {
     state.input_cursor = state.input_cursor.clamped_to_buffer(&state.input_buffer);
+
     if state.input_buffer.is_empty() {
         return false;
     }
@@ -4983,6 +5250,7 @@ fn move_input_cursor_vertically(state: &mut AppState, direction: isize) -> bool 
     } else {
         next_line_start(&state.input_buffer, line_end)
     };
+
     let Some(target_start) = target_start else {
         return false;
     };
@@ -5066,9 +5334,11 @@ fn handle_mouse_event(state: &mut AppState, mouse_event: MouseEvent) -> bool {
     if !matches!(state.input_mode, InputMode::Normal) || is_recap_mode(state) {
         return false;
     }
+
     if !rect_contains(state.code_rect, mouse_event.column, mouse_event.row) {
         return false;
     }
+
     if state.content_height <= state.viewport_height {
         return false;
     }
@@ -5105,6 +5375,7 @@ fn recap_done_action_text(keybinds: &TuiKeybindsConfig) -> String {
 /// something, the focused-pass key.
 fn recap_action_for_state(state: &AppState, key_code: KeyCode) -> Option<RecapAction> {
     let continuation = pass_continuation(state);
+
     match (key_code, continuation) {
         (
             KeyCode::Enter,
@@ -5150,10 +5421,13 @@ fn handle_parent(state: &mut AppState) {
     if state.onboarding.is_some() {
         return;
     }
+
     let previous_current = state.navigator.current_id();
+
     if previous_current == state.navigator.tree.root() {
         return;
     }
+
     state.navigator.ascend();
     state.scroll_offset = 0;
     set_focus_for_current_node(state, Some(previous_current));
@@ -5164,7 +5438,9 @@ fn handle_child(state: &mut AppState) {
     if state.onboarding.is_some() {
         return;
     }
+
     let current = state.navigator.current_id();
+
     match state.navigator.tree.node(current).kind {
         TreeNodeKind::Root => {
             let root_children = visible_root_children(state);
@@ -5194,6 +5470,7 @@ fn handle_child(state: &mut AppState) {
             {
                 let _ = expand_current_node_children(state, current);
             }
+
             state.navigator.descend();
             state.scroll_offset = 0;
             set_focus_for_current_node(state, None);
@@ -5209,9 +5486,11 @@ fn handle_child(state: &mut AppState) {
 /// was and `false` is returned.
 fn expand_current_node_children(state: &mut AppState, node_id: TreeNodeId) -> bool {
     let node = state.navigator.tree.node(node_id);
+
     let Some(block) = node.block.as_ref() else {
         return false;
     };
+
     let Some(language) = node.language else {
         return false;
     };
@@ -5223,6 +5502,7 @@ fn expand_current_node_children(state: &mut AppState, node_id: TreeNodeId) -> bo
     else {
         return false;
     };
+
     let new_child_blocks = child_blocks
         .into_iter()
         .filter(|child| {
@@ -5233,6 +5513,7 @@ fn expand_current_node_children(state: &mut AppState, node_id: TreeNodeId) -> bo
                 .is_none()
         })
         .collect::<Vec<_>>();
+
     if new_child_blocks.is_empty() {
         return false;
     }
@@ -5249,12 +5530,14 @@ fn expand_current_node_children(state: &mut AppState, node_id: TreeNodeId) -> bo
 
     for child_id in &inserted_ids {
         state.reviewable_nodes.insert(*child_id);
+
         if parent_was_commented {
             state.commented_nodes.insert(*child_id);
         } else if parent_was_skipped {
             state.skipped_nodes.insert(*child_id);
         }
     }
+
     state
         .navigator
         .replace_visible_block_with_blocks(node_id, inserted_ids.iter().copied());
@@ -5271,6 +5554,7 @@ fn refresh_review_state_after_refinement(
     children: &[TreeNodeId],
 ) {
     let next_remaining = state.reviewable_nodes.len();
+
     if next_remaining >= previous_remaining {
         let delta = next_remaining - previous_remaining;
         state.total_blocks = state.total_blocks.saturating_add(delta);
@@ -5280,13 +5564,16 @@ fn refresh_review_state_after_refinement(
         state.total_blocks = state.total_blocks.saturating_sub(delta);
         state.initial_remaining_blocks = state.initial_remaining_blocks.saturating_sub(delta);
     }
+
     state.remaining_blocks = next_remaining;
+
     if let Some(index) = state.ai.priority_prefix.iter().position(|id| *id == parent) {
         state
             .ai
             .priority_prefix
             .splice(index..=index, children.iter().copied());
     }
+
     if !state
         .review_order
         .replace_with_children(&state.navigator.tree, parent, children)
@@ -5301,6 +5588,7 @@ fn refresh_review_state_after_refinement(
 
 fn handle_scroll_line_up(state: &mut AppState) {
     let current = state.navigator.current_id();
+
     match state.navigator.tree.node(current).kind {
         TreeNodeKind::Root => move_root_cursor(state, -1),
         TreeNodeKind::Directory => move_directory_cursor(state, current, -1),
@@ -5310,6 +5598,7 @@ fn handle_scroll_line_up(state: &mut AppState) {
 
 fn handle_scroll_line_down(state: &mut AppState) {
     let current = state.navigator.current_id();
+
     match state.navigator.tree.node(current).kind {
         TreeNodeKind::Root => move_root_cursor(state, 1),
         TreeNodeKind::Directory => move_directory_cursor(state, current, 1),
@@ -5327,14 +5616,17 @@ fn handle_prev(state: &mut AppState) {
             .filter(|card| state.reviewable_nodes.contains(&card.node_id))
             .last()
             .map(|card| card.node_id);
+
         if let Some(previous) = previous {
             state.navigator.set_current(previous);
             state.scroll_offset = 0;
             set_focus_for_current_node(state, None);
             sync_speed_read_focus(state);
         }
+
         return;
     }
+
     if state.navigator.current_id() == state.navigator.tree.root() {
         return;
     }
@@ -5349,6 +5641,7 @@ fn mark_focused_block_temporarily_skipped(state: &mut AppState) {
     let Some(block_id) = state.focus_block else {
         return;
     };
+
     if state.reviewable_nodes.contains(&block_id) && !state.commented_nodes.contains(&block_id) {
         state.skipped_nodes.insert(block_id);
     }
@@ -5359,6 +5652,7 @@ fn handle_next(state: &mut AppState) {
         handle_advance_review_target(state);
         return;
     }
+
     if state.navigator.current_id() == state.navigator.tree.root() {
         handle_child(state);
         return;
@@ -5398,12 +5692,15 @@ fn max_scroll_offset(state: &AppState) -> u16 {
 
 fn node_contains_block(tree: &Tree, node_id: TreeNodeId, block_id: TreeNodeId) -> bool {
     let mut current = Some(block_id);
+
     while let Some(current_id) = current {
         if current_id == node_id {
             return true;
         }
+
         current = tree.parent(current_id);
     }
+
     false
 }
 
@@ -5418,6 +5715,7 @@ fn first_focusable_descendant_block(state: &AppState, node_id: TreeNodeId) -> Op
         }
 
         let candidate = tree.node(candidate_id);
+
         if state.navigator.is_visible_block(candidate_id) {
             let candidate_start = candidate
                 .block
@@ -5432,11 +5730,13 @@ fn first_focusable_descendant_block(state: &AppState, node_id: TreeNodeId) -> Op
                         .as_ref()
                         .map(|block| block.start_line)
                         .unwrap_or(usize::MAX);
+
                     (candidate.path.as_str(), candidate_start)
                         < (best_node.path.as_str(), best_start)
                 }
                 None => true,
             };
+
             if is_better {
                 best = Some(candidate_id);
             }
@@ -5456,6 +5756,7 @@ fn focus_block_for_node(
     preferred_child: Option<TreeNodeId>,
 ) -> Option<TreeNodeId> {
     let tree = &state.navigator.tree;
+
     match tree.node(node_id).kind {
         TreeNodeKind::Root | TreeNodeKind::Directory => None,
         TreeNodeKind::Block => preferred_child
@@ -5481,6 +5782,7 @@ fn set_focus_for_current_node(state: &mut AppState, preferred_child: Option<Tree
         state.navigator.tree.node(current).kind,
         TreeNodeKind::File | TreeNodeKind::Block
     ) && state.focus_block.is_some();
+
     if state.focus_block != previous_focus {
         cancel_ai_suggestion(state);
     }
@@ -5490,6 +5792,7 @@ fn clear_focus_scroll(state: &mut AppState) {
     let previous_focus = state.focus_block;
     state.focus_block = None;
     state.pending_focus_scroll = false;
+
     if previous_focus.is_some() {
         cancel_ai_suggestion(state);
     }
@@ -5534,6 +5837,7 @@ fn rect_contains(rect: Rect, column: u16, row: u16) -> bool {
 
 fn visible_root_children(state: &AppState) -> Vec<TreeNodeId> {
     let root = state.navigator.tree.root();
+
     state
         .navigator
         .tree
@@ -5586,9 +5890,11 @@ fn scroll_offset_to_keep_rows_visible(
 fn listing_rows(lines: Vec<Line<'static>>, code_width: u16, viewport_height: u16) -> WrappedRows {
     let full_width = code_width.max(1);
     let rows = wrap_lines_into_rows(lines.clone(), full_width);
+
     if rows.rows.len() <= usize::from(viewport_height) {
         return rows;
     }
+
     wrap_lines_into_rows(lines, full_width.saturating_sub(1).max(1))
 }
 
@@ -5606,10 +5912,12 @@ fn ensure_root_cursor_visible(state: &mut AppState, root_children: &[TreeNodeId]
             let line = first_entry_line.saturating_add(index);
             rows.row_range(&(line..line.saturating_add(1)))
         });
+
     let Some(selected_rows) = selected_rows else {
         if total_rows <= usize::from(state.viewport_height) {
             state.scroll_offset = 0;
         }
+
         return;
     };
 
@@ -5678,6 +5986,7 @@ fn reseat_directory_cursor(state: &mut AppState, dir_id: TreeNodeId, children: &
 
 fn move_directory_cursor(state: &mut AppState, dir_id: TreeNodeId, offset: isize) {
     let children = visible_directory_children(state, dir_id);
+
     if children.is_empty() {
         state.navigator.set_directory_cursor(dir_id, None);
         state.scroll_offset = 0;
@@ -5698,6 +6007,7 @@ fn move_directory_cursor(state: &mut AppState, dir_id: TreeNodeId, offset: isize
     state
         .navigator
         .set_directory_cursor(dir_id, children.get(next).copied());
+
     if state.viewport_height > 0 {
         state.scroll_offset = scroll_offset_to_keep_rows_visible(
             state.scroll_offset,
@@ -5710,6 +6020,7 @@ fn move_directory_cursor(state: &mut AppState, dir_id: TreeNodeId, offset: isize
 
 fn action_target_node_id(state: &mut AppState) -> TreeNodeId {
     let current = state.navigator.current_id();
+
     match state.navigator.tree.node(current).kind {
         TreeNodeKind::Root => {
             let root_children = visible_root_children(state);
@@ -5737,6 +6048,7 @@ where
     } else {
         on_action(action, state)?;
     }
+
     Ok(())
 }
 
@@ -5744,6 +6056,7 @@ fn batch_confirmation_count_for_action(state: &AppState, action: &PendingAction)
     let PendingAction::Batch { node_id, .. } = action else {
         return None;
     };
+
     let count = state.navigator.count_visible_descendant_blocks(*node_id);
     state.confirm_batch.should_confirm(count).then_some(count)
 }
@@ -5795,6 +6108,7 @@ where
         }
         EditingSubmitDecision::Ready(action) => {
             clear_editing_validation(state);
+
             if let Some(count) = batch_confirmation_count_for_action(state, &action) {
                 state.input_buffer.clear();
                 state.input_draft = None;
@@ -5809,11 +6123,13 @@ where
             }
         }
     }
+
     Ok(())
 }
 
 fn handle_editing_cancel(state: &mut AppState) {
     clear_editing_validation(state);
+
     if state.input_buffer.is_empty() {
         state.input_mode = InputMode::Normal;
         state.input_draft = None;
@@ -5846,14 +6162,17 @@ where
     state.input_mode = InputMode::Normal;
     state.input_draft = None;
     let result = on_action(action.clone(), state);
+
     if result.is_err() {
         reopen_editor_for_comment(state, action);
     }
+
     result
 }
 
 fn handle_confirm_cancel(state: &mut AppState) {
     state.input_draft = None;
+
     if let InputMode::ConfirmBatch { action, .. } = std::mem::take(&mut state.input_mode) {
         reopen_editor_for_comment(state, action);
     }
@@ -5866,6 +6185,7 @@ fn reopen_editor_for_comment(state: &mut AppState, action: PendingAction) {
     let Some(note) = action.comment_note() else {
         return;
     };
+
     state.input_buffer = note.to_string();
     state.input_cursor = InputCursor {
         offset: note.len(),
@@ -5897,6 +6217,7 @@ fn execute_action(
 ) -> Result<()> {
     execute_action_with(state, action, |batch| {
         let noninteractive_batch = batch.clone();
+
         execute_mark_for_tui(
             move || mark::run_batch_with_noninteractive_signing(context, noninteractive_batch),
             || session.suspend(|| mark::run_batch(context, batch)),
@@ -5951,9 +6272,11 @@ where
     run_mark(batch)?;
 
     let impact = apply_action_locally(state, node_id, &verdict, next_id);
+
     if acting_on_listing_entry && state.remaining_blocks == 0 {
         state.navigator.jump_root();
     }
+
     state.session_recap.record_action(&verdict, impact);
     Ok(())
 }
@@ -5974,6 +6297,7 @@ fn mark_params_for_action(
                     && matches!(state.navigator.tree.node(node_id).kind, TreeNodeKind::Block),
                 "onboarding actions may only mark a selected pending card"
             );
+
             review_session::ActionRecordShape::Node
         }
         None => review_session::action_record_shape(
@@ -5983,6 +6307,7 @@ fn mark_params_for_action(
             review_tree_content(&state.review_scope),
         ),
     };
+
     match shape {
         review_session::ActionRecordShape::Node => {
             Ok(vec![node_mark_params(state, node_id, verdict, note)?])
@@ -6088,6 +6413,7 @@ fn decorate_comment_anchor_for_action(
     let Some(path) = path_hint.cloned() else {
         return Ok(None);
     };
+
     let Some(revision) = review_scope_revision(state)? else {
         return Ok(None);
     };
@@ -6123,6 +6449,7 @@ fn historical_mark_provenance(
             let base =
                 resolve_review_scope_revision(&format!("{id}~1"), state.repo_root.as_deref())
                     .unwrap_or(head);
+
             Some(base)
         }
         (ScopePreset::RevisionRange { end, .. }, ReviewedBlockChange::Content) => Some(
@@ -6133,6 +6460,7 @@ fn historical_mark_provenance(
         ),
         (ScopePreset::All | ScopePreset::MainDiff | ScopePreset::DirtyWorktree, _) => None,
     };
+
     Ok(revision.map(|revision| mark::MarkProvenance {
         repo_ref: crate::store::RepoRef::Vcs {
             system: crate::store::VcsSystem::Git,
@@ -6248,20 +6576,25 @@ fn apply_action_locally(
     let affected_blocks = block_ids.len();
 
     let mut removed_reviewable = 0;
+
     if matches!(verdict, Verdict::Approved | Verdict::Rejected) {
         let is_approved = matches!(verdict, Verdict::Approved);
+
         for &block_id in &block_ids {
             state.commented_nodes.remove(&block_id);
             state.skipped_nodes.remove(&block_id);
+
             if is_approved {
                 state.navigator.mark_block_approved_by_session(block_id);
             }
+
             if state.navigator.remove_visible_block(block_id)
                 && state.reviewable_nodes.remove(&block_id)
             {
                 removed_reviewable += 1;
             }
         }
+
         state.remaining_blocks = state.remaining_blocks.saturating_sub(removed_reviewable);
         let root_children = visible_root_children(state);
         reseat_root_cursor(state, &root_children);
@@ -6274,6 +6607,7 @@ fn apply_action_locally(
                 state.commented_nodes.insert(block_id);
             }
         }
+
         sync_speed_read_focus(state);
         return ActionImpact {
             affected_blocks,
@@ -6289,10 +6623,12 @@ fn apply_action_locally(
         if let Some(plan) = &mut state.onboarding {
             plan.finished = true;
         }
+
         state.navigator.jump_root();
         state.scroll_offset = 0;
         clear_focus_scroll(state);
     }
+
     sync_speed_read_focus(state);
 
     ActionImpact {
@@ -6307,6 +6643,7 @@ fn compute_next_review_target(state: &AppState, node_id: TreeNodeId) -> Option<T
             .review_order
             .next_remaining_after(ReviewAnchor::Block(node_id), &state.reviewable_nodes);
     }
+
     review_session::next_review_target(
         &state.navigator,
         &state.review_order,
@@ -6318,6 +6655,7 @@ fn compute_next_review_target(state: &AppState, node_id: TreeNodeId) -> Option<T
 fn compute_manual_next_review_target(state: &AppState) -> Option<TreeNodeId> {
     let current = state.navigator.current_id();
     let tree = &state.navigator.tree;
+
     if current == tree.root() {
         return None;
     }
@@ -6334,13 +6672,16 @@ fn compute_manual_next_review_target(state: &AppState) -> Option<TreeNodeId> {
 
 fn handle_advance_review_target(state: &mut AppState) {
     let next_id = compute_manual_next_review_target(state);
+
     if next_id != state.focus_block {
         mark_focused_block_temporarily_skipped(state);
     }
+
     let Some(next_id) = next_id else {
         if let Some(plan) = &mut state.onboarding {
             plan.finished = true;
         }
+
         return;
     };
 
@@ -6360,6 +6701,7 @@ fn detect_repo_name(context: &TrueflowContext) -> String {
                 .unwrap_or_else(|| "repo".to_string());
         }
     }
+
     "repo".to_string()
 }
 
@@ -6423,6 +6765,7 @@ fn render_scope_selector(
     } else {
         0..0
     };
+
     for idx in visible_options.clone() {
         let option = &selector.options[idx];
         let prefix = if idx == selector.selected { "> " } else { "  " };
@@ -6490,14 +6833,17 @@ fn format_scope_selector_option_text(
     width: u16,
 ) -> String {
     let max_width = usize::from(width);
+
     if max_width == 0 {
         return String::new();
     }
+
     if status.is_empty() {
         return truncate_text_to_width(&format!("{prefix}{label}"), max_width);
     }
 
     let status_width = UnicodeWidthStr::width(status);
+
     if status_width >= max_width {
         return truncate_text_to_width(status, max_width);
     }
@@ -6513,23 +6859,29 @@ fn truncate_text_to_width(text: &str, max_width: usize) -> String {
     if max_width == 0 {
         return String::new();
     }
+
     if UnicodeWidthStr::width(text) <= max_width {
         return text.to_string();
     }
+
     if max_width == 1 {
         return "…".to_string();
     }
 
     let mut truncated = String::new();
     let mut width = 0;
+
     for ch in text.chars() {
         let ch_width = UnicodeWidthChar::width(ch).unwrap_or(0);
+
         if width + ch_width + 1 > max_width {
             break;
         }
+
         truncated.push(ch);
         width += ch_width;
     }
+
     truncated.push('…');
     truncated
 }
@@ -6547,12 +6899,14 @@ fn scope_selector_content_layout(inner: Rect) -> ScopeSelectorContentLayout {
         width: inner.width,
         height: 0,
     };
+
     if inner.height == 0 || inner.width == 0 {
         return ScopeSelectorContentLayout {
             content: zero,
             hints: zero,
         };
     }
+
     if inner.height == 1 {
         return ScopeSelectorContentLayout {
             content: zero,
@@ -6561,6 +6915,7 @@ fn scope_selector_content_layout(inner: Rect) -> ScopeSelectorContentLayout {
     }
 
     let chunks = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).split(inner);
+
     ScopeSelectorContentLayout {
         content: chunks[0],
         hints: chunks[1],
@@ -6602,6 +6957,7 @@ fn ui(frame: &mut Frame, state: &mut AppState) {
             }
             None => recap_footer_hint_text(&state.keybinds),
         };
+
         match &state.action_error {
             Some(error) => render_action_error(frame, error, footer_area, &palette),
             None => render_recap_footer(frame, footer_area, &palette, hint),
@@ -6618,17 +6974,21 @@ fn ui(frame: &mut Frame, state: &mut AppState) {
     ) {
         render_input_overlay(frame, state, area, &palette);
     }
+
     render_selected_review_details(frame, state, area, &palette);
 }
 
 fn handle_selected_review_details_key(state: &mut AppState, key: KeyCode) -> bool {
     let current = state.navigator.current_id();
+
     let Some(plan) = state.onboarding.as_mut() else {
         return false;
     };
+
     if !plan.cards.iter().any(|card| card.node_id == current) || plan.finished {
         return false;
     }
+
     if let Some(scroll) = &mut plan.details_scroll {
         match key {
             KeyCode::Esc | KeyCode::F(1) | KeyCode::Char('q') => plan.details_scroll = None,
@@ -6640,12 +7000,15 @@ fn handle_selected_review_details_key(state: &mut AppState, key: KeyCode) -> boo
             KeyCode::End => *scroll = u16::MAX,
             _ => {}
         }
+
         return true;
     }
+
     if key == KeyCode::F(1) {
         plan.details_scroll = Some(0);
         return true;
     }
+
     false
 }
 
@@ -6656,15 +7019,19 @@ fn render_selected_review_details(
     palette: &UiPalette,
 ) {
     let current = state.navigator.current_id();
+
     let Some(plan) = state.onboarding.as_mut() else {
         return;
     };
+
     let Some(scroll) = plan.details_scroll.as_mut() else {
         return;
     };
+
     let Some(card) = plan.cards.iter().find(|card| card.node_id == current) else {
         return;
     };
+
     let text: String = card
         .details
         .as_deref()
@@ -6698,6 +7065,7 @@ fn render_active_node(frame: &mut Frame, state: &mut AppState, area: Rect, palet
             .iter()
             .enumerate()
             .find(|(_, card)| card.node_id == node.id);
+
         card.map(|(index, card)| {
             build_ai_hint_lines_from_text(
                 &format!(
@@ -6740,14 +7108,17 @@ fn render_active_node(frame: &mut Frame, state: &mut AppState, area: Rect, palet
             format_key_action(keys.prev, "prev card"),
             format!("[{}/Space]skip/next", keys.next),
         ];
+
         if queue.purpose.allows_view_toggle() {
             actions.push(format_key_action(keys.toggle_view, "mode"));
         }
+
         actions.extend([
             "[PgUp/PgDown]scroll".to_string(),
             "[F1]evidence/details".to_string(),
             format_key_action(keys.quit, "quit"),
         ]);
+
         pack_action_phrases(actions_width, &actions)
             .into_iter()
             .map(|line| styled_ai_hint_line(line, palette))
@@ -6791,6 +7162,7 @@ fn render_active_node(frame: &mut Frame, state: &mut AppState, area: Rect, palet
     } else {
         full_code_width
     };
+
     if desired_code_width != render_code_width {
         render_code_width = desired_code_width;
         content = build_render_content(
@@ -6807,6 +7179,7 @@ fn render_active_node(frame: &mut Frame, state: &mut AppState, area: Rect, palet
     state.content_height = usize_to_u16_saturating(display_total_lines);
     state.viewport_height = focus_layout.code.height;
     state.code_rect = focus_layout.code;
+
     if state.pending_focus_scroll {
         state.scroll_offset = display_focus_row_range
             .as_ref()
@@ -6816,6 +7189,7 @@ fn render_active_node(frame: &mut Frame, state: &mut AppState, area: Rect, palet
             .unwrap_or(0);
         state.pending_focus_scroll = false;
     }
+
     state.scroll_offset = state
         .scroll_offset
         .min(state.content_height.saturating_sub(state.viewport_height));
@@ -6963,10 +7337,12 @@ fn wrap_lines_into_rows(lines: Vec<Line<'static>>, width: u16) -> WrappedRows {
     let mut rows = Vec::with_capacity(lines.len());
     let mut line_row_prefixes = Vec::with_capacity(lines.len().saturating_add(1));
     line_row_prefixes.push(0);
+
     for line in lines {
         rows.extend(wrap_line_into_rows(line, width));
         line_row_prefixes.push(rows.len());
     }
+
     WrappedRows {
         rows,
         line_row_prefixes,
@@ -6985,6 +7361,7 @@ struct SpanPosition {
 /// a whitespace character that would overflow ends the row and is dropped.
 fn wrap_line_into_rows(line: Line<'static>, width: u16) -> Vec<Line<'static>> {
     let width = usize::from(width.max(1));
+
     if line_display_width(&line) <= width {
         return vec![line];
     }
@@ -6995,6 +7372,7 @@ fn wrap_line_into_rows(line: Line<'static>, width: u16) -> Vec<Line<'static>> {
     let mut row_has_text = false;
     // Position after the row's last whitespace and the row width up to it.
     let mut word_break: Option<(SpanPosition, usize)> = None;
+
     for (span_index, span) in line.spans.iter().enumerate() {
         for (byte, ch) in span.content.char_indices() {
             let at = SpanPosition {
@@ -7007,6 +7385,7 @@ fn wrap_line_into_rows(line: Line<'static>, width: u16) -> Vec<Line<'static>> {
             };
             let ch_width = UnicodeWidthChar::width(ch).unwrap_or(0);
             let is_whitespace = ch.is_whitespace();
+
             if ch_width > 0 && row_width > 0 && row_width + ch_width > width {
                 if is_whitespace {
                     breaks.push((at, after));
@@ -7015,6 +7394,7 @@ fn wrap_line_into_rows(line: Line<'static>, width: u16) -> Vec<Line<'static>> {
                     word_break = None;
                     continue;
                 }
+
                 match word_break.take() {
                     Some((position, break_width)) => {
                         breaks.push((position, position));
@@ -7027,13 +7407,16 @@ fn wrap_line_into_rows(line: Line<'static>, width: u16) -> Vec<Line<'static>> {
                         row_has_text = false;
                     }
                 }
+
                 if row_width > 0 && row_width + ch_width > width {
                     breaks.push((at, at));
                     row_width = 0;
                     row_has_text = false;
                 }
             }
+
             row_width += ch_width;
+
             if is_whitespace {
                 if row_has_text {
                     word_break = Some((after, row_width));
@@ -7050,12 +7433,14 @@ fn wrap_line_into_rows(line: Line<'static>, width: u16) -> Vec<Line<'static>> {
     };
     let mut row_start = SpanPosition { span: 0, byte: 0 };
     let mut rows = Vec::with_capacity(breaks.len() + 1);
+
     for (row_end, next_start) in breaks.into_iter().chain([(line_end, line_end)]) {
         let mut row = Line::from(spans_between(&line.spans, row_start, row_end)).style(line.style);
         row.alignment = line.alignment;
         rows.push(row);
         row_start = next_start;
     }
+
     rows
 }
 
@@ -7073,6 +7458,7 @@ fn spans_between(
             } else {
                 span.content.len()
             };
+
             (from < to).then(|| Span::styled(span.content[from..to].to_string(), span.style))
         })
         .collect()
@@ -7096,6 +7482,7 @@ fn rendered_comment_capture_for_content(
         selected_comment_rows(content, scroll_offset, viewport_height, content_height)?;
     let presentation = if content_height > viewport_height {
         let (start_line, end_line) = selected_scope_lines(selected_rows)?;
+
         CommentPresentation::Scoped {
             scope: crate::store::CommentScope {
                 start_line,
@@ -7135,6 +7522,7 @@ fn comment_anchor_selection_for_rows(
             CommentAnchorRowCapture::SourceLine { .. } => None,
         })
         .collect::<Option<Vec<_>>>()?;
+
     Some(CommentAnchorSelection::Diff { rows: diff_rows })
 }
 
@@ -7145,6 +7533,7 @@ fn selected_comment_rows(
     content_height: u16,
 ) -> Option<&[CommentContextRow]> {
     let comment_rows = content.comment_rows.as_deref()?;
+
     if content_height <= viewport_height {
         return (!comment_rows.is_empty()).then_some(comment_rows);
     }
@@ -7167,6 +7556,7 @@ fn selected_scope_lines(selected_rows: &[CommentContextRow]) -> Option<(u32, u32
     line_indices.sort_unstable();
     let start_line = *line_indices.first()?;
     let end_line = line_indices.last()?.saturating_add(1);
+
     Some((
         usize_to_u32_saturating(start_line),
         usize_to_u32_saturating(end_line),
@@ -7184,6 +7574,7 @@ fn selected_source_scope(selected_rows: &[CommentContextRow]) -> Option<(u32, u3
     line_indices.sort_unstable();
     let start_line = *line_indices.first()?;
     let end_line = line_indices.last()?.saturating_add(1);
+
     Some((
         usize_to_u32_saturating(start_line),
         usize_to_u32_saturating(end_line),
@@ -7289,9 +7680,11 @@ fn build_speed_read_lines(
 
 fn center_text(text: &str, width: usize) -> String {
     let len = UnicodeWidthStr::width(text);
+
     if len >= width {
         return text.to_string();
     }
+
     let padding = (width - len) / 2;
     format!("{}{}", " ".repeat(padding), text)
 }
@@ -7384,6 +7777,7 @@ fn build_header_lines(
 ) -> Vec<Line<'static>> {
     let mut header_texts = block_header_lines(&state.navigator.tree, node.id)
         .unwrap_or_else(|| vec![compact_header_text(node, state)]);
+
     if let Some(change_kind) = header_change_kind_for_node(node, state) {
         if node.kind == TreeNodeKind::Block && header_texts.len() > 1 {
             header_texts[1] = prefix_arrow_header_change(&header_texts[1], change_kind);
@@ -7425,6 +7819,7 @@ fn compact_block_header_text(tree: &Tree, node_id: TreeNodeId) -> Option<String>
 
     for ancestor_id in tree.ancestors(node_id).into_iter().skip(1) {
         let ancestor = tree.node(ancestor_id);
+
         match ancestor.kind {
             TreeNodeKind::Block if tree.is_container_block(ancestor_id) => {
                 if let Some(block) = ancestor.block.as_ref() {
@@ -7447,6 +7842,7 @@ fn compact_block_header_text(tree: &Tree, node_id: TreeNodeId) -> Option<String>
 
 fn block_header_lines(tree: &Tree, node_id: TreeNodeId) -> Option<Vec<String>> {
     let node = tree.node(node_id);
+
     if node.kind != TreeNodeKind::Block {
         return None;
     }
@@ -7469,6 +7865,7 @@ fn prefix_arrow_header_change(line: &str, change_kind: HeaderChangeKind) -> Stri
     let Some(rest) = line.strip_prefix("  -> ") else {
         return format!("{} · {line}", change_kind.label());
     };
+
     format!("  -> {} · {rest}", change_kind.label())
 }
 
@@ -7490,11 +7887,13 @@ fn subblock_tree_lines(tree: &Tree, node_id: TreeNodeId) -> Vec<String> {
     let children = block_child_ids(tree, node_id);
     let mut lines = Vec::new();
     append_subblock_tree_lines(tree, &children, &mut lines);
+
     if lines.len() > SUBBLOCK_TREE_MAX_ROWS {
         let hidden = lines.len() - SUBBLOCK_TREE_MAX_ROWS;
         lines.truncate(SUBBLOCK_TREE_MAX_ROWS);
         lines.push(format!("     … {hidden} more sub-blocks"));
     }
+
     lines
 }
 
@@ -7550,6 +7949,7 @@ fn block_child_ids(tree: &Tree, node_id: TreeNodeId) -> Vec<TreeNodeId> {
 
 fn raw_block_header_segment(block: &crate::block::Block) -> String {
     let kind = block.kind.as_str();
+
     match review_metadata::semantic_block_identifier(block) {
         Some(identifier) => format!("{kind} {identifier}"),
         None => kind.to_string(),
@@ -7562,6 +7962,7 @@ fn short_tree_hash(hash: &crate::hashing::TreeHash) -> String {
 
 fn block_header_segment(block: &crate::block::Block) -> String {
     let kind = header_kind_label(block.kind);
+
     match review_metadata::semantic_block_identifier(block) {
         Some(identifier) => format!("{kind} {identifier}"),
         None => kind,
@@ -7571,9 +7972,11 @@ fn block_header_segment(block: &crate::block::Block) -> String {
 fn header_kind_label(kind: BlockKind) -> String {
     let raw = kind.as_str();
     let mut chars = raw.chars();
+
     let Some(first) = chars.next() else {
         return "Block".to_string();
     };
+
     let mut out = first.to_uppercase().collect::<String>();
     out.push_str(chars.as_str());
     out
@@ -7638,6 +8041,7 @@ fn word_wrapped_text_to_width(text: &str, width: usize) -> Vec<String> {
 
 fn word_wrap_line_to_width(line: &str, width: usize) -> Vec<String> {
     let width = width.max(1);
+
     if line.is_empty() {
         return vec![String::new()];
     }
@@ -7648,6 +8052,7 @@ fn word_wrap_line_to_width(line: &str, width: usize) -> Vec<String> {
 
     for word in line.split_whitespace() {
         let word_width = UnicodeWidthStr::width(word);
+
         if current.is_empty() {
             push_word_wrapped(&mut wrapped, &mut current, &mut current_width, word, width);
             continue;
@@ -7667,6 +8072,7 @@ fn word_wrap_line_to_width(line: &str, width: usize) -> Vec<String> {
     if !current.is_empty() || wrapped.is_empty() {
         wrapped.push(current);
     }
+
     wrapped
 }
 
@@ -7702,6 +8108,7 @@ fn hard_wrap_word_to_width(word: &str, width: usize) -> Vec<WrappedWordSegment> 
 
     for ch in word.chars() {
         let ch_width = UnicodeWidthChar::width(ch).unwrap_or(0);
+
         if current_width > 0 && current_width.saturating_add(ch_width) > width {
             out.push(WrappedWordSegment {
                 text: std::mem::take(&mut current),
@@ -7709,6 +8116,7 @@ fn hard_wrap_word_to_width(word: &str, width: usize) -> Vec<WrappedWordSegment> 
             });
             current_width = 0;
         }
+
         current.push(ch);
         current_width = current_width.saturating_add(ch_width);
     }
@@ -7719,6 +8127,7 @@ fn hard_wrap_word_to_width(word: &str, width: usize) -> Vec<WrappedWordSegment> 
             width: current_width,
         });
     }
+
     out
 }
 
@@ -7791,6 +8200,7 @@ fn format_header_row(text: &str, palette: &UiPalette, bold: bool) -> Line<'stati
     } else {
         Style::default().fg(palette.dim).bg(palette.meta_bg)
     };
+
     Line::from(Span::styled(text.to_string(), style))
 }
 
@@ -7803,6 +8213,7 @@ fn scope_selector_hint_text(keybinds: &TuiKeybindsConfig, pass_defaults: PassDef
         ),
         ReviewPass::Focused => format!("[Enter] focused pass (~{budget})"),
     };
+
     format!(
         "{start}  [{}/{}] move  [{}] quit",
         keybinds.scroll_down, keybinds.scroll_up, keybinds.quit
@@ -7880,6 +8291,7 @@ fn pack_action_phrases(width: u16, phrases: &[String]) -> Vec<String> {
 
     for phrase in phrases {
         let phrase_width = UnicodeWidthStr::width(phrase.as_str());
+
         if current.is_empty() {
             current.push_str(phrase);
             current_width = phrase_width;
@@ -7918,9 +8330,11 @@ fn note_action_label(key: char) -> &'static str {
 
 fn format_key_action(key: char, label: &str) -> String {
     let mut chars = label.chars();
+
     let Some(first) = chars.next() else {
         return format!("[{key}]");
     };
+
     if first.eq_ignore_ascii_case(&key) {
         format!("[{key}]{}", chars.as_str())
     } else {
@@ -7948,8 +8362,9 @@ struct FooterProgressBarWidths {
 fn footer_progress_counts(state: &AppState) -> FooterProgressCounts {
     let total = state.initial_remaining_blocks;
     let reviewed = total.saturating_sub(state.remaining_blocks);
-    // Commented and skipped blocks are still reviewable; both are highlighted subsets of
-    // `remaining`, with comments taking visual precedence over skip state.
+    // Commented and skipped blocks are still reviewable; both are highlighted
+    // subsets of `remaining`, with comments taking visual precedence over skip
+    // state.
     let commented = state
         .commented_nodes
         .intersection(&state.reviewable_nodes)
@@ -7972,6 +8387,7 @@ fn footer_progress_counts(state: &AppState) -> FooterProgressCounts {
 #[cfg(test)]
 fn footer_progress_ratio(state: &AppState) -> f64 {
     let counts = footer_progress_counts(state);
+
     if counts.total > 0 {
         counts.reviewed as f64 / counts.total as f64
     } else {
@@ -7988,6 +8404,7 @@ fn footer_progress_bar_widths(counts: FooterProgressCounts, width: u16) -> Foote
             empty: 0,
         };
     }
+
     if counts.total == 0 {
         return FooterProgressBarWidths {
             commented: 0,
@@ -8034,6 +8451,7 @@ fn scaled_footer_progress_width(count: usize, total: usize, width: u16) -> u16 {
     if total == 0 {
         return width;
     }
+
     let count = count.min(total) as u128;
     let total = total as u128;
     let width = u128::from(width);
@@ -8055,6 +8473,7 @@ fn footer_progress_line(state: &AppState, palette: &UiPalette) -> Line<'static> 
         ),
         Span::styled(" · ", label_bg.fg(palette.dim)),
     ];
+
     if counts.skipped > 0 {
         spans.push(Span::styled(
             format!("{} skipped", counts.skipped),
@@ -8062,10 +8481,12 @@ fn footer_progress_line(state: &AppState, palette: &UiPalette) -> Line<'static> 
         ));
         spans.push(Span::styled(" · ", label_bg.fg(palette.dim)));
     }
+
     spans.push(Span::styled(
         format!("{} remaining", counts.remaining),
         label_bg.fg(palette.yellow),
     ));
+
     Line::from(spans)
 }
 
@@ -8082,6 +8503,7 @@ fn render_footer_progress_bar(
     let buffer = frame.buffer_mut();
     let bottom = area.y.saturating_add(area.height);
     let right = area.x.saturating_add(area.width);
+
     for row in area.y..bottom {
         for column in area.x..right {
             let offset = column.saturating_sub(area.x);
@@ -8094,9 +8516,11 @@ fn render_footer_progress_bar(
             } else {
                 None
             };
+
             let Some(cell) = buffer.cell_mut((column, row)) else {
                 continue;
             };
+
             match segment_color {
                 Some(color) => {
                     cell.set_symbol("█").set_fg(color).set_bg(palette.bg);
@@ -8113,25 +8537,32 @@ fn render_right_aligned_line(frame: &mut Frame, area: Rect, line: &Line<'_>) {
     if area.width == 0 || area.height == 0 {
         return;
     }
+
     let text_width = line_display_width(line);
     let text_width = u16::try_from(text_width).unwrap_or(u16::MAX);
     let mut x = area.x.saturating_add(area.width.saturating_sub(text_width));
     let y = area.y;
     let right = area.x.saturating_add(area.width);
     let buffer = frame.buffer_mut();
+
     for span in &line.spans {
         for ch in span.content.chars() {
             let width = UnicodeWidthChar::width(ch).unwrap_or(0);
+
             if width == 0 {
                 continue;
             }
+
             if x >= right {
                 return;
             }
+
             let symbol = ch.to_string();
+
             if let Some(cell) = buffer.cell_mut((x, y)) {
                 cell.set_symbol(&symbol).set_style(span.style);
             }
+
             x = x.saturating_add(u16::try_from(width).unwrap_or(u16::MAX));
         }
     }
@@ -8142,6 +8573,7 @@ fn render_footer(frame: &mut Frame, state: &AppState, area: Rect, palette: &UiPa
         render_action_error(frame, error, area, palette);
         return;
     }
+
     let counts = footer_progress_counts(state);
     render_footer_progress_bar(frame, counts, area, palette);
     let line = footer_progress_line(state, palette);
@@ -8165,6 +8597,7 @@ fn render_recap_view(frame: &mut Frame, state: &AppState, area: Rect, palette: &
             } else {
                 Style::default().fg(palette.dim).bg(palette.code_bg)
             };
+
             Line::from(Span::styled(line, style))
         })
         .collect::<Vec<_>>();
@@ -8199,6 +8632,7 @@ fn focused_pass_recap_hint_text(
         recap_done_key(keybinds),
         keybinds.quit
     );
+
     match continuation {
         Some(PassContinuation::FullReviewOrNextPass) => format!(
             "Press [Enter] continue full review  [{}] next focused pass  {rest}",
@@ -8235,6 +8669,7 @@ fn recap_summary_lines(state: &AppState) -> Vec<String> {
                 plan.description.clone(),
             ];
         }
+
         let (completed, heading, outside) = match plan.purpose {
             CardQueuePurpose::Plan(purpose) => (
                 format!("{} pass complete", purpose.label()),
@@ -8271,6 +8706,7 @@ fn recap_summary_lines(state: &AppState) -> Vec<String> {
             outside,
         ];
     }
+
     let mut lines = vec![
         "All Done".to_string(),
         format!("Scope: {}", state.scope_label),
@@ -8310,6 +8746,7 @@ fn recap_summary_lines(state: &AppState) -> Vec<String> {
         "Blocks touched: {}",
         state.session_recap.blocks_touched
     ));
+
     lines
 }
 
@@ -8317,6 +8754,7 @@ fn coverage_percent(reviewed: usize, total: usize) -> f64 {
     if total == 0 {
         return 100.0;
     }
+
     (reviewed as f64 / total as f64) * 100.0
 }
 
@@ -8343,6 +8781,7 @@ fn build_content_lines(
 
 fn wrapped_listing_content(lines: Vec<Line<'static>>, code_width: u16) -> BuiltContent {
     let rows = wrap_lines_into_rows(lines, code_width).rows;
+
     BuiltContent {
         total_lines: rows.len(),
         lines: rows,
@@ -8357,6 +8796,7 @@ fn load_file_lines(state: &mut AppState, path: &RepoPath) -> Option<Arc<[String]
     }
 
     let path_buf = PathBuf::from(path.as_str());
+
     if let Some(lines) = state.file_cache.get(&path_buf) {
         return Some(Arc::clone(lines));
     }
@@ -8382,6 +8822,7 @@ fn load_file_contents_for_scope(
             let path = repo_root
                 .map(|repo_root| repo_root.join(path.as_str()))
                 .unwrap_or_else(|| PathBuf::from(path.as_str()));
+
             std::fs::read_to_string(path).ok()
         }
         ScopePreset::Commit { id, .. } => load_file_contents_from_revision(repo_root, id, path),
@@ -8400,6 +8841,7 @@ fn load_file_contents_from_revision(
     let workdir_prefix = repo_root
         .and_then(path_utils::current_workdir_prefix_for_repo_root)
         .or_else(workdir_prefix_from_git_root);
+
     vcs::file_text_for_path_in_revision(&repo, revision, path, workdir_prefix.as_deref())
         .ok()
         .flatten()
@@ -8460,6 +8902,7 @@ fn focus_line_span_for_node(
     let focus_block = focus_block_for_content_node(state, node)?;
     let mut start = focus_block.start_line.min(file_line_count);
     let mut end = focus_block.end_line.min(file_line_count);
+
     if start >= end {
         return None;
     }
@@ -8504,7 +8947,9 @@ fn changed_focus_line_span_for_source_node(
     if !state.review_scope.is_diff_scope() {
         return None;
     }
+
     let focus_block_line_span = focus_block_line_span_for_node(state, node, file_line_count)?;
+
     let vcs::FileDiff::Text { hunks, .. } = cached_file_diff_for_node(state, node)? else {
         return None;
     };
@@ -8521,6 +8966,7 @@ fn changed_line_span_for_block(
 
     for hunk in hunks {
         let mut new_line = hunk.new_start;
+
         for line in &hunk.lines {
             match line.kind {
                 vcs::DiffLineKind::Context => {
@@ -8529,15 +8975,18 @@ fn changed_line_span_for_block(
                 vcs::DiffLineKind::Added => {
                     let anchor_index =
                         usize::try_from(new_line.saturating_sub(1)).unwrap_or(usize::MAX);
+
                     if block_line_span.contains(&anchor_index) {
                         first.get_or_insert(anchor_index);
                         last = Some(anchor_index.saturating_add(1));
                     }
+
                     new_line = new_line.saturating_add(1);
                 }
                 vcs::DiffLineKind::Removed => {
                     let anchor_index =
                         usize::try_from(new_line.saturating_sub(1)).unwrap_or(usize::MAX);
+
                     if block_line_span.contains(&anchor_index) {
                         first.get_or_insert(anchor_index);
                         last = Some(anchor_index.saturating_add(1));
@@ -8616,6 +9065,7 @@ fn build_source_context_content(
                 code_width,
             );
         }
+
         return content_message("(File missing)", None, palette, code_width);
     };
 
@@ -8624,6 +9074,7 @@ fn build_source_context_content(
         .or_else(|| highlight_line_span.clone());
 
     let mut lines = Vec::with_capacity(file_lines.len());
+
     for (index, line) in file_lines.iter().enumerate() {
         if highlight_line_span
             .as_ref()
@@ -8699,6 +9150,7 @@ fn wrapped_source_content(
     let mut rows = wrapped.rows;
     rows.truncate(row_end);
     rows.drain(..row_base);
+
     BuiltContent {
         total_lines: rows.len(),
         lines: rows,
@@ -8715,9 +9167,11 @@ fn row_window_lines(
 ) -> std::ops::Range<usize> {
     let line_count = line_row_prefixes.len().saturating_sub(1);
     let total_rows = line_row_prefixes[line_count];
+
     if total_rows <= MAX_VIEW_ROWS {
         return 0..line_count;
     }
+
     let focus_row =
         focus_line_range.map_or(0, |range| line_row_prefixes[range.start.min(line_count)]);
     let start_row = focus_row
@@ -8776,6 +9230,7 @@ fn build_contextual_diff_rows_matching(
             match line.kind {
                 vcs::DiffLineKind::Context => {
                     let line_index = usize::try_from(new_line.saturating_sub(1)).unwrap_or(0);
+
                     if contextual_diff_row_matches(line_span, line_index) {
                         rows.push(ContextualDiffRow {
                             kind: vcs::DiffLineKind::Context,
@@ -8785,11 +9240,13 @@ fn build_contextual_diff_rows_matching(
                             anchor_index: line_index,
                         });
                     }
+
                     old_line = old_line.saturating_add(1);
                     new_line = new_line.saturating_add(1);
                 }
                 vcs::DiffLineKind::Added => {
                     let line_index = usize::try_from(new_line.saturating_sub(1)).unwrap_or(0);
+
                     if contextual_diff_row_matches(line_span, line_index) {
                         rows.push(ContextualDiffRow {
                             kind: vcs::DiffLineKind::Added,
@@ -8799,10 +9256,12 @@ fn build_contextual_diff_rows_matching(
                             anchor_index: line_index,
                         });
                     }
+
                     new_line = new_line.saturating_add(1);
                 }
                 vcs::DiffLineKind::Removed => {
                     let line_index = usize::try_from(new_line.saturating_sub(1)).unwrap_or(0);
+
                     if contextual_diff_row_matches(line_span, line_index) {
                         rows.push(ContextualDiffRow {
                             kind: vcs::DiffLineKind::Removed,
@@ -8812,6 +9271,7 @@ fn build_contextual_diff_rows_matching(
                             anchor_index: line_index,
                         });
                     }
+
                     old_line = old_line.saturating_add(1);
                 }
             }
@@ -8857,9 +9317,11 @@ fn push_contextual_diff_gap_rows(
 
     if emit_start < emit_end {
         let mut emit_old_line = old_line.saturating_add(emit_start.saturating_sub(start_new_line));
+
         for current_new_line in emit_start..emit_end {
             let line_index =
                 usize::try_from(current_new_line.saturating_sub(1)).unwrap_or(usize::MAX);
+
             if let Some(text) = file_lines.get(line_index) {
                 rows.push(ContextualDiffRow {
                     kind: vcs::DiffLineKind::Context,
@@ -8869,6 +9331,7 @@ fn push_contextual_diff_gap_rows(
                     anchor_index: line_index,
                 });
             }
+
             emit_old_line = emit_old_line.saturating_add(1);
         }
     }
@@ -9036,9 +9499,11 @@ fn wrap_diff_overlay_parts(
 
     if prefix_width >= available_width {
         let mut lines = vec![Line::from(Span::styled(prefix, style))];
+
         if text.is_empty() {
             return lines;
         }
+
         lines.extend(
             wrap_text_to_width(&text, available_width)
                 .into_iter()
@@ -9056,6 +9521,7 @@ fn wrap_diff_overlay_parts(
     }
 
     let mut lines = Vec::with_capacity(wrapped_text.len());
+
     for (index, chunk) in wrapped_text.into_iter().enumerate() {
         let row_text = if index == 0 {
             format!("{prefix}{chunk}")
@@ -9064,6 +9530,7 @@ fn wrap_diff_overlay_parts(
         };
         lines.push(Line::from(Span::styled(row_text, style)));
     }
+
     lines
 }
 
@@ -9088,6 +9555,7 @@ fn diff_overlay_prefix(
     available_width: usize,
 ) -> String {
     let marker = diff_overlay_marker(kind);
+
     match format {
         DiffOverlayFormat::Full if available_width > FULL_DIFF_OVERLAY_GUTTER_WIDTH => {
             let old_col = format_diff_line_number(old_line);
@@ -9114,6 +9582,7 @@ fn diff_overlay_marker(kind: vcs::DiffLineKind) -> char {
 
 fn wrap_text_to_width(text: &str, width: usize) -> Vec<String> {
     let width = width.max(1);
+
     if text.is_empty() {
         return vec![String::new()];
     }
@@ -9124,6 +9593,7 @@ fn wrap_text_to_width(text: &str, width: usize) -> Vec<String> {
 
     for ch in text.chars() {
         let ch_width = UnicodeWidthChar::width(ch).unwrap_or(0);
+
         if ch_width > 0 && current_width > 0 && current_width.saturating_add(ch_width) > width {
             wrapped.push(std::mem::take(&mut current));
             current_width = 0;
@@ -9142,6 +9612,7 @@ fn wrap_text_to_width(text: &str, width: usize) -> Vec<String> {
 
 fn wrapped_text_line_count(text: &str, width: usize) -> usize {
     let width = width.max(1);
+
     if text.is_empty() {
         return 1;
     }
@@ -9152,6 +9623,7 @@ fn wrapped_text_line_count(text: &str, width: usize) -> usize {
 
     for ch in text.chars() {
         let ch_width = UnicodeWidthChar::width(ch).unwrap_or(0);
+
         if ch_width > 0 && current_width > 0 && current_width.saturating_add(ch_width) > width {
             rows = rows.saturating_add(1);
             current_width = 0;
@@ -9195,12 +9667,14 @@ fn content_message(
         message.to_string(),
         Style::default().fg(palette.dim).bg(palette.code_bg),
     ))];
+
     if let Some(keybinds) = source_hint_keybinds {
         lines.push(Line::from(Span::styled(
             source_hint_text(keybinds),
             Style::default().fg(palette.dim).bg(palette.code_bg),
         )));
     }
+
     wrapped_listing_content(lines, code_width)
 }
 
@@ -9219,6 +9693,7 @@ fn build_diff_context_content(
     let Some(file_lines) = load_file_lines(state, &node.path) else {
         return content_message("(File missing)", None, palette, code_width);
     };
+
     let display_line_span = focus_line_span_for_node(state, node, file_lines.len());
     let block_line_span = block_line_span_for_node(node, file_lines.len());
     let focus_block_line_span = focus_block_line_span_for_node(state, node, file_lines.len());
@@ -9299,6 +9774,7 @@ fn build_diff_context_content(
                     })
                     .collect::<Vec<_>>(),
             );
+
             BuiltContent {
                 total_lines: rendered.lines.len(),
                 lines: rendered.lines,
@@ -9401,6 +9877,7 @@ fn build_deleted_block_diff_content(
             })
             .collect::<Vec<_>>(),
     );
+
     BuiltContent {
         total_lines,
         lines,
@@ -9419,6 +9896,7 @@ fn build_block_lines(
     if state.view_mode == ViewMode::Diff {
         return build_diff_context_content(state, node, palette, code_width);
     }
+
     build_source_context_content(state, node, palette, code_width)
 }
 
@@ -9502,6 +9980,7 @@ fn cached_file_diff_for_node<'a>(
         || {
             let query = review_scope.diff_query_for_path(&diff_path);
             let repo = repo_for_tui_state(state.repo_root.as_deref())?;
+
             match query {
                 DiffQuery::MainDiff { path } => vcs::diff_for_file(&repo, &RepoPath::new(path)?),
                 DiffQuery::DirtyWorktree { path } => {
@@ -9528,6 +10007,7 @@ fn build_file_lines(
     if state.view_mode == ViewMode::Diff {
         return build_diff_context_content(state, node, palette, code_width);
     }
+
     build_source_context_content(state, node, palette, code_width)
 }
 
@@ -9558,6 +10038,7 @@ fn build_directory_lines(
                 TreeNodeKind::Block => format!("  {}:{}", child.name, child.hash),
                 TreeNodeKind::Root => child.name.clone(),
             };
+
             format_root_entry_line(&label, palette, selected_id == Some(child_id))
         })
         .collect()
@@ -9609,18 +10090,22 @@ fn root_view_lines(
     );
 
     let mut last_parent = "";
+
     for (kind, count) in kind_counts {
         let parent = review_metadata::parent_kind_label(kind);
+
         if parent != last_parent {
             if !last_parent.is_empty() {
                 lines.push(Line::from(""));
             }
+
             lines.push(Line::from(Span::styled(
                 format!("{parent}:"),
                 Style::default().fg(palette.fg).bg(palette.code_bg),
             )));
             last_parent = parent;
         }
+
         lines.push(Line::from(Span::styled(
             format!("  {}: {count}", kind.as_str()),
             Style::default().fg(palette.dim).bg(palette.code_bg),
@@ -9656,6 +10141,7 @@ fn root_view_lines(
     }
 
     lines.append(&mut listing);
+
     RootViewLines {
         lines,
         first_entry_line,
@@ -9668,6 +10154,7 @@ fn format_root_entry_line(entry: &str, palette: &UiPalette, selected: bool) -> L
     } else {
         Style::default().fg(palette.context).bg(palette.code_bg)
     };
+
     Line::from(Span::styled(entry.to_string(), style)).style(style)
 }
 
@@ -9683,12 +10170,14 @@ fn format_context_line(
         CONTENT_GUTTER_SPACING,
         Style::default().fg(palette.context).bg(palette.code_bg),
     ));
+
     for token in tokens {
         let style = style_for_token(token.kind, palette)
             .fg(palette.context)
             .bg(palette.code_bg);
         spans.push(Span::styled(token.text.clone(), style));
     }
+
     Line::from(spans)
 }
 
@@ -9698,6 +10187,7 @@ fn render_input_overlay(frame: &mut Frame, state: &AppState, area: Rect, palette
         InputMode::Editing { .. } => {
             let content = state.input_buffer.clone();
             let draft = state.input_draft.as_deref().filter(|_| content.is_empty());
+
             (
                 " Note ",
                 match &state.action_error {
@@ -9716,6 +10206,7 @@ fn render_input_overlay(frame: &mut Frame, state: &AppState, area: Rect, palette
                 action.verdict_label(),
                 count
             );
+
             (
                 " Batch Action ",
                 "Enter to confirm • Esc to cancel".to_string(),
@@ -9779,6 +10270,7 @@ fn input_overlay_layout(
     let hint_rows = hint_rows.min(inner.height);
     let text_rows = inner.height.saturating_sub(hint_rows).saturating_sub(1);
     let text_scroll = cursor_row.map_or(0, |row| row.saturating_sub(text_rows.saturating_sub(1)));
+
     InputOverlayLayout {
         text: Rect {
             height: text_rows,
@@ -9820,6 +10312,7 @@ fn input_overlay_body_lines(
     let body_lines = wrapped_editor_line_count(editor_text, inner_width)
         .saturating_add(1)
         .saturating_add(wrapped_editor_line_count(hints, inner_width));
+
     usize_to_u16_saturating(body_lines)
 }
 
@@ -9831,6 +10324,7 @@ fn editing_input_lines(content: &str, overlay_width: u16) -> u16 {
 
 fn wrapped_editor_line_count(text: &str, wrap_width: usize) -> usize {
     let wrap_width = wrap_width.max(1);
+
     text.split('\n')
         .map(|line| wrapped_text_line_count(line, wrap_width))
         .sum()
@@ -9883,6 +10377,7 @@ fn input_overlay_rect(area: Rect, body_lines: u16) -> Rect {
     let width = input_overlay_width(area.width);
     let x = area.x + (area.width.saturating_sub(width)) / 2;
     let y = area.y + area.height.saturating_sub(height);
+
     Rect {
         x,
         y,
@@ -9920,6 +10415,7 @@ fn input_overlay_lines(
         .into_iter()
         .map(|line| Line::from(Span::styled(line, dim)))
         .collect();
+
     InputOverlayLines { text, hints }
 }
 
@@ -9936,6 +10432,7 @@ fn editing_submit_decision(
     let InputMode::Editing { action } = input_mode else {
         return None;
     };
+
     // The TUI intentionally requires visible note text before it will submit a
     // comment action. Lower layers still model notes as optional so non-TUI
     // callers can pass `None`, but the overlay UX treats blank submit as
@@ -9943,6 +10440,7 @@ fn editing_submit_decision(
     if input_buffer.trim().is_empty() {
         return Some(EditingSubmitDecision::Empty);
     }
+
     Some(EditingSubmitDecision::Ready(
         action.with_note(input_buffer.to_string()),
     ))
@@ -9960,6 +10458,7 @@ fn editing_overlay_hint(
     if matches!(validation, Some(EditingValidation::NoteRequired)) {
         return "Note required • Type a note • Ctrl+J newline • Esc to cancel".to_string();
     }
+
     if content.trim().is_empty() && draft.is_some() {
         "Right arrow to use suggestion • Type to discard • Enter to submit • Ctrl+J newline • Esc to cancel".to_string()
     } else if content.trim().is_empty() {
@@ -10003,6 +10502,7 @@ fn focus_code_width(area: Rect) -> u16 {
 
 fn batch_target_description(tree: &Tree, node_id: TreeNodeId) -> String {
     let node = tree.node(node_id);
+
     match node.kind {
         TreeNodeKind::Root => "the repository".to_string(),
         TreeNodeKind::Directory => format!("directory '{}'", node.path),
@@ -10013,6 +10513,7 @@ fn batch_target_description(tree: &Tree, node_id: TreeNodeId) -> String {
                 .as_ref()
                 .map(raw_block_header_segment)
                 .unwrap_or_else(|| node.name.clone());
+
             format!("'{label}' ({})", node.path)
         }
     }
@@ -10264,6 +10765,7 @@ mod diff_scope_tests {
     impl AiSuggestionProvider for CountingAiSuggestionProvider {
         fn suggest(&self, _request: &AiSuggestionRequest) -> Result<AiSuggestion> {
             self.calls.fetch_add(1, Ordering::Relaxed);
+
             Ok(AiSuggestion {
                 explanation: None,
                 proposed_change: Some("unexpected suggestion call".to_string()),
@@ -10814,6 +11316,7 @@ mod diff_scope_tests {
     #[test]
     fn onboarding_approvals_reject_scope_widening_and_finish_after_selected_cards() {
         let (mut state, file, ids) = onboarding_test_state();
+
         for forbidden in [state.navigator.tree.root(), file, ids[1]] {
             let action =
                 PendingAction::from_node(&state.navigator.tree, forbidden, Verdict::Approved);
@@ -10822,6 +11325,7 @@ mod diff_scope_tests {
             });
             assert!(result.is_err());
         }
+
         let comment = PendingAction::Single {
             node_id: ids[2],
             verdict: Verdict::Comment,
@@ -10831,6 +11335,7 @@ mod diff_scope_tests {
         assert_eq!(state.navigator.current_id(), ids[2]);
         assert!(state.commented_nodes.contains(&ids[2]));
         assert_eq!(state.remaining_blocks, 2);
+
         for selected in [ids[2], ids[0]] {
             assert_eq!(state.navigator.current_id(), selected);
             let action =
@@ -10838,6 +11343,7 @@ mod diff_scope_tests {
             execute_action_with(&mut state, action, |_| Ok(())).unwrap();
             assert!(!state.reviewable_nodes.contains(&selected));
         }
+
         assert!(is_recap_mode(&state));
         assert_eq!(state.session_recap.approved_blocks, 2);
         assert_eq!(state.session_recap.comments, 1);
@@ -10859,6 +11365,7 @@ mod diff_scope_tests {
         let render = |terminal: &mut Terminal<TestBackend>, state: &mut AppState| {
             terminal.draw(|frame| ui(frame, state)).unwrap();
             let buffer = terminal.backend().buffer();
+
             buffer
                 .content()
                 .chunks(usize::from(buffer.area.width))
@@ -10869,12 +11376,14 @@ mod diff_scope_tests {
         let first = render(&mut terminal, &mut state);
         handle_scroll_page_down(&mut state);
         let scrolled = render(&mut terminal, &mut state);
+
         for screen in [&first, &scrolled] {
             let words = screen.split_whitespace().collect::<Vec<_>>().join(" ");
             assert!(words.contains("Trust boundaries"));
             assert!(words.contains("Trace the request across the trust boundary before accepting caller controlled values."));
             assert!(!words.contains("Check the fallback path."));
         }
+
         handle_next(&mut state);
         assert_eq!(state.navigator.current_id(), ids[0]);
         let second = render(&mut terminal, &mut state);
@@ -10943,6 +11452,7 @@ mod diff_scope_tests {
     fn finished_focused_pass_offers_to_continue_the_full_review() {
         let (mut state, _file, ids) = focused_pass_test_state(24);
         let mut marked = Vec::new();
+
         for selected in [ids[0], ids[1]] {
             assert_eq!(state.navigator.current_id(), selected);
             let action =
@@ -10953,6 +11463,7 @@ mod diff_scope_tests {
             })
             .unwrap();
         }
+
         assert_eq!(marked.len(), 2);
         assert!(is_recap_mode(&state));
 
@@ -10981,11 +11492,13 @@ mod diff_scope_tests {
     #[test]
     fn finished_focused_pass_offers_another_pass_over_the_remainder() {
         let (mut state, _file, ids) = focused_pass_test_state(24);
+
         for selected in [ids[0], ids[1]] {
             let action =
                 PendingAction::from_node(&state.navigator.tree, selected, Verdict::Approved);
             execute_action_with(&mut state, action, |_| Ok(())).unwrap();
         }
+
         assert!(is_recap_mode(&state));
 
         let screen = render_screen(&mut state, 120, 30);
@@ -11022,6 +11535,7 @@ mod diff_scope_tests {
             let action = PendingAction::from_node(&state.navigator.tree, card, Verdict::Approved);
             execute_action_with(&mut state, action, |_| Ok(())).unwrap();
         }
+
         assert!(is_recap_mode(&state));
         assert_eq!(
             recap_action_for_state(&state, KeyCode::Enter),
@@ -11092,11 +11606,13 @@ mod diff_scope_tests {
     #[test]
     fn focused_pass_covering_the_whole_scope_does_not_offer_continuation() {
         let (mut state, _file, ids) = focused_pass_test_state(300);
+
         for selected in [ids[0], ids[1], ids[2]] {
             let action =
                 PendingAction::from_node(&state.navigator.tree, selected, Verdict::Approved);
             execute_action_with(&mut state, action, |_| Ok(())).unwrap();
         }
+
         assert!(is_recap_mode(&state));
         let recap = recap_summary_lines(&state).join("\n");
         assert!(recap.contains("Every pending block in this scope was part of the pass."));
@@ -11154,8 +11670,8 @@ mod diff_scope_tests {
 
     #[test]
     fn focused_pass_includes_pending_containers_whose_children_are_filtered() {
-        // `--only impl` keeps an impl pending while its methods are filtered out:
-        // the container is the only reviewable unit, as in a full review.
+        // `--only impl` keeps an impl pending while its methods are filtered
+        // out: the container is the only reviewable unit, as in a full review.
         let (mut state, _file, ids) = build_state_with_file_block_count(1);
         state.navigator.tree.insert_block_children(
             ids[0],
@@ -11196,6 +11712,7 @@ mod diff_scope_tests {
             fully_excerpted_blocks: 5,
             excerpt_lines: 5,
         };
+
         for pass in [ReviewPass::Full, ReviewPass::Focused] {
             let footer = ai_review_plan_ready_footer(&state.keybinds, pass, &focused);
             let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
@@ -11231,6 +11748,7 @@ mod diff_scope_tests {
         let end_byte = start_byte
             .checked_add(content.len())
             .unwrap_or_else(|| panic!("test block byte end overflow"));
+
         Block::new(
             content,
             kind,
@@ -11247,6 +11765,7 @@ mod diff_scope_tests {
         let review_order = ReviewOrder::from_tree(&tree, &HashSet::new());
         let navigator = ReviewNavigator::new(tree, HashSet::new())
             .unwrap_or_else(|error| panic!("failed to build navigator: {error}"));
+
         AppState {
             review_scope,
             navigator,
@@ -11419,16 +11938,19 @@ mod diff_scope_tests {
 
     fn assert_phrase_order(rendered: &str, phrases: &[&str]) {
         let mut previous_index = None;
+
         for phrase in phrases {
             let index = rendered
                 .find(phrase)
                 .unwrap_or_else(|| panic!("expected phrase {phrase:?} in {rendered:?}"));
+
             if let Some(previous_index) = previous_index {
                 assert!(
                     previous_index < index,
                     "expected phrases in order {phrases:?}, got {rendered:?}"
                 );
             }
+
             previous_index = Some(index);
         }
     }
@@ -11663,6 +12185,7 @@ mod diff_scope_tests {
             Language::Rust,
         );
         let mut block_ids = Vec::new();
+
         for index in 0..block_count {
             let block_id = builder.add_block(
                 file,
@@ -11678,6 +12201,7 @@ mod diff_scope_tests {
             );
             block_ids.push(block_id);
         }
+
         let tree = builder.finalize();
         let visible = block_ids.iter().copied().collect::<HashSet<_>>();
         let review_order = ReviewOrder::from_tree(&tree, &visible);
@@ -11753,6 +12277,7 @@ mod diff_scope_tests {
         file_content: &str,
     ) -> (AppState, TreeNodeId, TreeNodeId) {
         let end_line = file_content.lines().count();
+
         build_state_with_language_blocks(
             repo_path,
             Language::Markdown,
@@ -11877,6 +12402,7 @@ mod diff_scope_tests {
             }
         );
     }
+
     #[test]
     fn diff_query_uses_revision_for_commit_scope() {
         let query = ScopePreset::Commit {
@@ -11920,6 +12446,7 @@ mod diff_scope_tests {
             }
         );
     }
+
     #[test]
     fn path_matches_workdir_prefix_matches_exact_and_descendants() {
         assert!(path_utils::path_matches_workdir_prefix(
@@ -11947,6 +12474,7 @@ mod diff_scope_tests {
                 "bbbbbbb" => "README.md",
                 _ => return Err(anyhow::anyhow!("unknown revision")),
             };
+
             Ok(HashSet::from([vcs::ChangedPath::identity(
                 RepoPath::new(path).unwrap(),
             )]))
@@ -12029,6 +12557,7 @@ mod diff_scope_tests {
         let (page, state) = collect_commit_page(
             || {
                 calls += 1;
+
                 if calls == 2 {
                     Err(anyhow::anyhow!("object missing"))
                 } else {
@@ -12050,6 +12579,7 @@ mod diff_scope_tests {
     fn scope_selector_pages_older_commits_as_selection_nears_end() {
         let repo_root = temp_git_repo("scope_selector_history_paging");
         let commit_count = SCOPE_SELECTOR_COMMIT_PAGE_SIZE + 12;
+
         for index in 1..=commit_count {
             run_git(
                 &repo_root,
@@ -12062,6 +12592,7 @@ mod diff_scope_tests {
                 ],
             );
         }
+
         let repo = gix::open(&repo_root).unwrap();
         let poller = ScopeSelectorStatusPoller::new(ScopeStatusKeyContext::default(), None, |_| {
             ScopeSelectorStatus::Empty
@@ -12377,6 +12908,7 @@ mod diff_scope_tests {
                         selected,
                         max_visible_options,
                     );
+
                     if option_count == 0 || max_visible_options == 0 {
                         assert_eq!(range, 0..0);
                         continue;
@@ -12457,6 +12989,7 @@ mod diff_scope_tests {
         let loaded = select_loaded_scope(
             |failure| {
                 received_failures.push(failure);
+
                 Ok(selections
                     .next()
                     .unwrap_or_else(|| panic!("selector reopened too often")))
@@ -12630,6 +13163,7 @@ mod diff_scope_tests {
         } else {
             (HashMap::new(), entries)
         };
+
         ReviewCoverageStatusCacheStore {
             storage: ReviewCoverageStatusCacheStorage::JsonFile {
                 path,
@@ -12757,9 +13291,11 @@ mod diff_scope_tests {
             |_| ScopeSelectorStatus::Reviewed { total_blocks: 3 },
         );
         let option = poller.selector_option(commit_scope("abc1234"));
+
         let ScopeStatusCheck::Needed { cache_key } = option.status_check.clone() else {
             panic!("uncached commit should need a check");
         };
+
         let mut selector = ScopeSelector::new(vec![option]);
 
         poller.sync_visible(&mut selector, 0..1);
@@ -12805,8 +13341,8 @@ mod diff_scope_tests {
         assert_eq!(selector.options[0].status, ScopeSelectorStatus::Unavailable);
     }
 
-    /// Records which commits a status loader checked and blocks on `commit-0` until
-    /// released, so tests control what is in flight versus still queued.
+    /// Records which commits a status loader checked and blocks on `commit-0`
+    /// until released, so tests control what is in flight versus still queued.
     struct BlockingStatusLoader {
         started: Arc<Mutex<Vec<String>>>,
         first_started: Arc<TestSignal>,
@@ -12826,18 +13362,22 @@ mod diff_scope_tests {
             let started = Arc::clone(&self.started);
             let first_started = Arc::clone(&self.first_started);
             let release_first = Arc::clone(&self.release_first);
+
             move |scope| {
                 let ScopePreset::Commit { id, .. } = scope else {
                     panic!("unexpected scope");
                 };
+
                 started
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .push(id.clone());
+
                 if id == "commit-0" {
                     first_started.notify();
                     release_first.wait(Duration::from_secs(5), "first-job release");
                 }
+
                 ScopeSelectorStatus::Reviewed { total_blocks: 1 }
             }
         }
@@ -12855,6 +13395,7 @@ mod diff_scope_tests {
         selector: &mut ScopeSelector,
     ) {
         let deadline = Instant::now() + Duration::from_secs(5);
+
         while poller.has_pending_jobs() {
             assert!(
                 Instant::now() < deadline,
@@ -12902,7 +13443,8 @@ mod diff_scope_tests {
             ScopeSelectorStatus::Reviewed { total_blocks: 1 }
         );
 
-        // The worker retired once the queue drained; scrolling back starts a new one.
+        // The worker retired once the queue drained; scrolling back starts a
+        // new one.
         poller.sync_visible(&mut selector, 1..2);
         wait_for_all_status_updates(&mut poller, &mut selector);
         assert_eq!(loader.started(), ["commit-0", "commit-2", "commit-1"]);
@@ -13016,7 +13558,8 @@ mod diff_scope_tests {
         fs::write(&cache_path, serde_json::to_string(&stale_file).unwrap())
             .unwrap_or_else(|error| panic!("failed to write stale cache file: {error}"));
 
-        // First launch after the review database changed re-checks one commit only.
+        // First launch after the review database changed re-checks one commit
+        // only.
         let mut first_launch =
             ReviewCoverageStatusCacheStore::open(cache_path.clone(), current_fingerprint);
         first_launch.record(
@@ -13541,6 +14084,7 @@ mod diff_scope_tests {
                     ),
                     Language::Rust,
                 );
+
                 (file, block)
             })
             .unzip();
@@ -13571,11 +14115,13 @@ mod diff_scope_tests {
             .unwrap_or_else(|error| panic!("expected no parse error: {error}"));
         assert!(request.is_none());
     }
+
     #[test]
     fn cli_review_request_file_target_uses_main_diff_scope() {
         let targets = vec![ReviewTarget::File(RepoPath::new("src/lib.rs").unwrap())];
         let request = cli_review_request(false, &targets, None, &[], &[])
             .unwrap_or_else(|error| panic!("expected file target request: {error}"));
+
         let Some(request) = request else {
             panic!("expected cli request");
         };
@@ -13596,6 +14142,7 @@ mod diff_scope_tests {
         let targets = vec![ReviewTarget::MainDiff];
         let request = cli_review_request(false, &targets, None, &[], &[])
             .unwrap_or_else(|error| panic!("expected main diff request: {error}"));
+
         let Some(request) = request else {
             panic!("expected cli request");
         };
@@ -13610,6 +14157,7 @@ mod diff_scope_tests {
         )];
         let request = cli_review_request(false, &targets, None, &[], &[])
             .unwrap_or_else(|error| panic!("expected revision range request: {error}"));
+
         let Some(request) = request else {
             panic!("expected cli request");
         };
@@ -13636,6 +14184,7 @@ mod diff_scope_tests {
         let exclude = vec![BlockKind::Comment];
         let request = cli_review_request(false, &[], None, &only, &exclude)
             .unwrap_or_else(|error| panic!("expected filter-only request: {error}"));
+
         let Some(request) = request else {
             panic!("expected cli request");
         };
@@ -13647,6 +14196,7 @@ mod diff_scope_tests {
         assert_eq!(request.scope, ScopePreset::DirtyWorktree);
         assert_eq!(request.scope_label, "dirty worktree");
     }
+
     #[test]
     fn cli_review_request_errors_when_all_is_combined_with_targets() {
         let targets = vec![ReviewTarget::DirtyWorktree];
@@ -13747,6 +14297,7 @@ mod diff_scope_tests {
                 let request =
                     crate::commands::review::review_request_from_cli_targets(all, &targets)?;
                 let (scope, scope_label) = scope_preset_for_cli_targets(all, &targets);
+
                 Ok(CliReviewRequest {
                     request,
                     scope,
@@ -13755,6 +14306,7 @@ mod diff_scope_tests {
                 })
             })
             .unwrap_or_else(|error| panic!("expected since request: {error}"));
+
         let Some(request) = request else {
             panic!("expected cli request");
         };
@@ -13950,7 +14502,8 @@ mod diff_scope_tests {
             .trim()
             .to_string();
 
-        // Create a PR commit without leaving `HEAD` on it: check out `main` and advance `main`.
+        // Create a PR commit without leaving `HEAD` on it: check out `main` and
+        // advance `main`.
         crate::test_git::run_git(&repo_root, &["checkout", "-b", "pr-branch"]);
         fs::write(&file_path, "pub fn added() -> u32 { 7 }\n").unwrap();
         crate::test_git::run_git(&repo_root, &["add", "."]);
@@ -14003,12 +14556,14 @@ mod diff_scope_tests {
 
         let mut content_id = None;
         let mut deleted_id = None;
+
         for &node_id in &state.reviewable_nodes {
             match state.navigator.tree.node(node_id).change {
                 ReviewedBlockChange::Content => content_id = Some(node_id),
                 ReviewedBlockChange::Deleted => deleted_id = Some(node_id),
             }
         }
+
         let content_id = content_id.unwrap_or_else(|| panic!("expected added block node"));
         let deleted_id = deleted_id.unwrap_or_else(|| panic!("expected deleted block node"));
 
@@ -14260,6 +14815,7 @@ mod diff_scope_tests {
                     .borrow_mut()
                     .pop_front()
                     .unwrap_or_else(|| panic!("expected queued event"));
+
                 Ok(event)
             },
         )
@@ -14290,6 +14846,7 @@ mod diff_scope_tests {
                     .borrow_mut()
                     .pop_front()
                     .unwrap_or_else(|| panic!("expected queued event"));
+
                 Ok(event)
             },
         )
@@ -15183,10 +15740,12 @@ mod diff_scope_tests {
         };
         let input_mode = InputMode::Editing { action };
         let decision = editing_submit_decision(&input_mode, "  keep this note  ");
+
         let Some(EditingSubmitDecision::Ready(PendingAction::Single { note, .. })) = decision
         else {
             panic!("expected ready single action");
         };
+
         assert_eq!(note.as_deref(), Some("  keep this note  "));
     }
 
@@ -15248,6 +15807,7 @@ mod diff_scope_tests {
         let result = handle_editing_submit_with(&mut state, |_action, _state| {
             Err(anyhow::anyhow!("mark failed"))
         });
+
         let Err(error) = result else {
             panic!("expected submit failure to preserve editor state");
         };
@@ -15300,6 +15860,7 @@ mod diff_scope_tests {
             .draw(|frame| ui(frame, state))
             .unwrap_or_else(|error| panic!("failed to render state: {error}"));
         let buffer = terminal.backend().buffer();
+
         buffer
             .content()
             .chunks(usize::from(buffer.area.width))
@@ -15841,6 +16402,7 @@ mod diff_scope_tests {
         Paragraph::new(lines.to_vec())
             .wrap(Wrap { trim: false })
             .render(area, &mut buffer);
+
         buffer
             .content()
             .chunks(usize::from(width))
@@ -15903,6 +16465,7 @@ mod diff_scope_tests {
         let mut builder = TreeBuilder::new();
         let root = builder.root();
         let mut visible = HashSet::new();
+
         for index in 0..20 {
             let path = format!("file_{index:02}.rs");
             let file = builder.add_file(
@@ -15921,6 +16484,7 @@ mod diff_scope_tests {
                 Language::Rust,
             ));
         }
+
         let tree = builder.finalize();
         let mut state = build_test_state(ScopePreset::All, HashMap::new());
         state.review_order = ReviewOrder::from_tree(&tree, &visible);
@@ -15942,6 +16506,7 @@ mod diff_scope_tests {
         for _ in 0..20 {
             move_root_cursor(&mut state, 1);
         }
+
         let screen = render_screen(&mut state, width, height);
 
         assert!(
@@ -16491,6 +17056,7 @@ mod diff_scope_tests {
         let review = load_review_state(&scope, &filters, &ScanOptions::default())
             .unwrap_or_else(|error| panic!("failed to collect review: {error}"));
         let context = TrueflowContext::new(Cli::parse_from(["trueflow", "tui"]));
+
         build_review_state(
             &context,
             review,
@@ -16521,6 +17087,7 @@ mod diff_scope_tests {
         })
         .unwrap_or_else(|error| panic!("approval failed: {error}"));
         let store = FileStore::new().unwrap_or_else(|error| panic!("no store: {error}"));
+
         for params in &marked {
             let target = params
                 .target_kind
@@ -16543,12 +17110,14 @@ mod diff_scope_tests {
                 .append(&record)
                 .unwrap_or_else(|error| panic!("failed to store record: {error}"));
         }
+
         marked
     }
 
     /// The first lines of the blocks an unfiltered full review leaves pending.
     fn pending_block_heads_in_full_review() -> Vec<String> {
         let filters = TrueflowConfig::default().review.resolve_filters(&[], &[]);
+
         load_review_summary(&ScopePreset::All, &filters, &ScanOptions::default())
             .unwrap_or_else(|error| panic!("failed to collect full review: {error}"))
             .files
@@ -17455,7 +18024,8 @@ mod diff_scope_tests {
 
     #[test]
     fn build_block_lines_source_mode_for_deleted_block_uses_base_content_only() {
-        // GIVEN: a deleted base-only block exists at a path whose current file content is different
+        // GIVEN: a deleted base-only block exists at a path whose current file
+        // content is different
         let file_path = temp_test_file_path("tui_deleted_block_source_scoped");
         let file_content = concat!("fn kept() {\n", "    body();\n", "}\n");
         let deleted_block_content = "fn removed() {\n    old_body();\n}\n";
@@ -17999,6 +18569,7 @@ mod diff_scope_tests {
             Err(std::io::Error::other("thread budget exhausted"))
                 as std::io::Result<std::thread::JoinHandle<()>>
         });
+
         let Err(error) = result else {
             panic!("expected worker spawn failure");
         };
@@ -18289,6 +18860,7 @@ mod diff_scope_tests {
             test_block("impl Thing {}\n".to_string(), BlockKind::Impl, 0, 42),
             Language::Rust,
         );
+
         for index in 0..40 {
             builder.add_block(
                 parent,
@@ -18303,6 +18875,7 @@ mod diff_scope_tests {
                 Language::Rust,
             );
         }
+
         let tree = builder.finalize();
 
         let header = block_header_lines(&tree, parent)
@@ -18646,16 +19219,19 @@ mod diff_scope_tests {
         handle_child(&mut state);
 
         let mut keys = HashSet::new();
+
         for node in state.navigator.tree.nodes() {
             let Some(block) = node.block.as_ref() else {
                 continue;
             };
+
             assert!(
                 keys.insert((node.path.clone(), block.hash.clone(), block.byte_span())),
                 "duplicate block node {:?}",
                 block.content
             );
         }
+
         assert_eq!(state.navigator.current_id(), union_id);
         assert!(state.reviewable_nodes.contains(&union_id));
         assert!(state.navigator.tree.node(union_id).children.is_empty());
@@ -18727,6 +19303,7 @@ mod diff_scope_tests {
                 );
                 start_line = end_line;
                 start_byte = end_byte;
+
                 builder.add_block(
                     file,
                     format!("function-{index}"),
@@ -19035,6 +19612,7 @@ mod diff_scope_tests {
         let Some(key_a) = key_a else {
             panic!("expected cache key");
         };
+
         let Some(key_b) = key_b else {
             panic!("expected cache key");
         };
@@ -19073,7 +19651,8 @@ mod diff_scope_tests {
         cache.insert(key_b, Arc::clone(&entry_b));
         assert_eq!(cache.len(), 2);
 
-        // Touch key_a so key_b becomes least recently used and gets evicted on key_c insert.
+        // Touch key_a so key_b becomes least recently used and gets evicted on
+        // key_c insert.
         let hit_a = cache
             .get(&key_a)
             .unwrap_or_else(|| panic!("expected key_a hit"));
@@ -19130,9 +19709,11 @@ mod diff_scope_tests {
         let file_path = temp_test_file_path("tui_large_file_scroll_perf");
         let line_count = 6_000usize;
         let mut file_content = String::with_capacity(line_count * 40);
+
         for index in 0..line_count {
             file_content.push_str(&format!("let value_{index:05} = {index} + 1;\n"));
         }
+
         let block_content = "let value_04000 = 4000 + 1;\n";
         let (mut state, _file_id, _block_id) =
             build_state_with_block_file(&file_path, &file_content, block_content, 4000, 4001);
@@ -19152,12 +19733,14 @@ mod diff_scope_tests {
         );
 
         let started = std::time::Instant::now();
+
         for offset in 4_000..4_080u16 {
             state.scroll_offset = offset;
             terminal
                 .draw(|frame| ui(frame, &mut state))
                 .unwrap_or_else(|error| panic!("scroll draw failed: {error}"));
         }
+
         let elapsed = started.elapsed();
 
         let buffer = terminal.backend().buffer();
@@ -19960,6 +20543,7 @@ mod diff_scope_tests {
         let Some(mode) = state.speed_read.as_ref() else {
             panic!("expected speed read mode to activate");
         };
+
         assert_eq!(mode.node_id, block_id);
         assert_eq!(mode.model.playback, PlaybackState::Paused);
         assert!(mode.next_tick_at.is_none());
@@ -19988,6 +20572,7 @@ mod diff_scope_tests {
         let Some(mode) = state.speed_read.as_ref() else {
             panic!("expected speed read mode to remain active");
         };
+
         assert_eq!(mode.model.playback, PlaybackState::Playing);
         assert!(mode.next_tick_at.is_some());
     }
@@ -20098,9 +20683,11 @@ mod diff_scope_tests {
             &mut state,
             Instant::now() + std::time::Duration::from_secs(1),
         ));
+
         let Some(error) = state.action_error.clone() else {
             panic!("expected the idle save failure to be shown in the footer");
         };
+
         assert!(error.contains("Speed-read defaults not saved"), "{error}");
         assert!(render_screen(&mut state, 120, 24).contains("Speed-read defaults not saved"));
 
@@ -20134,6 +20721,7 @@ mod diff_scope_tests {
         let Some(mode) = state.speed_read.as_ref() else {
             panic!("expected speed read mode to activate");
         };
+
         assert!(mode.model.phrases.is_empty());
         assert_eq!(mode.model.playback, PlaybackState::Paused);
         assert!(mode.next_tick_at.is_none());
@@ -20359,12 +20947,14 @@ fn highlight_markdown_line(line: &str) -> Vec<HighlightToken> {
 
 fn markdown_content_start(line: &str) -> usize {
     let mut spaces = 0usize;
+
     for (index, ch) in line.char_indices() {
         match ch {
             ' ' if spaces < 3 => spaces += 1,
             _ => return index,
         }
     }
+
     line.len()
 }
 
@@ -20381,9 +20971,11 @@ fn markdown_is_fence_line(content: &str) -> bool {
 
 fn markdown_heading_marker_len(content: &str) -> Option<usize> {
     let marker_len = content.bytes().take_while(|byte| *byte == b'#').count();
+
     if !(1..=6).contains(&marker_len) {
         return None;
     }
+
     if content.len() == marker_len
         || content[marker_len..]
             .chars()
@@ -20399,6 +20991,7 @@ fn markdown_heading_marker_len(content: &str) -> Option<usize> {
 fn markdown_list_marker_len(content: &str) -> Option<usize> {
     if content.len() >= 2 {
         let mut chars = content.chars();
+
         if let (Some(marker @ ('-' | '*' | '+')), Some(space)) = (chars.next(), chars.next())
             && space.is_whitespace()
         {
@@ -20407,16 +21000,20 @@ fn markdown_list_marker_len(content: &str) -> Option<usize> {
     }
 
     let digit_len = content.bytes().take_while(u8::is_ascii_digit).count();
+
     if digit_len == 0 || digit_len > 9 {
         return None;
     }
+
     let rest = &content[digit_len..];
     let mut chars = rest.chars();
+
     if let (Some(marker @ ('.' | ')')), Some(space)) = (chars.next(), chars.next())
         && space.is_whitespace()
     {
         return Some(digit_len + marker.len_utf8() + space.len_utf8());
     }
+
     None
 }
 
@@ -20475,6 +21072,7 @@ fn markdown_delimited_span_len(rest: &str, delimiter: &str) -> Option<usize> {
     if !rest.starts_with(delimiter) {
         return None;
     }
+
     let start = delimiter.len();
     let end = rest[start..].find(delimiter)? + start;
     (end > start).then_some(end + delimiter.len())
@@ -20484,10 +21082,13 @@ fn markdown_link_span_len(rest: &str) -> Option<usize> {
     if !rest.starts_with('[') {
         return None;
     }
+
     let label_end = rest.find("](")?;
+
     if label_end <= 1 {
         return None;
     }
+
     let url_start = label_end + 2;
     let url_end = rest[url_start..].find(')')? + url_start;
     (url_end > url_start).then_some(url_end + 1)
@@ -20582,9 +21183,11 @@ fn expand_tabs_for_display(line: &str) -> String {
     for ch in line.chars() {
         if ch == '\t' {
             let spaces = DISPLAY_TAB_WIDTH - (column % DISPLAY_TAB_WIDTH);
+
             for _ in 0..spaces {
                 expanded.push(' ');
             }
+
             column = column.saturating_add(spaces);
             continue;
         }
@@ -20599,16 +21202,19 @@ fn expand_tabs_for_display(line: &str) -> String {
 fn consume_string_literal(rest: &str) -> Option<usize> {
     let mut chars = rest.char_indices();
     let (_, first) = chars.next()?;
+
     if first != '"' {
         return None;
     }
 
     let mut escaped = false;
+
     for (index, ch) in chars {
         if escaped {
             escaped = false;
             continue;
         }
+
         match ch {
             '\\' => escaped = true,
             '"' => return Some(index + ch.len_utf8()),
@@ -20622,11 +21228,13 @@ fn consume_string_literal(rest: &str) -> Option<usize> {
 fn consume_number(rest: &str) -> Option<usize> {
     let mut chars = rest.char_indices();
     let (_, first) = chars.next()?;
+
     if !first.is_ascii_digit() {
         return None;
     }
 
     let mut end = first.len_utf8();
+
     for (index, ch) in chars {
         if ch.is_ascii_digit() || matches!(ch, '_' | '.') {
             end = index + ch.len_utf8();
@@ -20634,17 +21242,20 @@ fn consume_number(rest: &str) -> Option<usize> {
             break;
         }
     }
+
     Some(end)
 }
 
 fn consume_identifier(rest: &str) -> Option<usize> {
     let mut chars = rest.char_indices();
     let (_, first) = chars.next()?;
+
     if !(first.is_alphabetic() || first == '_') {
         return None;
     }
 
     let mut end = first.len_utf8();
+
     for (index, ch) in chars {
         if ch.is_alphanumeric() || ch == '_' {
             end = index + ch.len_utf8();
@@ -20652,6 +21263,7 @@ fn consume_identifier(rest: &str) -> Option<usize> {
             break;
         }
     }
+
     Some(end)
 }
 
@@ -20919,12 +21531,14 @@ fn format_code_line(
 ) -> Line<'static> {
     let tokens = cached_highlighted_tokens_for_line(highlighted_line_cache, line, language);
     let mut spans = Vec::with_capacity(tokens.len());
+
     for token in tokens {
         spans.push(Span::styled(
             token.text.clone(),
             style_for_token(token.kind, palette).bg(palette.code_bg),
         ));
     }
+
     Line::from(spans)
 }
 
@@ -20938,6 +21552,7 @@ fn cached_highlighted_tokens_for_line<'a>(
         line: display_line.clone(),
         language: language.copied(),
     };
+
     cache
         .entry(key)
         .or_insert_with(|| highlight_line(&display_line, language))

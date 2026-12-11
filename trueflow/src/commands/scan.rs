@@ -26,6 +26,7 @@ pub fn run(context: &TrueflowContext, output_mode: ScanOutputMode) -> Result<()>
     let config = load_config()?;
     let scan_options = config.resolve_scan_options_for_overrides(&context.store_overrides())?;
     let result = scanner::scan_directory(".", &scan_options)?;
+
     match output_mode {
         ScanOutputMode::JsonTree => {
             let tree = tree::build_tree_from_files(&result.files);
@@ -38,11 +39,13 @@ pub fn run(context: &TrueflowContext, output_mode: ScanOutputMode) -> Result<()>
             let scanner::ScanResult {
                 files, diagnostics, ..
             } = result;
+
             for file in files {
                 println!(
                     "File: {} (Tree Hash: {}, Bytes Hash: {})",
                     file.path, file.tree_hash, file.bytes_hash
                 );
+
                 for block in file.blocks {
                     println!(
                         "  Block [L{}-L{}]: {}",
@@ -50,11 +53,13 @@ pub fn run(context: &TrueflowContext, output_mode: ScanOutputMode) -> Result<()>
                     );
                 }
             }
+
             for diagnostic in diagnostics {
                 eprintln!("warning: {}", diagnostic.display_message());
             }
         }
     }
+
     Ok(())
 }
 

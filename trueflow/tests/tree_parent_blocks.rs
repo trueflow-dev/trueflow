@@ -23,6 +23,7 @@ fn tree_node_with_span(node: &Value, start_byte: usize, end_byte: usize) -> Opti
     {
         return Some(node);
     }
+
     node["children"]
         .as_array()
         .into_iter()
@@ -90,6 +91,7 @@ fn test_scan_tree_keeps_identical_rust_blocks_on_same_line() -> Result<()> {
         .map(|block| block["hash"].as_str().context("expected block hash"))
         .collect::<Result<Vec<_>>>()?;
     assert!(hashes.windows(2).all(|pair| pair[0] == pair[1]));
+
     for (block, (start_byte, end_byte)) in blocks.iter().zip(expected_spans) {
         assert_eq!(block["start_line"].as_u64(), Some(0));
         assert_eq!(block["end_line"].as_u64(), Some(1));

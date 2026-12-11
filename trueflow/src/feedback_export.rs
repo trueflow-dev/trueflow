@@ -115,6 +115,7 @@ impl DeclarationFeedbackSource {
     pub fn from_snapshot(snapshot: SourceSnapshot) -> Result<Self> {
         let declarations = project_source(&snapshot.path, snapshot.language, snapshot.source())?
             .into_declarations();
+
         Ok(Self {
             snapshot,
             declarations,
@@ -129,10 +130,13 @@ pub fn resolve_declaration_feedback(
     if !matches!(record.target, ReviewTargetRef::Declaration { .. }) {
         return Ok(None);
     }
+
     record.validate()?;
+
     let Some(locator) = record.declaration_locator.as_ref() else {
         return Ok(None);
     };
+
     let anchor = match record.comment_anchor.as_ref() {
         Some(CommentAnchor::Declaration(anchor)) => Some(anchor),
         Some(_) => return Ok(None),
@@ -282,6 +286,7 @@ impl<'a> RepoFeedbackContextResolver<'a> {
         let default_snapshot = snapshot_from_content_source(content_source);
         let ignore_matcher = DirectScanPathIgnoreMatcher::new(scan_options)?;
         let snapshot_files = HashMap::new();
+
         Ok(Self {
             default_snapshot,
             scan_options,
@@ -317,9 +322,11 @@ impl FeedbackContextResolver for RepoFeedbackContextResolver<'_> {
         let Some(locator) = record.declaration_locator.as_ref() else {
             return Ok(None);
         };
+
         let RepoRef::Vcs { revision, .. } = &record.repo_ref else {
             return Ok(None);
         };
+
         if matches!(record.block_state, BlockState::Committed)
             && let Some(commit_id) = self.revision_commit_ids.get(revision.as_str())
             && let Some(source) = self
@@ -330,6 +337,7 @@ impl FeedbackContextResolver for RepoFeedbackContextResolver<'_> {
         {
             return resolve_declaration_feedback(record, std::slice::from_ref(source));
         }
+
         let repo = discover_or_reuse_repo(&mut self.cached_repo, self.repo_root.as_deref())?;
         let path = Path::new(locator.path.as_str());
         let (commit_id, bytes) = match &record.block_state {
@@ -341,24 +349,30 @@ impl FeedbackContextResolver for RepoFeedbackContextResolver<'_> {
                 let commit_id = commit.id().detach();
                 self.revision_commit_ids
                     .insert(revision.as_str().to_owned(), commit_id);
+
                 if let Some(source) = self
                     .committed_declaration_sources
                     .get(&commit_id)
                     .and_then(|paths| paths.get(&locator.path))
                     .and_then(|snapshots| snapshots.get(&locator.reviewed_snapshot.snapshot_id))
                 {
-                    // Cache immutable sources, not record resolutions: each caller's
-                    // content hash, locator, anchor and context must still be checked.
+                    // Cache immutable sources, not record resolutions: each
+                    // caller's content hash, locator, anchor and context must
+                    // still be checked.
                     return resolve_declaration_feedback(record, std::slice::from_ref(source));
                 }
+
                 let tree = commit.tree()?;
+
                 let Some(entry) = tree.lookup_entry_by_path(path)? else {
                     return Ok(None);
                 };
+
                 let blob = match entry.object()?.try_into_blob() {
                     Ok(blob) => blob,
                     Err(_) => return Ok(None),
                 };
+
                 (Some(commit_id), blob.data.clone())
             }
             BlockState::Uncommitted => {
@@ -371,11 +385,14 @@ impl FeedbackContextResolver for RepoFeedbackContextResolver<'_> {
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
                     Err(error) => return Err(error.into()),
                 };
+
                 if !metadata.file_type().is_file() {
                     return Ok(None);
                 }
+
                 let bytes = fs::read(&absolute)
                     .with_context(|| format!("failed to read {}", locator.path.as_str()))?;
+
                 (None, bytes)
             }
             BlockState::Unknown => return Ok(None),
@@ -402,6 +419,7 @@ impl FeedbackContextResolver for RepoFeedbackContextResolver<'_> {
         );
         let source = DeclarationFeedbackSource::from_snapshot(snapshot)?;
         let resolved = resolve_declaration_feedback(record, std::slice::from_ref(&source))?;
+
         if let Some(commit_id) = commit_id
             && resolved.is_some()
         {
@@ -412,6 +430,7 @@ impl FeedbackContextResolver for RepoFeedbackContextResolver<'_> {
                 .or_default()
                 .insert(locator.reviewed_snapshot.snapshot_id.clone(), source);
         }
+
         Ok(resolved)
     }
 }
@@ -528,10 +547,12 @@ fn resolve_feedback_records<'a>(
     resolver: &mut impl FeedbackContextResolver,
 ) -> Result<Vec<ResolvedFeedbackRecord<'a>>> {
     let mut resolved = Vec::new();
+
     for (index, record) in records.iter().enumerate() {
         if !record_matches_allowed_revisions(record, allowed_revisions) {
             continue;
         }
+
         match &record.target {
             ReviewTargetRef::Declaration { .. } => continue,
             ReviewTargetRef::Block { .. }
@@ -540,11 +561,13 @@ fn resolve_feedback_records<'a>(
         }
 
         let context = resolver.resolve_context(record)?;
+
         let Some((file_path, block, entry_key, verdict_key)) =
             feedback_entry_parts(record, &context)
         else {
             continue;
         };
+
         resolved.push(ResolvedFeedbackRecord {
             index,
             record,
@@ -554,6 +577,7 @@ fn resolve_feedback_records<'a>(
             verdict_key,
         });
     }
+
     Ok(resolved)
 }
 
@@ -572,8 +596,10 @@ pub fn collect_feedback_entries(
     let latest_verdicts = latest_verdicts_by_verdict_key(&resolved_records);
 
     let mut grouped = HashMap::<FeedbackPresentationEntryKey, FeedbackEntry>::new();
+
     for resolved in resolved_records {
         let record = resolved.record;
+
         if !record_matches_since(
             record,
             resolved.index,
@@ -583,6 +609,7 @@ pub fn collect_feedback_entries(
         {
             continue;
         }
+
         let file_path = &resolved.file_path;
         let block = &resolved.block;
 
@@ -598,15 +625,19 @@ pub fn collect_feedback_entries(
             .get(&resolved.verdict_key)
             .copied()
             .unwrap_or("unreviewed");
+
         if !query.include_approved && latest_verdict == "approved" {
             continue;
         }
+
         if !query.filters.allows_block(block.kind) {
             continue;
         }
+
         if should_skip_feedback_whitespace_only_by_default(block, &query.filters) {
             continue;
         }
+
         if file_path != "<unknown>"
             && should_skip_feedback_imports_by_default(file_path.as_str(), block, &query.filters)
         {
@@ -639,6 +670,7 @@ pub fn collect_feedback_entries(
         validated_cursor.as_ref(),
         resolver,
     )?);
+
     for entry in &mut entries {
         entry.reviews.sort_by(|left, right| {
             left.timestamp
@@ -646,6 +678,7 @@ pub fn collect_feedback_entries(
                 .then_with(|| left.id.cmp(&right.id))
         });
     }
+
     entries.sort_by(|left, right| feedback_entry_order(left).cmp(&feedback_entry_order(right)));
 
     Ok(entries)
@@ -656,6 +689,7 @@ pub fn collect_feedback_entries(
 /// unique per entry because each record belongs to one entry.
 fn feedback_entry_order(entry: &FeedbackEntry) -> impl Ord + '_ {
     let block = entry.block.as_ref();
+
     (
         entry.file_path.as_str(),
         block.map_or(usize::MAX, |block| block.start_line),
@@ -679,22 +713,27 @@ fn collect_declaration_feedback_entries(
     resolver: &mut impl FeedbackContextResolver,
 ) -> Result<Vec<FeedbackEntry>> {
     let mut candidates = Vec::new();
-    // Like block verdicts, declaration verdicts are revision-independent: a later approval
-    // from any snapshot of the same reviewed surface change resolves earlier comments on it.
+    // Like block verdicts, declaration verdicts are revision-independent: a
+    // later approval from any snapshot of the same reviewed surface change
+    // resolves earlier comments on it.
     let mut latest = HashMap::<DeclarationSurfaceIdentity<'_>, (i64, usize, &'static str)>::new();
+
     for (index, record) in records.iter().enumerate() {
         if !matches!(record.target, ReviewTargetRef::Declaration { .. })
             || !record_matches_allowed_revisions(record, query.allowed_revisions.as_ref())
         {
             continue;
         }
+
         let (Some(locator), Some(surface)) = (
             record.declaration_locator.as_ref(),
             DeclarationSurfaceIdentity::of_record(record),
         ) else {
             continue;
         };
+
         candidates.push((index, record, locator, surface));
+
         if latest
             .get(&surface)
             .is_none_or(|(timestamp, existing_index, _)| {
@@ -707,17 +746,20 @@ fn collect_declaration_feedback_entries(
     }
 
     let mut grouped = HashMap::<DeclarationFeedbackEntryKey, FeedbackEntry>::new();
+
     for (index, record, locator, surface) in candidates {
         let latest_verdict = latest
             .get(&surface)
             .map_or("unreviewed", |(_, _, verdict)| *verdict);
-        // Historical verdicts still participate above, but excluded records need
-        // neither source IO nor semantic projection.
+
+        // Historical verdicts still participate above, but excluded records
+        // need neither source IO nor semantic projection.
         if !record_matches_since(record, index, since_filter, validated_cursor)
             || (!query.include_approved && latest_verdict == "approved")
         {
             continue;
         }
+
         let resolution = match resolver.resolve_declaration_context(record) {
             Ok(Some(declaration)) => DeclarationFeedbackResolution::Resolved(declaration),
             Ok(None) => DeclarationFeedbackResolution::Failed(
@@ -729,6 +771,7 @@ fn collect_declaration_feedback_entries(
             DeclarationFeedbackResolution::Resolved(declaration) => declaration.path.as_str(),
             DeclarationFeedbackResolution::Failed(_) => locator.path.as_str(),
         };
+
         if !path_matches_feedback_selections(
             display_path,
             query.explicit_selection.as_ref(),
@@ -773,6 +816,7 @@ fn collect_declaration_feedback_entries(
             }
         }
     }
+
     Ok(grouped.into_values().collect())
 }
 
@@ -824,6 +868,7 @@ fn feedback_presentation_discriminator(
     ) else {
         return FeedbackPresentationDiscriminator::Unscoped;
     };
+
     if !presentation_is_scoped {
         return FeedbackPresentationDiscriminator::Unscoped;
     }
@@ -892,6 +937,7 @@ fn feedback_verdict_key(
                     let (start_line, end_line) = unresolved_block_line_range(record);
                     (hash.clone(), start_line, end_line)
                 });
+
             FeedbackVerdictKey::Block {
                 target_hash: hash.clone(),
                 change: record.reviewed_block_change(),
@@ -938,6 +984,7 @@ pub fn read_feedback_cursor_for_store(store: &FileStore) -> Result<Option<Feedba
             if !backend.db_path().exists() {
                 return Ok(None);
             }
+
             let guard = FeedbackCursorReadGuard::acquire_for_store(store)?;
             Ok(guard.cursor().cloned())
         }
@@ -1023,6 +1070,7 @@ impl FeedbackCursorUpdateGuard {
         lock_file.lock_exclusive()?;
         let storage = FeedbackCursorStorage::for_store(store);
         let cursor = storage.read_unlocked()?;
+
         Ok(Self {
             storage,
             lock_file,
@@ -1035,6 +1083,7 @@ impl FeedbackCursorUpdateGuard {
         lock_file.lock_exclusive()?;
         let storage = FeedbackCursorStorage::JsonFile(path.to_path_buf());
         let cursor = storage.read_unlocked()?;
+
         Ok(Self {
             storage,
             lock_file,
@@ -1046,10 +1095,13 @@ impl FeedbackCursorUpdateGuard {
         if !path.exists() {
             return Ok(None);
         }
+
         let guard = Self::acquire(path)?;
+
         if guard.cursor.is_none() {
             return Ok(None);
         }
+
         Ok(Some(guard))
     }
 
@@ -1065,6 +1117,7 @@ impl FeedbackCursorUpdateGuard {
         let Some(current) = self.cursor.as_ref() else {
             return Ok(None);
         };
+
         Ok(Some(reconcile_feedback_cursor_after_removal(
             current,
             before_records,
@@ -1152,6 +1205,7 @@ pub(crate) fn advance_feedback_cursor(
                 "Cannot advance feedback cursor: exported record ID {exported_id:?} is absent from the transaction snapshot"
             )
         })?;
+
         if *index < checkpoint_len && !pending_record_ids.contains(exported_id) {
             return Err(anyhow!(
                 "Cannot advance feedback cursor: exported record ID {exported_id:?} was already delivered"
@@ -1200,6 +1254,7 @@ pub(crate) fn reconcile_feedback_cursor_after_removal(
     })?;
     let mut hasher = Sha256::new();
     hasher.update(FEEDBACK_CURSOR_DIGEST_DOMAIN);
+
     for record in &surviving_prefix {
         let length = u64::try_from(record.id.len()).map_err(|_error| {
             anyhow!(
@@ -1210,6 +1265,7 @@ pub(crate) fn reconcile_feedback_cursor_after_removal(
         hasher.update(length.to_be_bytes());
         hasher.update(record.id.as_bytes());
     }
+
     let checkpoint = FeedbackCursorCheckpoint {
         record_count,
         last_record_id: surviving_prefix.last().map(|record| record.id.clone()),
@@ -1226,6 +1282,7 @@ pub(crate) fn reconcile_feedback_cursor_after_removal(
 fn open_feedback_cursor_lock(path: &Path) -> Result<File> {
     let parent = feedback_cursor_parent(path);
     fs::create_dir_all(parent)?;
+
     Ok(OpenOptions::new()
         .read(true)
         .write(true)
@@ -1247,12 +1304,14 @@ fn read_feedback_cursor_unlocked(path: &Path) -> Result<Option<FeedbackCursor>> 
         Err(error) => return Err(error.into()),
     };
     let trimmed = content.trim();
+
     if trimmed.is_empty() {
         return Err(anyhow!(
             "Invalid feedback cursor at {}: cursor file is empty",
             path.display()
         ));
     }
+
     let cursor = serde_json::from_str::<FeedbackCursor>(trimmed).map_err(|error| {
         anyhow!(
             "Invalid feedback cursor at {}: expected feedback cursor schema v{FEEDBACK_CURSOR_SCHEMA_VERSION} ({error})",
@@ -1271,6 +1330,7 @@ pub(crate) fn validate_feedback_cursor_shape(cursor: &FeedbackCursor) -> Result<
             FEEDBACK_CURSOR_SCHEMA_VERSION
         ));
     }
+
     match (
         cursor.checkpoint.record_count,
         cursor.checkpoint.last_record_id.as_ref(),
@@ -1287,6 +1347,7 @@ pub(crate) fn validate_feedback_cursor_shape(cursor: &FeedbackCursor) -> Result<
         }
         _ => {}
     }
+
     if cursor
         .pending_record_ids
         .windows(2)
@@ -1296,6 +1357,7 @@ pub(crate) fn validate_feedback_cursor_shape(cursor: &FeedbackCursor) -> Result<
             "Invalid feedback cursor: pending record IDs must be sorted and unique"
         ));
     }
+
     Ok(())
 }
 
@@ -1311,6 +1373,7 @@ fn validate_feedback_cursor(
             cursor.checkpoint.record_count
         )
     })?;
+
     if checkpoint_len > records.len() {
         return Err(anyhow!(
             "Invalid feedback cursor checkpoint: record count {} exceeds the current database length {}",
@@ -1318,14 +1381,18 @@ fn validate_feedback_cursor(
             records.len()
         ));
     }
+
     let prefix = &records[..checkpoint_len];
     let expected_last_record_id = prefix.last().map(|record| record.id.as_str());
+
     if cursor.checkpoint.last_record_id.as_deref() != expected_last_record_id {
         return Err(anyhow!(
             "Invalid feedback cursor checkpoint: tail record ID does not match the database prefix"
         ));
     }
+
     let expected_digest = feedback_cursor_prefix_digest(prefix)?;
+
     if cursor.checkpoint.record_ids_sha256 != expected_digest {
         return Err(anyhow!(
             "Invalid feedback cursor checkpoint: record ID digest does not match the database prefix"
@@ -1337,18 +1404,21 @@ fn validate_feedback_cursor(
         .map(|record| record.id.as_str())
         .collect::<HashSet<_>>();
     let mut pending_record_ids = HashSet::with_capacity(cursor.pending_record_ids.len());
+
     for pending_id in &cursor.pending_record_ids {
         if !prefix_ids.contains(pending_id.as_str()) {
             return Err(anyhow!(
                 "Invalid feedback cursor: pending record ID {pending_id:?} is outside the checkpoint prefix"
             ));
         }
+
         if !pending_record_ids.insert(pending_id.clone()) {
             return Err(anyhow!(
                 "Invalid feedback cursor: duplicate pending record ID {pending_id:?}"
             ));
         }
     }
+
     Ok(ValidatedFeedbackCursor {
         checkpoint_len,
         pending_record_ids,
@@ -1357,6 +1427,7 @@ fn validate_feedback_cursor(
 
 fn logical_record_indices(records: &[Record]) -> Result<HashMap<&str, usize>> {
     let mut record_indices = HashMap::with_capacity(records.len());
+
     for (index, record) in records.iter().enumerate() {
         if record_indices.insert(record.id.as_str(), index).is_some() {
             return Err(anyhow!(
@@ -1365,6 +1436,7 @@ fn logical_record_indices(records: &[Record]) -> Result<HashMap<&str, usize>> {
             ));
         }
     }
+
     Ok(record_indices)
 }
 
@@ -1375,6 +1447,7 @@ fn feedback_cursor_checkpoint(records: &[Record]) -> Result<FeedbackCursorCheckp
             records.len()
         )
     })?;
+
     Ok(FeedbackCursorCheckpoint {
         record_count,
         last_record_id: records.last().map(|record| record.id.clone()),
@@ -1385,6 +1458,7 @@ fn feedback_cursor_checkpoint(records: &[Record]) -> Result<FeedbackCursorCheckp
 fn feedback_cursor_prefix_digest(records: &[Record]) -> Result<String> {
     let mut hasher = Sha256::new();
     hasher.update(FEEDBACK_CURSOR_DIGEST_DOMAIN);
+
     for record in records {
         let length = u64::try_from(record.id.len()).map_err(|_error| {
             anyhow!(
@@ -1395,6 +1469,7 @@ fn feedback_cursor_prefix_digest(records: &[Record]) -> Result<String> {
         hasher.update(length.to_be_bytes());
         hasher.update(record.id.as_bytes());
     }
+
     Ok(hex_digest(hasher.finalize()))
 }
 
@@ -1426,9 +1501,11 @@ where
         File::open(parent)?.sync_all()?;
         Ok(())
     })();
+
     if result.is_err() && !renamed {
         let _ = fs::remove_file(&temporary_path);
     }
+
     result
 }
 
@@ -1438,8 +1515,10 @@ fn create_feedback_cursor_temporary_file(path: &Path) -> Result<(PathBuf, File)>
         .file_name()
         .unwrap_or_else(|| OsStr::new(FEEDBACK_CURSOR_FILE))
         .to_string_lossy();
+
     for _ in 0..16 {
         let temporary_path = parent.join(format!(".{cursor_name}.{}.tmp", Uuid::new_v4()));
+
         match OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -1450,6 +1529,7 @@ fn create_feedback_cursor_temporary_file(path: &Path) -> Result<(PathBuf, File)>
             Err(error) => return Err(error.into()),
         }
     }
+
     Err(anyhow!(
         "Could not create a unique temporary feedback cursor beside {}",
         path.display()
@@ -1465,6 +1545,7 @@ pub fn resolve_allowed_revisions(
 
     let repo = vcs::repo_from_workdir()?;
     let mut allowed = HashSet::new();
+
     for target in diff_targets {
         match target {
             ReviewDiffTarget::Revision(revision) => {
@@ -1479,6 +1560,7 @@ pub fn resolve_allowed_revisions(
             }
         }
     }
+
     Ok(Some(allowed))
 }
 
@@ -1486,6 +1568,7 @@ fn latest_verdicts_by_verdict_key(
     records: &[ResolvedFeedbackRecord<'_>],
 ) -> HashMap<FeedbackVerdictKey, &'static str> {
     let mut latest = HashMap::<FeedbackVerdictKey, (i64, usize, &'static str)>::new();
+
     for resolved in records {
         let record = resolved.record;
         let should_replace =
@@ -1495,6 +1578,7 @@ fn latest_verdicts_by_verdict_key(
                     record.timestamp > *timestamp
                         || (record.timestamp == *timestamp && resolved.index > *existing_index)
                 });
+
         if should_replace {
             latest.insert(
                 resolved.verdict_key.clone(),
@@ -1502,6 +1586,7 @@ fn latest_verdicts_by_verdict_key(
             );
         }
     }
+
     latest
         .into_iter()
         .map(|(target, (_, _, verdict))| (target, verdict))
@@ -1514,6 +1599,7 @@ fn resolve_revision_id(repo: &gix::Repository, revision: &str) -> Result<String>
         .object()?
         .peel_to_commit()
         .map_err(|error| anyhow!("revision must resolve to a commit: {error}"))?;
+
     Ok(commit.id().detach().to_string())
 }
 
@@ -1536,19 +1622,22 @@ fn revisions_reachable_from_tip_with_hidden(
 
     let mut revisions = HashSet::new();
     let walk = repo.rev_walk([tip_id]).with_hidden(hidden_ids).all()?;
+
     for info in walk {
         revisions.insert(info?.id.to_string());
     }
+
     Ok(revisions)
 }
 
-/// Matches the revision of the reviewed comparison. A deletion's reviewed content belongs to
-/// the comparison base, which a target's revision set excludes, so it matches by the head that
-/// deleted it instead.
+/// Matches the revision of the reviewed comparison. A deletion's reviewed
+/// content belongs to the comparison base, which a target's revision set
+/// excludes, so it matches by the head that deleted it instead.
 fn record_matches_allowed_revisions(record: &Record, allowed: Option<&HashSet<String>>) -> bool {
     let Some(allowed) = allowed else {
         return true;
     };
+
     match (
         &record.declaration_deletion,
         &record.block_deletion,
@@ -1581,6 +1670,7 @@ fn discover_or_reuse_repo<'a>(
                 Some(root) => gix::discover(root)?,
                 None => vcs::repo_from_workdir()?,
             };
+
             Ok(cached_repo.insert(repo))
         }
     }
@@ -1627,6 +1717,7 @@ fn resolve_feedback_context(
                 strict,
             )?,
         };
+
         if let Some((file_path, block)) = resolve_record_in_files(record, &cache.files) {
             return Ok(ResolvedFeedbackContext {
                 file_path: Some(file_path),
@@ -1646,6 +1737,7 @@ fn scoped_feedback_block_for_record(record: &Record, block: &Block) -> Option<Fe
     let context = record.comment_context.as_ref()?;
     let start_line = usize::try_from(scope.start_line).unwrap_or(usize::MAX);
     let end_line = usize::try_from(scope.end_line).unwrap_or(usize::MAX);
+
     if start_line >= end_line {
         return None;
     }
@@ -1683,6 +1775,7 @@ fn scoped_unresolved_feedback_block_for_record(record: &Record) -> Option<Feedba
     let hash = feedback_target_hash(record)?.clone();
     let start_line = usize::try_from(scope.start_line).unwrap_or(usize::MAX);
     let end_line = usize::try_from(scope.end_line).unwrap_or(usize::MAX);
+
     if start_line >= end_line {
         return None;
     }
@@ -1761,6 +1854,7 @@ fn load_snapshot_files_for_paths_strict(
         .files),
         FeedbackSnapshot::Revision(revision) => {
             let repo = discover_or_reuse_repo(cached_repo, repo_root)?;
+
             Ok(vcs::file_states_for_paths_in_revision(
                 repo,
                 revision,
@@ -1826,6 +1920,7 @@ fn snapshot_file_cache_for_path<'a>(
     strict: bool,
 ) -> Result<&'a SnapshotFileCache> {
     let cache = snapshot_files.entry(snapshot.clone()).or_default();
+
     if cache.complete || cache.attempted_paths.contains(path) {
         return Ok(cache);
     }
@@ -1871,6 +1966,7 @@ fn complete_snapshot_file_cache<'a>(
     let already_complete = snapshot_files
         .get(snapshot)
         .is_some_and(|cache| cache.complete);
+
     if !already_complete {
         let mut files = if strict {
             load_snapshot_files_strict(
@@ -1932,6 +2028,7 @@ fn resolve_record_in_files(record: &Record, files: &[FileState]) -> Option<(Stri
     };
     let resolve =
         |file: &FileState| block_in_file(file).map(|block| (file.path.as_str().to_string(), block));
+
     match record.path_hint.as_ref() {
         Some(path_hint) => files
             .binary_search_by(|file| file.path.cmp(path_hint))
@@ -1947,6 +2044,7 @@ fn best_block_for_hash<'a>(
     line_hint: Option<u32>,
 ) -> Option<&'a Block> {
     let line_hint = line_hint.map(|line| line as usize);
+
     line_hint
         .and_then(|line| {
             file.blocks.iter().find(|block| {
@@ -1958,6 +2056,7 @@ fn best_block_for_hash<'a>(
 
 fn best_block_for_file(file: &FileState, line_hint: Option<u32>) -> Option<&Block> {
     let line_hint = line_hint.map(|line| line as usize);
+
     line_hint
         .and_then(|line| {
             file.blocks
@@ -1993,6 +2092,7 @@ fn path_matches_feedback_selections(
 
 fn unresolved_unscoped_feedback_block_for_record(record: &Record) -> Option<FeedbackBlockView> {
     let (start_line, end_line) = unresolved_block_line_range(record);
+
     Some(FeedbackBlockView {
         hash: feedback_target_hash(record)?.clone(),
         content: "[unresolved historical context]".to_string(),
@@ -2010,6 +2110,7 @@ fn unresolved_block_line_range(record: &Record) -> (usize, usize) {
         .line_hint
         .and_then(|line| usize::try_from(line).ok())
         .unwrap_or(0);
+
     (start_line, start_line.saturating_add(1))
 }
 
@@ -2079,12 +2180,14 @@ mod tests {
                 .get(&record.id)
                 .cloned()
                 .ok_or_else(|| anyhow!("missing fake context for {}", record.id))?;
+
             if let Some(block) = context.block.as_ref() {
                 context.block = Some(resolved_feedback_block_for_record(
                     record,
                     block.unscoped.clone(),
                 ));
             }
+
             Ok(context)
         }
     }
@@ -3018,6 +3121,7 @@ mod tests {
         let reader_new = new;
         let reader = thread::spawn(move || {
             reader_start.wait();
+
             while !reader_done.load(Ordering::Acquire) {
                 let observed = read_feedback_cursor(&reader_path).unwrap_or_else(|error| {
                     panic!("reader must see complete cursor state: {error}")
@@ -3081,12 +3185,14 @@ mod tests {
                     .as_ref()
                     .unwrap_or_else(|| panic!("cursor fixture record needs a path"))
                     .to_string();
+
                 (
                     record.id.clone(),
                     resolved_context(&path, "pub fn feedback() {}\n"),
                 )
             })
             .collect();
+
         FakeResolver { contexts }
     }
 
@@ -3118,10 +3224,12 @@ mod tests {
 
     fn write_rust_file(root: &Path, path: &str, content: &str) {
         let full_path = root.join(path);
+
         if let Some(parent) = full_path.parent() {
             fs::create_dir_all(parent)
                 .unwrap_or_else(|error| panic!("failed to create test parent: {error}"));
         }
+
         fs::write(&full_path, content)
             .unwrap_or_else(|error| panic!("failed to write test file: {error}"));
     }
@@ -3136,6 +3244,7 @@ mod tests {
             .iter()
             .find(|file| file.path == repo_path)
             .unwrap_or_else(|| panic!("test scan should include {path}"));
+
         file.blocks
             .first()
             .unwrap_or_else(|| panic!("test scan should find a block in {path}"))

@@ -274,6 +274,7 @@ fn unicode_component_spans_are_valid_utf8_boundaries() -> Result<()> {
         SOURCE.get(declaration.source_span.clone()),
         Some("/// Résumé 🦀\npub fn café(名前: &str) -> String {\n    format!(\"Olá, {名前}\")\n}")
     );
+
     for component in &declaration.components {
         assert_eq!(
             SOURCE.get(component.source_range.clone()),
@@ -410,6 +411,7 @@ fn assert_explicit_capability(capability: &Capability, language: Language, facet
 fn every_language_reports_explicit_capability_for_every_declaration_facet() -> Result<()> {
     for language in all_languages() {
         let facts = project(representative_path(language), language, "")?;
+
         for (facet, capability) in [
             ("inventory", &facts.capabilities.inventory),
             (
@@ -431,6 +433,7 @@ fn every_language_reports_explicit_capability_for_every_declaration_facet() -> R
         ] {
             assert_explicit_capability(capability, language, facet);
         }
+
         assert!(
             facts
                 .diagnostics

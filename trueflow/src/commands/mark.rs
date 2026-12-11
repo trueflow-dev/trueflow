@@ -94,6 +94,7 @@ pub fn build_structured_record(request: StructuredMarkRequest) -> Result<Record>
 
 pub(crate) fn structured_identity_from_workdir() -> Identity {
     let config = runtime_config_from_git_config(vcs::git_config_from_workdir().ok());
+
     Identity::Email {
         email: config.email,
     }
@@ -118,6 +119,7 @@ fn append_structured_record_with_signing_mode(
     record.validate()?;
     let runtime_config = runtime_config_from_git_config(vcs::git_config_from_workdir().ok());
     let mut record = record.clone();
+
     if let Some(signing_key) = runtime_config.signing_key.as_deref() {
         let gpg = GpgClient::new();
         let payload = record.signing_payload()?;
@@ -136,6 +138,7 @@ fn append_structured_record_with_signing_mode(
             public_key,
         }]);
     }
+
     context.open_store()?.append(&record)
 }
 
@@ -157,6 +160,7 @@ fn runtime_config_from_git_config(config: Option<vcs::GitConfig>) -> RuntimeConf
         Some(config) => {
             let terminal_suspend_requirement =
                 suspend_policy_for_signing_key(config.signing_key.as_deref());
+
             RuntimeConfig {
                 email: config.email,
                 signing_key: config.signing_key,
@@ -224,6 +228,7 @@ fn run_batch_with_signing_mode(
     for params in &batch {
         validate_mark_params(params)?;
     }
+
     let store = context.open_store()?;
 
     let repo_snapshot = vcs::snapshot_from_workdir();
@@ -246,6 +251,7 @@ fn run_batch_with_signing_mode(
         .and_then(|prefix| RepoPath::new(prefix).ok());
     let mut inferred_tree: Option<tree::Tree> = None;
     let mut records = Vec::with_capacity(batch.len());
+
     for params in batch {
         records.push(build_mark_record(
             params,
@@ -266,6 +272,7 @@ fn run_batch_with_signing_mode(
                 gpg.export_public_key(signing_key),
                 signing_mode,
             )?;
+
             for record in &mut records {
                 let payload = record.signing_payload()?;
                 let signature = with_noninteractive_signing_context(
@@ -279,12 +286,14 @@ fn run_batch_with_signing_mode(
                     public_key: public_key.clone(),
                 }]);
             }
+
             " (Signed)"
         }
         TerminalSuspendRequirement::NotRequired => "",
     };
 
     store.append_batch(&records)?;
+
     for record in &records {
         info!(
             "Recorded verdict '{}' for {} by {email}{signed_msg}",
@@ -292,6 +301,7 @@ fn run_batch_with_signing_mode(
             record.target.lookup_key()
         );
     }
+
     Ok(())
 }
 
@@ -310,6 +320,7 @@ fn validate_mark_params(params: &MarkParams) -> Result<()> {
     {
         anyhow::bail!("comment scope end must be greater than start");
     }
+
     Ok(())
 }
 
@@ -353,7 +364,8 @@ fn build_mark_record(
         Some(prefix) => raw_path.resolve_from_prefix(prefix),
         None => raw_path.clone(),
     });
-    // A deletion's content is gone from the worktree, so only a block target can name it.
+    // A deletion's content is gone from the worktree, so only a block target
+    // can name it.
     let target_kind = match (target_kind, &deletion) {
         (Some(kind), _) => kind,
         (None, Some(_)) => ReviewTargetKind::Block,
@@ -367,6 +379,7 @@ fn build_mark_record(
                     inferred_tree.insert(tree::build_tree_from_files(&scan_result.files))
                 }
             };
+
             infer_target_kind_with_tree(tree, &fingerprint, path_hint.as_ref(), line)?
         }
     };
@@ -383,6 +396,7 @@ fn build_mark_record(
                     target.lookup_key(),
                 )
                 .into();
+
             (repo_ref.clone(), block_state)
         }
     };
@@ -441,9 +455,11 @@ fn infer_target_kind_from_tree_location(
             {
                 continue;
             }
+
             let Some(block) = node.block.as_ref() else {
                 continue;
             };
+
             if u32::try_from(block.start_line).ok() == Some(line_hint) {
                 return Ok(Some(ReviewTargetKind::Block));
             }
@@ -454,6 +470,7 @@ fn infer_target_kind_from_tree_location(
         if node.path != *path_hint || node.hash.as_str() != fingerprint {
             continue;
         }
+
         let kind = match node.kind {
             TreeNodeKind::Root | TreeNodeKind::Directory => ReviewTargetKind::Tree,
             TreeNodeKind::File => ReviewTargetKind::File,
@@ -481,6 +498,7 @@ fn infer_target_kind_from_tree(tree: &tree::Tree, fingerprint: &str) -> Option<R
         if node.hash.as_str() != fingerprint {
             continue;
         }
+
         let kind = match node.kind {
             TreeNodeKind::Root | TreeNodeKind::Directory => ReviewTargetKind::Tree,
             TreeNodeKind::File => ReviewTargetKind::File,

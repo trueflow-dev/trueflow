@@ -50,6 +50,7 @@ fn test_zig_fixture_detects_language_and_structural_blocks() -> Result<()> {
         kinds.contains(&"import") || kinds.contains(&"Imports"),
         "expected Zig import blocks: {kinds:?}"
     );
+
     for expected in [
         "const", "variable", "enum", "type", "struct", "function", "method",
     ] {
@@ -58,6 +59,7 @@ fn test_zig_fixture_detects_language_and_structural_blocks() -> Result<()> {
             "expected Zig {expected} block in fixture (kinds={kinds:?})"
         );
     }
+
     assert!(
         !kinds.contains(&"Paragraph"),
         "did not expect text fallback blocks (kinds={kinds:?})"
@@ -250,6 +252,7 @@ fn test_zig_top_level_comments_are_comment_blocks() {
             "missing Comment block for {comment:?}: {blocks:#?}"
         );
     }
+
     assert!(
         !blocks
             .iter()

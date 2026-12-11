@@ -5,6 +5,7 @@ use tracing::{info, warn};
 
 pub fn run(context: &TrueflowContext) -> Result<()> {
     let summary = review::collect_main_diff_summary_with_overrides(&context.store_overrides())?;
+
     for diagnostic in &summary.diagnostics {
         let line = format!("warning: {}", diagnostic.display_message());
         eprintln!("{line}");
@@ -21,11 +22,13 @@ pub fn run(context: &TrueflowContext) -> Result<()> {
         eprintln!("{line}");
         warn!("{line}");
     }
+
     bail!("CI Check Failed: Unreviewed code detected.");
 }
 
 fn unreviewed_report_lines(summary: &ReviewSummary) -> Vec<String> {
     let unreviewed_block_count: usize = summary.files.iter().map(|file| file.blocks.len()).sum();
+
     std::iter::once(format!(
         "Found {} unreviewed block(s) across {} file(s) in main diff.",
         unreviewed_block_count,

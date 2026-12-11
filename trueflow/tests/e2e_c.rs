@@ -11,6 +11,7 @@ fn test_c_fixture_detects_c_and_preserves_cpp_mappings() -> Result<()> {
     let files = json_array(&output)?;
 
     let mut detected = std::collections::HashMap::new();
+
     for file in files {
         let path = file["path"]
             .as_str()

@@ -23,6 +23,7 @@ pub fn process_data(ctx: &Context, data: &[u8]) -> Vec<u8> {
         if chunk.iter().all(|byte| *byte == 0) {
             continue;
         }
+
         output.extend_from_slice(chunk);
     }
 

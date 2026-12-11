@@ -7,13 +7,17 @@ use trueflow_test_support::ReviewBenchRepo;
 
 fn deeply_nested_rust_function(depth: usize) -> String {
     let mut content = String::from("pub fn nested(mut value: i32) -> i32 {\n");
+
     for level in 1..=depth {
         content.push_str(&format!("if value >= {level} {{\n"));
     }
+
     content.push_str("value += 1;\n");
+
     for _ in 0..depth {
         content.push_str("}\n");
     }
+
     content.push_str("value\n}\n");
     content
 }
@@ -49,6 +53,7 @@ fn bench_full_review(c: &mut Criterion) {
                     });
                 repo.full_review_summary()
                     .unwrap_or_else(|error| panic!("failed to warm benchmark fixture: {error}"));
+
                 repo
             },
             |repo| {

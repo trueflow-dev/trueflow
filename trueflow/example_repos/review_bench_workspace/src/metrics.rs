@@ -10,6 +10,7 @@ impl ReviewMetrics {
         if self.blocks_seen == 0 {
             return 1.0;
         }
+
         self.reviewed_blocks as f64 / self.blocks_seen as f64
     }
 

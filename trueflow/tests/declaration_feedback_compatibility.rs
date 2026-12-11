@@ -109,6 +109,7 @@ impl MixedFixture {
             )?,
             declaration,
         };
+
         collect_feedback_entries(
             &self.records,
             &FeedbackSinceFilter::All,
@@ -137,6 +138,7 @@ fn projected_declaration() -> Result<(SourceSnapshot, DeclarationNode)> {
         .find(|declaration| declaration.name == "convert")
         .context("fixture must project convert")?
         .clone();
+
     Ok((snapshot, declaration))
 }
 
@@ -207,6 +209,7 @@ fn assert_declaration_failure_json_entry(entry: &Value) -> Result<()> {
         !error.trim().is_empty(),
         "declaration resolution_error must explain the declaration-specific failure"
     );
+
     Ok(())
 }
 
@@ -236,6 +239,7 @@ fn assert_mixed_failure_output(
             && xml.contains(DECLARATION_NOTE),
         "XML must contain an explicit declaration-specific failure entry: {xml}"
     );
+
     Ok(())
 }
 
@@ -269,6 +273,7 @@ fn valid_mixed_declaration_and_block_feedback_survive_json_and_xml_export() -> T
             && xml.contains(DECLARATION_NOTE),
         "XML must retain the resolved declaration feedback: {xml}"
     );
+
     Ok(())
 }
 

@@ -27,6 +27,7 @@ pub fn run(context: &TrueflowContext, selection: VerifySelection<'_>) -> Result<
     let records = store.read_history()?;
 
     let filtered = filter_records(records, selection);
+
     if let VerifySelection::Id(id) = selection
         && filtered.is_empty()
     {
@@ -125,6 +126,7 @@ mod tests {
     use crate::store::{
         BlockState, CommitId, Identity, RepoRef, ReviewCheck, ReviewTargetRef, VcsSystem, Verdict,
     };
+
     fn record(id: &str) -> Record {
         Record {
             id: id.to_string(),

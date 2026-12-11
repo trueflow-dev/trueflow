@@ -24,6 +24,7 @@ pub struct IndexSummary {
 impl IndexPlan {
     pub fn from_config(config: &AppConfig) -> Self {
         let mut roots = vec!["src".to_string(), "docs".to_string(), "scripts".to_string()];
+
         if config.include_generated {
             roots.push("generated".to_string());
         }

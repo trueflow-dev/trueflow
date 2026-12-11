@@ -44,12 +44,14 @@ impl JsonlStoreBackend {
                 modified_unix_ms: 0,
             };
         };
+
         let modified_unix_ms = metadata
             .modified()
             .ok()
             .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
             .and_then(|duration| u64::try_from(duration.as_millis()).ok())
             .unwrap_or_default();
+
         StoreFingerprint::Jsonl {
             size_bytes: metadata.len(),
             modified_unix_ms,
@@ -78,12 +80,15 @@ impl JsonlStoreBackend {
         if records.is_empty() {
             return Ok(());
         }
+
         for record in records {
             record.validate()?;
         }
+
         if let Some(parent) = self.db_path.parent() {
             fs::create_dir_all(parent)?;
         }
+
         let mut file = OpenOptions::new()
             .create(true)
             .read(true)
@@ -92,20 +97,24 @@ impl JsonlStoreBackend {
         file.lock_exclusive()?;
 
         let file_len = file.metadata()?.len();
+
         if file_len > 0 {
             file.seek(SeekFrom::End(-1))?;
             let mut last_byte = [0];
             file.read_exact(&mut last_byte)?;
+
             if last_byte[0] != b'\n' {
                 file.write_all(b"\n")?;
             }
         }
 
         let mut writer = BufWriter::new(file);
+
         for record in records {
             serde_json::to_writer(&mut writer, record)?;
             writer.write_all(b"\n")?;
         }
+
         writer.flush()?;
         Ok(())
     }
@@ -122,14 +131,17 @@ impl JsonlStoreBackend {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 let (replacement, out) = transform(Vec::new())?;
+
                 if let Some(records) = replacement
                     && !records.is_empty()
                 {
                     if let Some(parent) = self.db_path.parent() {
                         fs::create_dir_all(parent)?;
                     }
+
                     self.append_batch(&records)?;
                 }
+
                 return Ok(out);
             }
             Err(error) => return Err(error.into()),
@@ -140,18 +152,22 @@ impl JsonlStoreBackend {
         file.read_to_string(&mut content)?;
         let current_records = parse_records_jsonl(&content)?;
         let (replacement, out) = transform(current_records)?;
+
         if let Some(records) = replacement {
             let mut serialized = Vec::new();
+
             for record in &records {
                 record.validate()?;
                 serde_json::to_writer(&mut serialized, record)?;
                 serialized.push(b'\n');
             }
+
             file.seek(SeekFrom::Start(0))?;
             file.set_len(0)?;
             file.write_all(&serialized)?;
             file.flush()?;
         }
+
         Ok(out)
     }
 }

@@ -30,6 +30,7 @@ fn parser_language(_content: &str) -> TsLanguage {
 
 fn split_top_level(root: Node<'_>, content: &SourceText<'_>, lang: Language) -> Result<Vec<Block>> {
     let values = root_yaml_values(root);
+
     if values.is_empty() {
         return Ok(vec![create_file_block(
             content,
@@ -60,6 +61,7 @@ fn split_yaml_value_at_file_scope(
     lang: Language,
 ) -> Result<Vec<Block>> {
     let semantic = semantic_yaml_node(value);
+
     Ok(match semantic.kind() {
         "block_mapping" | "flow_mapping" => split_mapping_children(
             value.start_byte(),
@@ -94,6 +96,7 @@ fn split_mapping_children(
     lang: Language,
 ) -> Result<Vec<Block>> {
     let pairs = mapping_pairs(mapping);
+
     if pairs.is_empty() {
         return Ok(vec![create_file_block(
             &content[range_start..range_end],
@@ -107,6 +110,7 @@ fn split_mapping_children(
 
     let mut blocks = Vec::new();
     let mut last_end = range_start;
+
     for pair in pairs {
         push_non_empty_gap(&mut blocks, content, last_end, pair.start_byte(), lang)?;
         blocks.push(create_file_block(
@@ -132,6 +136,7 @@ fn split_sequence_children(
     lang: Language,
 ) -> Result<Vec<Block>> {
     let items = sequence_items(sequence);
+
     if items.is_empty() {
         return Ok(vec![create_file_block(
             &content[range_start..range_end],
@@ -145,6 +150,7 @@ fn split_sequence_children(
 
     let mut blocks = Vec::new();
     let mut last_end = range_start;
+
     for item in items {
         let start = item.start_byte();
         let end = item.end_byte();
@@ -167,12 +173,14 @@ fn split_sequence_children(
 fn root_yaml_values(root: Node<'_>) -> Vec<Node<'_>> {
     let mut values = Vec::new();
     let mut root_cursor = root.walk();
+
     for child in root.named_children(&mut root_cursor) {
         if child.kind() != "document" {
             continue;
         }
 
         let mut doc_cursor = child.walk();
+
         for doc_child in child.named_children(&mut doc_cursor) {
             if matches!(
                 doc_child.kind(),
@@ -180,28 +188,34 @@ fn root_yaml_values(root: Node<'_>) -> Vec<Node<'_>> {
             ) {
                 continue;
             }
+
             values.push(doc_child);
         }
     }
+
     values
 }
 
 fn semantic_yaml_node(mut node: Node<'_>) -> Node<'_> {
     while matches!(node.kind(), "block_node" | "flow_node") {
         let mut cursor = node.walk();
+
         let Some(child) = node
             .named_children(&mut cursor)
             .find(|child| !matches!(child.kind(), "anchor" | "tag"))
         else {
             return node;
         };
+
         node = child;
     }
+
     node
 }
 
 fn mapping_pairs(node: Node<'_>) -> Vec<Node<'_>> {
     let mut cursor = node.walk();
+
     match node.kind() {
         "block_mapping" => node
             .named_children(&mut cursor)
@@ -217,6 +231,7 @@ fn mapping_pairs(node: Node<'_>) -> Vec<Node<'_>> {
 
 fn sequence_items(node: Node<'_>) -> Vec<Node<'_>> {
     let mut cursor = node.walk();
+
     match node.kind() {
         "block_sequence" => node
             .named_children(&mut cursor)
@@ -251,6 +266,7 @@ fn classify_sequence_item(item: Node<'_>) -> BlockKind {
 
 fn classify_yaml_value_node(node: Node<'_>) -> BlockKind {
     let semantic = semantic_yaml_node(node);
+
     match semantic.kind() {
         "block_mapping" | "flow_mapping" if mapping_pairs(semantic).len() > 1 => BlockKind::Section,
         "block_sequence" | "flow_sequence" if sequence_items(semantic).len() > 1 => BlockKind::List,
@@ -278,6 +294,7 @@ fn identity_review_unit(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
 fn split_composite_children(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
     let tree = parse_tree(&block.content)?;
     let root = tree.root_node();
+
     let Some(root_value) = root_yaml_values(root).into_iter().next() else {
         return Ok(vec![create_sub_block(
             block,
@@ -286,6 +303,7 @@ fn split_composite_children(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
             BlockKind::Content,
         )?]);
     };
+
     let Some(composite) = composite_node_from_block(root_value) else {
         return Ok(vec![create_sub_block(
             block,
@@ -354,13 +372,17 @@ fn split_composite_children(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
 
 fn composite_node_from_block(root_value: Node<'_>) -> Option<Node<'_>> {
     let semantic = semantic_yaml_node(root_value);
+
     match semantic.kind() {
         "block_mapping" | "flow_mapping" => {
             let pairs = mapping_pairs(semantic);
+
             if pairs.len() == 1 {
                 let pair = pairs[0];
+
                 if let Some(value) = pair.child_by_field_name("value") {
                     let value = semantic_yaml_node(value);
+
                     if matches!(
                         classify_yaml_value_node(value),
                         BlockKind::Section | BlockKind::List
@@ -369,10 +391,12 @@ fn composite_node_from_block(root_value: Node<'_>) -> Option<Node<'_>> {
                     }
                 }
             }
+
             Some(semantic)
         }
         "block_sequence" | "flow_sequence" => {
             let items = sequence_items(semantic);
+
             if items.len() == 1
                 && let Some(value) = sequence_item_value(items[0]).map(semantic_yaml_node)
                 && matches!(
@@ -382,6 +406,7 @@ fn composite_node_from_block(root_value: Node<'_>) -> Option<Node<'_>> {
             {
                 return Some(value);
             }
+
             Some(semantic)
         }
         _ => None,
@@ -400,6 +425,7 @@ fn push_non_empty_gap(
     }
 
     let chunk = &content[start..end];
+
     if chunk.is_empty() || chunk.trim().is_empty() {
         return Ok(());
     }
@@ -412,6 +438,7 @@ fn push_non_empty_gap(
         end,
         lang,
     )?);
+
     Ok(())
 }
 
@@ -427,6 +454,7 @@ fn push_container_interstitial(
     }
 
     let chunk = &parent.content[start..end];
+
     if chunk.is_empty() {
         return Ok(());
     }
@@ -442,6 +470,7 @@ fn push_container_interstitial(
 
 fn is_yaml_structural_noise(chunk: &str) -> bool {
     let trimmed = chunk.trim();
+
     !trimmed.is_empty()
         && trimmed
             .chars()

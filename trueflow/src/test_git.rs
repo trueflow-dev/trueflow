@@ -20,6 +20,7 @@ impl CurrentDirGuard {
             .unwrap_or_else(|error| panic!("failed to read current directory: {error}"));
         std::env::set_current_dir(path)
             .unwrap_or_else(|error| panic!("failed to enter test directory {path:?}: {error}"));
+
         Self {
             previous: current,
             _lock: lock,
@@ -65,6 +66,7 @@ pub(crate) fn shallow_clone(source: &Path) -> PathBuf {
         source,
         &["clone", "-q", "--depth", "1", &source_url, clone_arg],
     );
+
     clone
 }
 
@@ -96,6 +98,7 @@ pub(crate) fn run_git_stdout(path: &Path, args: &[&str]) -> String {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+
     String::from_utf8(output.stdout)
         .unwrap_or_else(|error| panic!("invalid UTF-8 from git {args:?}: {error}"))
 }

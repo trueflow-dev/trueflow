@@ -88,6 +88,7 @@ fn captured_declaration(
         [batch] => batch,
         other => bail!("expected one captured revision batch, got {}", other.len()),
     };
+
     declaration_from_batch(batch, "convert")
 }
 
@@ -120,6 +121,7 @@ fn declaration_from_batch(
         .find(|snapshot| &snapshot.id == snapshot_id)
         .context("captured batch must contain the declaration source snapshot")?
         .clone();
+
     Ok((snapshot, declaration))
 }
 
@@ -136,6 +138,7 @@ fn projected_snapshot(
         .find(|declaration| declaration.name == "convert")
         .context("fixture must project convert")?
         .clone();
+
     Ok((snapshot, declaration))
 }
 
@@ -158,6 +161,7 @@ fn selected_ranges(
             SourceComponentRole::Signature,
         ],
     };
+
     roles
         .iter()
         .map(|role| {
@@ -170,6 +174,7 @@ fn selected_ranges(
                 .source()
                 .get(component.source_range.clone())
                 .context("component range must be an exact source slice")?;
+
             Ok(DeclarationAnchorRange {
                 start_byte: component.source_range.start,
                 end_byte: component.source_range.end,
@@ -311,6 +316,7 @@ fn declaration_comment_json_and_xml_retain_exact_semantic_surface_without_body()
     assert!(xml.contains("target_kind=\"declaration\""));
     assert!(xml.contains(&format!("semantic_key=\"{}\"", declaration.key.as_str())));
     assert!(xml.contains("path=\"src/lib.rs\""));
+
     for range in expected_ranges
         .as_array()
         .context("expected serialized declaration ranges")?
@@ -327,6 +333,7 @@ fn declaration_comment_json_and_xml_retain_exact_semantic_surface_without_body()
             )
         );
     }
+
     assert!(xml.contains(&declaration.projection_text));
     assert!(xml.contains("relationship: used by crate::caller"));
     assert!(!xml.contains(BODY_SENTINEL));
@@ -399,6 +406,7 @@ fn declaration_resolution_requires_exact_snapshot_hash_path_and_valid_anchor() -
         resolve_declaration_feedback(&out_of_bounds, &[source]).is_err(),
         "an out-of-bounds persisted anchor must fail closed"
     );
+
     Ok(())
 }
 
@@ -436,6 +444,7 @@ fn declaration_resolution_does_not_fall_back_to_ambiguous_equal_projections() ->
         resolve_declaration_feedback(&record, &candidates)?.is_none(),
         "equal current projections must not replace the missing captured source identity"
     );
+
     Ok(())
 }
 
@@ -478,12 +487,14 @@ fn ordinary_feedback_export_retains_unresolved_declaration_while_review_index_sk
         },
         &mut resolver,
     )?;
+
     let [entry] = entries.as_slice() else {
         bail!(
             "expected one unresolved declaration feedback entry, got {}",
             entries.len()
         );
     };
+
     let resolution_error = match &entry.kind {
         FeedbackEntryKind::DeclarationResolutionFailed { reason } => reason,
         other => bail!("expected a declaration resolution failure, got {other:?}"),
@@ -499,12 +510,14 @@ fn ordinary_feedback_export_retains_unresolved_declaration_while_review_index_sk
     );
 
     let rendered = feedback_entries_to_json_values(&entries);
+
     let [rendered] = rendered.as_slice() else {
         bail!(
             "expected one rendered feedback entry, got {}",
             rendered.len()
         );
     };
+
     assert_eq!(rendered["target"]["kind"], "declaration");
     assert!(
         rendered["resolution_error"]
@@ -522,6 +535,7 @@ fn ordinary_feedback_export_retains_unresolved_declaration_while_review_index_sk
     assert!(!approved.contains_target(&ReviewTargetRef::Declaration {
         hash: declaration.projection_hash,
     }));
+
     Ok(())
 }
 
@@ -590,7 +604,8 @@ fn declaration_feedback_uses_newest_timestamp_when_older_comment_is_stored_last(
     newer_approval.note = None;
     newer_approval.validate()?;
 
-    // The file order intentionally opposes time order: the stale comment is physically last.
+    // The file order intentionally opposes time order: the stale comment is
+    // physically last.
     scenario.write_reviews(&[newer_approval, older_comment])?;
 
     let entries = scenario.feedback_json_in_process(&["--since", "all"])?;
@@ -599,6 +614,7 @@ fn declaration_feedback_uses_newest_timestamp_when_older_comment_is_stored_last(
         "the newer approval must suppress feedback for its exact declaration locator; \
          stale note {STALE_NOTE:?} was exported in {entries:#?}"
     );
+
     Ok(())
 }
 
@@ -620,8 +636,9 @@ fn declaration_feedback_later_approval_from_another_snapshot_suppresses_comment(
         STALE_NOTE,
     )?;
 
-    // A later session captures the same surface under another comparison, so its snapshot
-    // identity differs while path, semantic key, and projection stay the same.
+    // A later session captures the same surface under another comparison, so
+    // its snapshot identity differs while path, semantic key, and projection
+    // stay the same.
     let mut later_approval = comment.clone();
     later_approval.id = "later-approval".to_string();
     later_approval.timestamp = comment.timestamp + 1;
@@ -644,6 +661,7 @@ fn declaration_feedback_later_approval_from_another_snapshot_suppresses_comment(
         "a later approval of the same declaration surface must resolve its comment; \
          stale note {STALE_NOTE:?} was exported in {entries:#?}"
     );
+
     Ok(())
 }
 
@@ -662,7 +680,8 @@ impl DeclarationRecordAppender for RecordingAppender {
 
 const DELETION_NOTE: &str = "why was the old entry point removed?";
 
-/// Commits `old`, deletes it, and comments on the deletion through the declaration runtime.
+/// Commits `old`, deletes it, and comments on the deletion through the
+/// declaration runtime.
 fn deleted_declaration_comment(name: &str) -> Result<(FeedbackScenario, CommitId, Record)> {
     const BASE_SOURCE: &str = "pub fn kept() -> u8 {\n    0\n}\n\npub fn old() -> u8 {\n    1\n}\n";
     const HEAD_SOURCE: &str = "pub fn kept() -> u8 {\n    0\n}\n";
@@ -695,6 +714,7 @@ fn deleted_declaration_comment(name: &str) -> Result<(FeedbackScenario, CommitId
     )?;
     let [comment] = <[Record; 1]>::try_from(runtime.into_appender().records)
         .map_err(|records| anyhow::anyhow!("expected one comment, got {records:#?}"))?;
+
     Ok((scenario, deleting, comment))
 }
 
@@ -759,6 +779,7 @@ fn deletion_comment_is_resolved_only_by_a_deletion_approval() -> TestResult {
         entries.is_empty(),
         "approving the deletion must resolve its comment: {entries:#?}"
     );
+
     Ok(())
 }
 
@@ -838,6 +859,7 @@ fn uncommitted_declaration_feedback_resolves_against_captured_worktree_snapshot(
         !serde_json::to_string(entry)?.contains(BODY_SENTINEL),
         "declaration feedback must not export executable body text"
     );
+
     Ok(())
 }
 
@@ -845,6 +867,7 @@ fn pull_request_fixture(name: &str, versions: &[&str]) -> Result<PullRequestFixt
     let [base, feature_versions @ ..] = versions else {
         bail!("pull request fixture requires a base version")
     };
+
     let repo = TestRepo::new(name)?;
     repo.write(PATH, base)?;
     repo.commit_all("base")?;
@@ -853,11 +876,13 @@ fn pull_request_fixture(name: &str, versions: &[&str]) -> Result<PullRequestFixt
     repo.git(&["switch", "-c", "feature/declaration-feedback"])?;
 
     let mut revisions = Vec::new();
+
     for (index, contents) in feature_versions.iter().enumerate() {
         repo.write(PATH, contents)?;
         repo.commit_all(&format!("feature version {index}"))?;
         revisions.push(commit_id(&repo, "HEAD")?);
     }
+
     let head_sha = revisions
         .last()
         .cloned()
@@ -883,6 +908,7 @@ fn pull_request_fixture(name: &str, versions: &[&str]) -> Result<PullRequestFixt
             })
             .collect(),
     };
+
     Ok(PullRequestFixture {
         repo,
         metadata,
@@ -950,6 +976,7 @@ fn github_declaration_mapper_inlines_one_exact_added_or_context_anchor() -> Test
             "{name} was duplicated as general feedback"
         );
     }
+
     Ok(())
 }
 
@@ -1046,6 +1073,7 @@ fn github_declaration_mapper_uses_general_feedback_without_inventing_coordinates
         assert!(!plan.draft.body.contains("src/lib.rs:0"), "{case}");
         assert!(!plan.draft.body.contains("line 0"), "{case}");
     }
+
     Ok(())
 }
 
@@ -1097,6 +1125,7 @@ fn github_declaration_mapper_inlines_deleted_declaration_on_left_side() -> TestR
             .contains("deleted declaration left-side note"),
         "deleted declaration comment mapped inline must not be duplicated in review body"
     );
+
     Ok(())
 }
 
@@ -1128,6 +1157,7 @@ fn exact_resolution_rejects_same_snapshot_id_with_wrong_source_hash() -> TestRes
         .is_none(),
         "snapshot ID equality must not bypass the persisted content hash"
     );
+
     Ok(())
 }
 
@@ -1231,6 +1261,7 @@ fn repeated_committed_resolution_keeps_record_validation_and_revision_identity()
         resolver.resolve_declaration_context(&record)?,
         Some(original)
     );
+
     Ok(())
 }
 
@@ -1269,5 +1300,6 @@ fn repeated_worktree_resolution_observes_edits_and_recovers_from_mismatched_sour
         resolver.resolve_declaration_context(&record)?,
         Some(original)
     );
+
     Ok(())
 }

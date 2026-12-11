@@ -55,6 +55,7 @@ fn focus_resolves_grounded_plans_and_rejects_invented_or_stale_evidence() -> Res
         repo.run_err(&["focus", "--plan", "plan.json", "--json"])?
             .contains("stale")
     );
+
     Ok(())
 }
 
@@ -62,9 +63,11 @@ fn focus_resolves_grounded_plans_and_rejects_invented_or_stale_evidence() -> Res
 fn focus_enforces_requested_budget_before_opening_or_generating() -> Result<()> {
     let repo = repository("focus_duration")?;
     let mut source = String::from("pub fn inspect_me() {\n");
+
     for n in 0..160 {
         source.push_str(&format!("    consume({n});\n"));
     }
+
     source.push_str("}\n");
     repo.write("src/lib.rs", &source)?;
     let page = inventory(&repo)?;
@@ -91,6 +94,7 @@ fn focus_enforces_requested_budget_before_opening_or_generating() -> Result<()> 
         repo.run_err(&["focus", "--duration", "0m", "--json"])?
             .contains("duration")
     );
+
     Ok(())
 }
 
@@ -134,6 +138,7 @@ fn focus_loaded_plan_resumes_without_approving_unselected_content() -> Result<()
             .iter()
             .any(|c| c["target"] == page["candidates"][1]["target"])
     );
+
     Ok(())
 }
 
@@ -152,6 +157,7 @@ fn focus_plan_reopens_when_unplanned_paths_exceed_the_inventory_cap() -> Result<
     let repo = repository("focus_plan_scope")?;
     let page = inventory(&repo)?;
     repo.write("plan.json", &plan(&page["candidates"][0], 300).to_string())?;
+
     // More unreviewed leaf blocks outside the plan than one inventory may hold.
     for file in 0..5 {
         let source: String = (0..4001)
@@ -159,6 +165,7 @@ fn focus_plan_reopens_when_unplanned_paths_exceed_the_inventory_cap() -> Result<
             .collect();
         repo.write(&format!("generated/part{file}.rs"), &source)?;
     }
+
     assert!(
         repo.run_err(&["focus", "--candidates"])?
             .contains("narrow the path scope")
@@ -168,6 +175,7 @@ fn focus_plan_reopens_when_unplanned_paths_exceed_the_inventory_cap() -> Result<
         reopened["steps"][0]["target"],
         page["candidates"][0]["target"]
     );
+
     Ok(())
 }
 
@@ -223,12 +231,14 @@ fn focus_plan_survives_comments_and_unrelated_commits() -> Result<()> {
         repo.run_err(&["focus", "--plan", "plan.json", "--json"])?
             .contains("invented")
     );
+
     Ok(())
 }
 
 #[test]
 fn focus_reports_a_path_that_matches_nothing_instead_of_a_budget() -> Result<()> {
     let repo = repository("focus_missing_scope")?;
+
     for args in [
         &["focus", "--candidates", "--path", "srcc"][..],
         &["focus", "--duration", "60m", "--path", "srcc", "--json"][..],
@@ -237,19 +247,22 @@ fn focus_reports_a_path_that_matches_nothing_instead_of_a_budget() -> Result<()>
         assert!(error.contains("srcc"), "{args:?}: {error}");
         assert!(!error.contains("budget"), "{args:?}: {error}");
     }
+
     Ok(())
 }
 
 #[test]
 fn focus_reports_an_empty_scope_before_checking_for_an_llm() -> Result<()> {
     let repo = repository("focus_empty_scope_without_llm")?;
-    // The configured provider's CLI is absent from PATH, so no LLM is available.
+    // The configured provider's CLI is absent from PATH, so no LLM is
+    // available.
     repo.write(
         "trueflow.toml",
         "[scan]\nuse_cache = false\nwrite_cache = false\n[ai]\nprovider = \"codex_cli\"\nmodel = \"fixture-model\"\n",
     )?;
     // Onboarding candidates carry the review fingerprint focus candidates omit.
     let onboarding = parse_json(&repo.run(&["onboard", "--candidates"])?)?;
+
     for candidate in onboarding["candidates"].as_array().context("candidates")? {
         repo.run(&[
             "mark",
@@ -262,6 +275,7 @@ fn focus_reports_an_empty_scope_before_checking_for_an_llm() -> Result<()> {
             "--quiet",
         ])?;
     }
+
     assert_eq!(inventory(&repo)?["total_candidates"], json!(0));
 
     let home = repo.path.to_str().context("home path")?;

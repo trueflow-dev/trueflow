@@ -26,6 +26,7 @@ fn tui_pty_environment() -> [(&'static str, &'static str); 2] {
 
 fn configure_tui_pty_command(cmd: &mut CommandBuilder, repo: &TestRepo) {
     cmd.env("HOME", &repo.path);
+
     for (key, value) in tui_pty_environment() {
         cmd.env(key, value);
     }
@@ -81,11 +82,13 @@ impl PtyOutput {
 
     fn wait_for_change_or_deadline(&self, generation: u64, deadline: Instant) {
         let now = Instant::now();
+
         if now >= deadline {
             return;
         }
 
         let state = self.lock_state();
+
         if state.generation != generation || state.reader_done {
             return;
         }
@@ -111,6 +114,7 @@ fn spawn_reader_thread(
 ) -> thread::JoinHandle<()> {
     thread::spawn(move || {
         let mut buf = [0_u8; 4096];
+
         loop {
             match reader.read(&mut buf) {
                 Ok(0) => break,
@@ -118,6 +122,7 @@ fn spawn_reader_thread(
                 Err(_) => break,
             }
         }
+
         output.mark_reader_done();
     })
 }
@@ -129,20 +134,25 @@ fn wait_for_output(
     child: &mut (dyn Child + Send + Sync),
 ) -> Result<()> {
     let deadline = Instant::now() + timeout;
+
     loop {
         let (bytes, generation) = output.snapshot();
         let current = String::from_utf8_lossy(&bytes).to_string();
+
         if current.contains(needle) {
             return Ok(());
         }
+
         if let Some(status) = child.try_wait()? {
             bail!(
                 "trueflow tui exited before PTY output contained {needle:?}: {status}; output: {current}"
             );
         }
+
         if Instant::now() >= deadline {
             bail!("timed out waiting for PTY output to contain {needle:?}; output: {current}");
         }
+
         output.wait_for_change_or_deadline(generation, deadline);
     }
 }
@@ -167,22 +177,27 @@ where
     F: Fn(&str) -> bool,
 {
     let deadline = Instant::now() + timeout;
+
     loop {
         let (bytes, generation) = output.snapshot();
         let mut parser = Parser::new(rows, cols, 0);
         parser.process(&bytes);
         let screen = parser.screen().contents();
+
         if predicate(&screen) {
             return Ok(());
         }
+
         if let Some(status) = child.try_wait()? {
             bail!(
                 "trueflow tui exited before PTY screen {description}: {status}; screen: {screen}"
             );
         }
+
         if Instant::now() >= deadline {
             bail!("timed out waiting for PTY screen {description}; screen: {screen}");
         }
+
         output.wait_for_change_or_deadline(generation, deadline);
     }
 }
@@ -195,6 +210,7 @@ fn send_and_flush(writer: &mut dyn Write, bytes: &[u8]) -> Result<()> {
 
 fn alternate_screen_leave_count(output: &Arc<PtyOutput>) -> usize {
     let (bytes, _) = output.snapshot();
+
     bytes
         .windows(b"\x1b[?1049l".len())
         .filter(|window| *window == b"\x1b[?1049l")
@@ -230,13 +246,17 @@ esac
 
 fn deeply_nested_rust_function(depth: usize) -> String {
     let mut content = String::from("pub fn nested(mut value: i32) -> i32 {\n");
+
     for level in 1..=depth {
         content.push_str(&format!("if value >= {level} {{\n"));
     }
+
     content.push_str("value += 1;\n");
+
     for _ in 0..depth {
         content.push_str("}\n");
     }
+
     content.push_str("value\n}\n");
     content
 }
@@ -246,19 +266,23 @@ fn wait_for_child_success(
     output: &Arc<PtyOutput>,
 ) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(10);
+
     loop {
         if let Some(status) = child.try_wait()? {
             if !status.success() {
                 let output = captured_output(output);
                 bail!("trueflow tui exited unsuccessfully: {status}; output: {output}");
             }
+
             return Ok(());
         }
+
         if Instant::now() >= deadline {
             let _ = child.kill();
             let output = captured_output(output);
             bail!("timed out waiting for TUI PTY smoke test to exit; output: {output}");
         }
+
         let (_, generation) = output.snapshot();
         output.wait_for_change_or_deadline(generation, deadline);
     }
@@ -334,6 +358,7 @@ fn pty_smoke_scope_selector_scrolls_past_first_commit_page() -> Result<()> {
 
     let repo = TestRepo::new("tui_pty_smoke_scope_selector_deep_history")?;
     let commit_count = 65;
+
     for index in 1..=commit_count {
         repo.write(
             "src/lib.rs",
@@ -378,6 +403,7 @@ fn pty_smoke_scope_selector_scrolls_past_first_commit_page() -> Result<()> {
     for _ in 0..commit_count + 5 {
         send_and_flush(&mut *writer, b"\x1b[B")?;
     }
+
     wait_for_screen_predicate(
         &output,
         rows,
@@ -699,13 +725,15 @@ impl FocusPty {
         cmd.args(args);
         cmd.cwd(&repo.path);
         configure_tui_pty_command(&mut cmd, repo);
-        // Acquire fallible handles before spawning so setup errors cannot orphan a child.
+        // Acquire fallible handles before spawning so setup errors cannot
+        // orphan a child.
         let writer = pair.master.take_writer()?;
         let reader = pair.master.try_clone_reader()?;
         let child = pair.slave.spawn_command(cmd)?;
         drop(pair.slave);
         let output = PtyOutput::new();
         let reader = spawn_reader_thread(reader, Arc::clone(&output));
+
         Ok(Self {
             child,
             writer: Some(writer),
@@ -741,11 +769,13 @@ impl FocusPty {
     fn finish(&mut self) -> Result<()> {
         self.writer.take();
         wait_for_child_success(&mut *self.child, &self.output)?;
+
         if let Some(reader) = self.reader.take() {
             reader
                 .join()
                 .map_err(|_panic| anyhow::anyhow!("PTY reader panicked"))?;
         }
+
         assert!(
             alternate_screen_leave_count(&self.output) > 0,
             "focus must restore the terminal's main screen on exit"
@@ -761,6 +791,7 @@ impl FocusPty {
             !parser.screen().hide_cursor(),
             "focus left the terminal cursor hidden"
         );
+
         Ok(())
     }
 }
@@ -770,6 +801,7 @@ impl Drop for FocusPty {
         self.writer.take();
         let _ = self.child.kill();
         let _ = self.child.wait();
+
         if let Some(reader) = self.reader.take() {
             let _ = reader.join();
         }
@@ -781,18 +813,21 @@ fn pty_focus_preserves_selected_order_evidence_approvals_and_resume_scope() -> R
     if cfg!(windows) {
         return Ok(());
     }
+
     let repo = TestRepo::new("focus_pty")?;
     repo.write(
         "trueflow.toml",
         "[scan]\nuse_cache = false\nwrite_cache = false\n[ai]\nmode = \"off\"\n",
     )?;
     let names = ["a_unselected", "b_second", "c_third", "z_first"];
+
     for name in names {
         repo.write(
             &format!("src/{name}.rs"),
             &format!("pub fn {name}(balance: &mut u64) {{ *balance += 1; }}\n"),
         )?;
     }
+
     let home = repo.path.to_str().context("home path")?;
     let inventory = trueflow_test_support::json(&repo.run_with_env(
         &["focus", "--candidates", "--path", "src"],
@@ -868,6 +903,7 @@ fn pty_focus_preserves_selected_order_evidence_approvals_and_resume_scope() -> R
         !session.screen().contains(evidence_id),
         "fixture must require scrolling to reach evidence"
     );
+
     for _ in 0..80 {
         if session
             .screen()
@@ -877,10 +913,12 @@ fn pty_focus_preserves_selected_order_evidence_approvals_and_resume_scope() -> R
         {
             break;
         }
+
         let previous = session.screen();
         session.send(b"j")?;
         session.wait_screen("to scroll focus evidence", |screen| screen != previous)?;
     }
+
     assert!(
         session.screen().contains(evidence_id),
         "scrolling must reveal the actual referenced evidence, not just the plan summary"
@@ -939,6 +977,7 @@ fn pty_focus_preserves_selected_order_evidence_approvals_and_resume_scope() -> R
             .iter()
             .any(|candidate| candidate["target"] == selected[0]["target"])
     );
+
     for name in ["a_unselected", "b_second", "c_third"] {
         assert!(
             pending
@@ -969,6 +1008,7 @@ fn pty_focus_preserves_selected_order_evidence_approvals_and_resume_scope() -> R
         approved_records,
         "reopening and exiting must not manufacture approvals"
     );
+
     for name in names {
         assert_eq!(
             fs::read_to_string(repo.path.join(format!("src/{name}.rs")))?,
@@ -976,6 +1016,7 @@ fn pty_focus_preserves_selected_order_evidence_approvals_and_resume_scope() -> R
             "focus must preserve selected and unselected source"
         );
     }
+
     Ok(())
 }
 
@@ -1012,6 +1053,7 @@ fn pty_focused_pass_reviews_a_budgeted_subset_then_continues_the_full_review() -
     if cfg!(windows) {
         return Ok(());
     }
+
     let (repo, target) = focused_pass_repo("focused_pass_pty")?;
     let mut session = FocusPty::open_with(
         &repo,
@@ -1056,6 +1098,7 @@ fn pty_focused_pass_reviews_a_budgeted_subset_then_continues_the_full_review() -
         1,
         "only the approved card may be recorded; the skipped card and remainder stay pending"
     );
+
     Ok(())
 }
 
@@ -1064,6 +1107,7 @@ fn pty_focused_pass_recap_starts_the_next_pass_over_the_remainder() -> Result<()
     if cfg!(windows) {
         return Ok(());
     }
+
     let (repo, target) = focused_pass_repo("next_focused_pass_pty")?;
     let mut session = FocusPty::open_with(
         &repo,

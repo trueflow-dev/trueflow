@@ -72,6 +72,7 @@ fn exact_range(needle: &str) -> Result<Range<usize>> {
     let start = SOURCE
         .find(needle)
         .with_context(|| format!("fixture source is missing {needle:?}"))?;
+
     Ok(start..start + needle.len())
 }
 
@@ -120,7 +121,8 @@ fn ready_load_relationships() -> TestRelationshipState {
         TestRelationshipGroup::new(
             "Calls",
             vec![
-                // Deliberately opposite to canonical review order. This is the regression boundary.
+                // Deliberately opposite to canonical review order. This is the
+                // regression boundary.
                 TestRelationship::in_review("load.calls.validate", "crate::validate", "validate"),
                 TestRelationship::in_review("load.calls.save", "crate::save", "save"),
             ],
@@ -221,6 +223,7 @@ fn only_action(
         actions.len() == 1,
         "expected exactly one review action, got {actions:?}"
     );
+
     Ok(actions.remove(0))
 }
 
@@ -245,6 +248,7 @@ fn wide_split_renders_exact_projection_rows_and_relationship_groups_with_one_act
         .iter()
         .map(|row| (row.id.as_str(), row.source_text.as_str()))
         .collect::<Vec<_>>();
+
     for expected in [
         ("config", CONFIG_HEADER),
         ("config.host", CONFIG_HOST),
@@ -316,6 +320,7 @@ fn narrow_relationship_replacement_backspace_restores_outline_selection_expansio
             }
         );
     }
+
     Ok(())
 }
 
@@ -395,6 +400,7 @@ fn space_advances_canonical_declaration_order_even_when_graph_selection_points_e
         after.back_stack_depth, 0,
         "Space is canonical advance, not a graph jump"
     );
+
     Ok(())
 }
 
@@ -440,6 +446,7 @@ fn in_review_relationship_jump_round_trips_back_stack_but_external_and_unresolve
             "{relationship_id} created a source editor"
         );
     }
+
     Ok(())
 }
 
@@ -524,6 +531,7 @@ fn full_projection_comment_retains_all_noncontiguous_exact_source_ranges() -> Re
                 .collect::<Result<Vec<_>>>()?,
         )
     );
+
     Ok(())
 }
 
@@ -558,6 +566,7 @@ fn relationship_and_capability_rows_cannot_approve_or_open_source_comments() -> 
         source_app.state_snapshot().comment_draft.is_some(),
         "the same key must remain enabled for an exact source row"
     );
+
     Ok(())
 }
 
@@ -602,6 +611,7 @@ fn relationship_loading_empty_partial_and_unavailable_states_have_distinct_seman
             "{case} was not rendered"
         );
     }
+
     Ok(())
 }
 
@@ -611,12 +621,14 @@ fn declaration_renderer_never_exposes_body_text_speed_read_or_ai_hints() -> Resu
     let rendered = app.render()?;
 
     assert!(rendered.visible_text.contains(LOAD_SIGNATURE));
+
     for forbidden in [BODY_SENTINEL, "Speed Read", "AI hint"] {
         assert!(
             !rendered.visible_text.contains(forbidden),
             "declaration renderer leaked forbidden block-only content {forbidden:?}"
         );
     }
+
     Ok(())
 }
 
@@ -629,12 +641,14 @@ fn multiline_range(needle: &str) -> Result<Range<usize>> {
     let start = MULTILINE_SOURCE
         .find(needle)
         .with_context(|| format!("multi-line fixture is missing {needle:?}"))?;
+
     Ok(start..start + needle.len())
 }
 
 fn multiline_fixture(selection: &str) -> Result<TestDeclarationFixture> {
     let declaration = multiline_range(SERVER_DOC)?.start..multiline_range(SERVER_SHAPE)?.end;
     let start = multiline_range(START_SIGNATURE)?;
+
     Ok(
         TestDeclarationFixture::new(SNAPSHOT_ID, PATH, MULTILINE_SOURCE)
             .with_outline_rows(vec![
@@ -666,6 +680,7 @@ fn rendered_lines(app: &DeclarationTestApp, width: u16, height: u16) -> Result<V
     let mut terminal = Terminal::new(TestBackend::new(width, height))?;
     terminal.draw(|frame| app.draw(frame, frame.area()))?;
     let buffer = terminal.backend().buffer();
+
     Ok((0..height)
         .map(|y| {
             (0..width)
@@ -679,6 +694,7 @@ fn rendered_lines(app: &DeclarationTestApp, width: u16, height: u16) -> Result<V
 fn multi_line_outline_rows_render_every_source_line_before_approval() -> Result<()> {
     let app = app_with_fixture(multiline_fixture("server")?, 120, 20)?;
     let lines = rendered_lines(&app, 120, 24)?;
+
     for expected in [
         "/// Server configuration.",
         "/// Loaded from disk.",
@@ -696,6 +712,7 @@ fn multi_line_outline_rows_render_every_source_line_before_approval() -> Result<
             lines.join("\n")
         );
     }
+
     Ok(())
 }
 
@@ -710,5 +727,6 @@ fn outline_window_keeps_the_selection_visible_below_tall_rows() -> Result<()> {
         "the selected row must stay visible after taller rows above it:\n{}",
         lines.join("\n")
     );
+
     Ok(())
 }

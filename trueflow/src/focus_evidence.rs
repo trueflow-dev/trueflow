@@ -1,4 +1,5 @@
-//! Bounded, source-pinned observations, not a risk ranking or a coverage analysis.
+//! Bounded, source-pinned observations, not a risk ranking or a coverage
+//! analysis.
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
 
@@ -61,8 +62,9 @@ pub struct FocusCandidate {
     pub excerpt: String,
 }
 
-/// The unreviewed blocks an inventory covers. Evidence is gathered per path and block,
-/// so narrowing the scope never changes the evidence IDs of a covered candidate.
+/// The unreviewed blocks an inventory covers. Evidence is gathered per path and
+/// block, so narrowing the scope never changes the evidence IDs of a covered
+/// candidate.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FocusScope {
     Repository,
@@ -118,9 +120,10 @@ impl FocusDiagnostic {
     }
 }
 
-/// A bounded view of the repository-wide limitations: every diagnostic is counted
-/// by kind, but only the first few of each kind are listed. Their number grows with
-/// stale review records and scan problems, so they must not consume a prompt budget.
+/// A bounded view of the repository-wide limitations: every diagnostic is
+/// counted by kind, but only the first few of each kind are listed. Their
+/// number grows with stale review records and scan problems, so they must not
+/// consume a prompt budget.
 #[derive(Debug, Serialize)]
 pub struct LimitationSummary<'a> {
     pub total: usize,
@@ -132,13 +135,17 @@ impl<'a> LimitationSummary<'a> {
     pub fn of(diagnostics: &'a [FocusDiagnostic]) -> Self {
         let mut counts = BTreeMap::new();
         let mut listed = Vec::new();
+
         for diagnostic in diagnostics {
             let count = counts.entry(diagnostic.kind).or_insert(0);
+
             if *count < MAX_LISTED_DIAGNOSTICS_PER_KIND {
                 listed.push(diagnostic);
             }
+
             *count += 1;
         }
+
         Self {
             total: diagnostics.len(),
             counts,
@@ -150,12 +157,15 @@ impl<'a> LimitationSummary<'a> {
 impl std::fmt::Display for LimitationSummary<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{} repository-wide", self.total)?;
+
         for (kind, count) in &self.counts {
             write!(f, "; {}: {count}", kind.label())?;
         }
+
         for diagnostic in &self.listed {
             write!(f, "\n- {}", diagnostic.message)?;
         }
+
         if self.listed.len() < self.total {
             write!(
                 f,
@@ -163,6 +173,7 @@ impl std::fmt::Display for LimitationSummary<'_> {
                 self.total - self.listed.len()
             )?;
         }
+
         Ok(())
     }
 }
@@ -207,12 +218,14 @@ impl FocusInventory {
             repo.as_ref().ok(),
             referenced_evidence_ids,
         )?;
+
         if let Err(error) = repo {
             inventory.diagnostics.push(FocusDiagnostic::new(
                 DiagnosticKind::GitHistory,
                 &format!("Git discovery unavailable: {error}"),
             ));
         }
+
         Ok(inventory)
     }
 
@@ -225,7 +238,8 @@ impl FocusInventory {
 }
 
 impl FocusEvidence {
-    /// Cites an immutable observation: the ID pins its exact detail and provenance.
+    /// Cites an immutable observation: the ID pins its exact detail and
+    /// provenance.
     fn new(
         target: &ReviewLocation,
         kind: EvidenceKind,
@@ -236,9 +250,9 @@ impl FocusEvidence {
         Ok(Self::identified(&identity, kind, detail, provenance))
     }
 
-    /// Cites an immutable commit-scoped observation: embeds `<commit_id>` alongside
-    /// the cryptographic digest so saved plans can revalidate older commits even
-    /// after newer commits advance the 8-commit discovery window.
+    /// Cites an immutable commit-scoped observation: embeds `<commit_id>`
+    /// alongside the cryptographic digest so saved plans can revalidate older
+    /// commits even after newer commits advance the 8-commit discovery window.
     fn for_commit(
         target: &ReviewLocation,
         commit_id: &CommitId,
@@ -247,6 +261,7 @@ impl FocusEvidence {
         provenance: String,
     ) -> Result<Self> {
         let identity = serde_json::to_vec(&(1, target, kind, &detail, &provenance))?;
+
         Ok(Self {
             id: format!("ev-{commit_id}-{}", BytesHash::from_bytes(&identity)),
             kind,
@@ -255,11 +270,12 @@ impl FocusEvidence {
         })
     }
 
-    /// Cites the current state of a target subject that changes while the target does not
-    /// (its effective review records, the recent-history window). The ID names only the
-    /// target and kind, so comments and unrelated commits keep a saved plan's references
-    /// valid; reopening shows the current detail and provenance. Each target has at most
-    /// one current-state observation per kind.
+    /// Cites the current state of a target subject that changes while the
+    /// target does not (its effective review records, the recent-history
+    /// window). The ID names only the target and kind, so comments and
+    /// unrelated commits keep a saved plan's references valid; reopening shows
+    /// the current detail and provenance. Each target has at most one
+    /// current-state observation per kind.
     fn current_state(
         target: &ReviewLocation,
         kind: EvidenceKind,
@@ -300,6 +316,7 @@ fn capture_with_referenced(
     if let FocusScope::Under(path) = scope {
         ensure_path_matches_source(review, path)?;
     }
+
     let mut nodes: Vec<_> = review
         .unreviewed_block_nodes
         .iter()
@@ -314,6 +331,7 @@ fn capture_with_referenced(
     );
     nodes.sort_unstable_by_key(|id| {
         let node = review.tree.node(*id);
+
         (
             &node.path,
             node.block.as_ref().map(|b| (b.start_byte, b.end_byte)),
@@ -330,6 +348,7 @@ fn capture_with_referenced(
         .iter()
         .map(|d| FocusDiagnostic::new(DiagnosticKind::Scan, &d.display_message()))
         .collect();
+
     for diagnostic in coverage.diagnostics() {
         diagnostics.push(FocusDiagnostic::new(
             DiagnosticKind::ReviewBinding,
@@ -339,13 +358,17 @@ fn capture_with_referenced(
             ),
         ));
     }
+
     let history = history(repo, &paths, referenced_evidence_ids, &mut diagnostics)?;
     let tests = TestIndex::build(review);
+
     if tests.truncated {
         diagnostics.push(FocusDiagnostic::new(DiagnosticKind::RelatedTests, "Related-test index truncated; only bounded sampled tokens/paths are considered; this is not test coverage."));
     }
+
     let mut candidates = Vec::with_capacity(nodes.len());
     let mut payload_bytes = 0usize;
+
     for id in nodes {
         let node = review.tree.node(id);
         let block = node
@@ -363,6 +386,7 @@ fn capture_with_referenced(
                 detail,
                 source_pin.clone(),
             )?);
+
             Ok(())
         };
         add(
@@ -377,6 +401,7 @@ fn capture_with_referenced(
                 }
             },
         )?;
+
         if let Some(class) = source_class(node) {
             add(
                 EvidenceKind::SourceClassification,
@@ -386,6 +411,7 @@ fn capture_with_referenced(
                 ),
             )?;
         }
+
         for kind in [
             EvidenceKind::EntryPoint,
             EvidenceKind::TrustBoundary,
@@ -403,6 +429,7 @@ fn capture_with_referenced(
                 )?;
             }
         }
+
         if block.content.len() > MAX_SOURCE_BYTES {
             add(
                 EvidenceKind::SourceClassification,
@@ -411,6 +438,7 @@ fn capture_with_referenced(
                 ),
             )?;
         }
+
         let node_coverage = coverage.node(id);
         let records = node_coverage.effective_records();
         let latest = node_coverage.effective_latest_verdict_for(&ReviewCheck::review());
@@ -419,6 +447,7 @@ fn capture_with_referenced(
             Some(verdict) => format!("Effective stored human review verdict: {verdict}. Records are review-store claims, not verified reviewer identity or test coverage."),
             None => "No effective human review verdict for the review check. Test relationships are not human review coverage.".into(),
         };
+
         for record in records.iter().rev().take(MAX_REVIEW_NOTES) {
             review_detail.push_str(&format!(
                 "\nRecord {} check={} verdict={} timestamp={} identity={}: {}",
@@ -430,10 +459,12 @@ fn capture_with_referenced(
                 bounded(record.note.as_deref().unwrap_or("(no note)"), 512)
             ));
         }
+
         if records.len() > MAX_REVIEW_NOTES {
             review_detail
                 .push_str("\nReview notes truncated; provenance hashes all effective records.");
         }
+
         evidence.push(FocusEvidence::current_state(
             &target,
             EvidenceKind::HumanReview,
@@ -444,11 +475,13 @@ fn capture_with_referenced(
         related.retain(|test| *test != id);
         related.sort_unstable_by_key(|test| {
             let node = review.tree.node(*test);
+
             (
                 &node.path,
                 node.block.as_ref().map(|block| block.start_byte),
             )
         });
+
         for test in related.into_iter().take(3) {
             let test_node = review.tree.node(test);
             let test_block = test_node
@@ -461,6 +494,7 @@ fn capture_with_referenced(
                     test_target.path, test_target.start_line, test_target.end_line, bounded(&source_sample(&test_block.content), 320)),
                 serde_json::to_string(&test_target)?)?);
         }
+
         if let Some(observations) = history.observations.get(&node.path) {
             for observation in observations {
                 let obs_evidence = match &observation.commit_id {
@@ -478,6 +512,7 @@ fn capture_with_referenced(
                         observation.provenance.clone(),
                     )?,
                 };
+
                 if !observation.from_extended_window
                     || referenced_evidence_ids.contains(obs_evidence.id.as_str())
                 {
@@ -485,6 +520,7 @@ fn capture_with_referenced(
                 }
             }
         }
+
         evidence.push(FocusEvidence::current_state(
             &target,
             EvidenceKind::HistoryStatus,
@@ -510,10 +546,13 @@ fn capture_with_referenced(
             excerpt,
         });
     }
-    // Neither diagnostics nor transient scan counters participate in source/evidence identity.
+
+    // Neither diagnostics nor transient scan counters participate in
+    // source/evidence identity.
     let snapshot_hash = BytesHash::from_bytes(&serde_json::to_vec(&candidates)?);
     diagnostics.sort();
     diagnostics.dedup();
+
     Ok(FocusInventory {
         candidates,
         snapshot_hash,
@@ -523,9 +562,11 @@ fn capture_with_referenced(
 
 fn bounded(text: &str, bytes: usize) -> &str {
     let mut end = text.len().min(bytes);
+
     while !text.is_char_boundary(end) {
         end -= 1;
     }
+
     &text[..end]
 }
 
@@ -533,23 +574,30 @@ fn source_sample(source: &str) -> std::borrow::Cow<'_, str> {
     if source.len() <= MAX_SOURCE_BYTES {
         return std::borrow::Cow::Borrowed(source);
     }
+
     let width = (MAX_SOURCE_BYTES - 64) / 3;
     let mut sample = String::with_capacity(MAX_SOURCE_BYTES);
+
     for offset in [0, source.len() / 2 - width / 2, source.len() - width] {
         let mut start = offset;
+
         while !source.is_char_boundary(start) {
             start += 1;
         }
+
         if !sample.is_empty() {
             sample.push_str("\n[... source sampling gap ...]\n");
         }
+
         sample.push_str(bounded(&source[start..], width));
     }
+
     std::borrow::Cow::Owned(sample)
 }
 
 fn is_comment(line: &str) -> bool {
     let line = line.trim();
+
     line.starts_with("//")
         || line.starts_with("/*")
         || line.starts_with('*')
@@ -560,6 +608,7 @@ pub(crate) fn signal(kind: EvidenceKind, line: &str) -> bool {
     if is_comment(line) {
         return false;
     }
+
     let terms: &[&str] = match kind {
         EvidenceKind::EntryPoint => &[
             "pub fn ",
@@ -617,6 +666,7 @@ pub(crate) fn signal(kind: EvidenceKind, line: &str) -> bool {
         ],
         _ => &[],
     };
+
     terms.iter().any(|term| term_matches(line, term))
 }
 
@@ -628,8 +678,10 @@ fn term_matches(line: &str, term: &str) -> bool {
     if !term.bytes().all(|byte| byte.is_ascii_alphabetic()) {
         return line.contains(term);
     }
+
     let bytes = line.as_bytes();
     let needle = term.as_bytes();
+
     bytes
         .windows(needle.len())
         .enumerate()
@@ -637,6 +689,7 @@ fn term_matches(line: &str, term: &str) -> bool {
             if !window.eq_ignore_ascii_case(needle) {
                 return false;
             }
+
             let starts_segment = start == 0
                 || !bytes[start - 1].is_ascii_alphanumeric()
                 || bytes[start].is_ascii_uppercase();
@@ -652,10 +705,12 @@ fn excerpt(sample: &str) -> String {
         .filter(|line| !line.trim().is_empty() && !is_comment(line))
         .collect();
     let mut selected = BTreeSet::new();
+
     if !lines.is_empty() {
         for index in 0..8 {
             selected.insert(index * (lines.len() - 1) / 7);
         }
+
         for kind in [
             EvidenceKind::TrustBoundary,
             EvidenceKind::Write,
@@ -667,17 +722,22 @@ fn excerpt(sample: &str) -> String {
             }
         }
     }
+
     let mut output = String::new();
+
     for index in selected {
         if !output.is_empty() {
             output.push('\n');
         }
+
         output.push_str(bounded(lines[index], 120));
     }
+
     bounded(&output, MAX_EXCERPT_BYTES).to_owned()
 }
 
-/// Heuristic provenance of a block's source. Absent means first-party, non-test source.
+/// Heuristic provenance of a block's source. Absent means first-party, non-test
+/// source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SourceClass {
     Vendor,
@@ -719,6 +779,7 @@ pub(crate) fn source_class(node: &crate::tree::TreeNode) -> Option<SourceClass> 
     let block = node.block.as_ref()?;
     let path = node.path.as_str();
     let file_name = path.rsplit('/').next().unwrap_or(path);
+
     if path.split('/').any(|part| {
         matches!(
             part,
@@ -757,11 +818,13 @@ fn stem(path: &RepoPath) -> &str {
 
 fn declared_symbol(source: &str) -> Option<&str> {
     let mut words = source.split(|c: char| !c.is_alphanumeric() && c != '_');
+
     while let Some(word) = words.next() {
         if matches!(word, "fn" | "function" | "def" | "func") {
             return words.find(|word| !word.is_empty());
         }
     }
+
     None
 }
 
@@ -787,44 +850,56 @@ impl TestIndex {
             .collect();
         nodes.sort_unstable_by_key(|node| (&node.path, node.block.as_ref().map(|b| b.start_byte)));
         index.truncated = nodes.len() > MAX_TEST_BLOCKS;
+
         for node in nodes.into_iter().take(MAX_TEST_BLOCKS) {
             let Some(block) = &node.block else {
                 continue;
             };
+
             let ids = index.stems.entry(stem(&node.path).to_owned()).or_default();
+
             if ids.len() < 3 {
                 ids.push(node.id);
             } else {
                 index.truncated = true;
             }
+
             let sample = source_sample(&block.content);
             let mut tokens = sample
                 .split(|c: char| !c.is_alphanumeric() && c != '_')
                 .filter(|word| word.len() > 2);
+
             for token in tokens.by_ref().take(256) {
                 let ids = index.tokens.entry(token.to_owned()).or_default();
+
                 if ids.last() == Some(&node.id) {
                     continue;
                 }
+
                 if ids.len() < 3 {
                     ids.push(node.id);
                 } else {
                     index.truncated = true;
                 }
             }
+
             index.truncated |= tokens.next().is_some() || block.content.len() > MAX_SOURCE_BYTES;
         }
+
         index
     }
 
     fn related(&self, path: &RepoPath, sample: &str) -> Vec<crate::tree::TreeNodeId> {
         let mut ids: BTreeSet<&crate::tree::TreeNodeId> = BTreeSet::new();
+
         if let Some(nodes) = self.stems.get(stem(path)) {
             ids.extend(nodes);
         }
+
         if let Some(nodes) = declared_symbol(sample).and_then(|symbol| self.tokens.get(symbol)) {
             ids.extend(nodes);
         }
+
         ids.into_iter().copied().collect()
     }
 }
@@ -851,9 +926,11 @@ struct History {
 fn parse_referenced_commit_id(evidence_id: &str) -> Option<CommitId> {
     let rest = evidence_id.strip_prefix("ev-")?;
     let (commit_hex, digest_hex) = rest.split_once('-')?;
+
     if digest_hex.len() != 64 || !digest_hex.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
+
     CommitId::new(commit_hex).ok()
 }
 
@@ -870,11 +947,13 @@ fn history(
         .collect();
     let mut status = "Git history unavailable: no repository.".to_owned();
     let mut pin = "unavailable".to_owned();
+
     if let Some(repo) = repo {
         let vcs::RecentCommits {
             commits,
             unreadable,
         } = vcs::recent_commits_in_repo(repo, MAX_HISTORY_COMMITS + 1);
+
         match (commits.is_empty(), unreadable) {
             (false, unreadable) => {
                 let truncated = commits.len() > MAX_HISTORY_COMMITS;
@@ -897,6 +976,7 @@ fn history(
                     commits.len(),
                 );
                 let mut history_bytes = 0usize;
+
                 for commit in commits {
                     if let Err(error) = append_commit_history(
                         repo,
@@ -914,6 +994,7 @@ fn history(
                         diagnostics
                             .push(FocusDiagnostic::new(DiagnosticKind::GitHistory, &message));
                         let provenance = commit.id.to_string();
+
                         for observations in result.values_mut() {
                             history_bytes =
                                 history_bytes.saturating_add(message.len() + provenance.len());
@@ -926,6 +1007,7 @@ fn history(
                             });
                         }
                     }
+
                     ensure!(
                         history_bytes <= MAX_INVENTORY_BYTES,
                         "focus history exceeds {MAX_INVENTORY_BYTES} payload bytes; narrow the path scope"
@@ -937,24 +1019,32 @@ fn history(
                         .iter()
                         .filter_map(|id| parse_referenced_commit_id(id))
                         .collect();
+
                     for commit in commits {
                         wanted_commits.remove(&commit.id);
                     }
+
                     if !wanted_commits.is_empty() {
                         let mut walker = vcs::FirstParentHistory::from_head(repo);
+
                         for _ in 0..commits.len() {
                             let _ = walker.next_commit(repo);
                         }
+
                         let mut scanned = 0usize;
+
                         while !wanted_commits.is_empty() && scanned < MAX_REFERENCED_COMMIT_LOOKBACK
                         {
                             let Ok(Some(older)) = walker.next_commit(repo) else {
                                 break;
                             };
+
                             scanned += 1;
+
                             if !wanted_commits.remove(&older.id) {
                                 continue;
                             }
+
                             let _ = append_commit_history(
                                 repo,
                                 &older,
@@ -963,6 +1053,7 @@ fn history(
                                 &mut result,
                                 &mut history_bytes,
                             );
+
                             if history_bytes > MAX_INVENTORY_BYTES {
                                 break;
                             }
@@ -983,7 +1074,9 @@ fn history(
             }
         }
     }
+
     diagnostics.push(FocusDiagnostic::new(DiagnosticKind::GitHistory, &status));
+
     Ok(History {
         observations: result,
         window: HistoryWindow { status, pin },
@@ -994,12 +1087,14 @@ fn bounded_blob(tree: &gix::Tree<'_>, path: &RepoPath) -> Result<String> {
     let Some(entry) = tree.lookup_entry_by_path(Path::new(path.as_str()))? else {
         return Ok("absent".into());
     };
+
     let header = entry.id().header()?;
     ensure!(header.kind() == gix::object::Kind::Blob, "non-blob source");
     ensure!(
         header.size() <= MAX_HISTORY_BLOB_BYTES,
         "history source truncated: blob exceeds {MAX_HISTORY_BLOB_BYTES} bytes"
     );
+
     Ok(entry.id().to_string())
 }
 
@@ -1026,6 +1121,7 @@ fn append_commit_history(
             if !paths.contains(&change.location) {
                 return Ok(None);
             }
+
             let source = &change.source_location;
             let pin = (|| -> Result<String> {
                 Ok(format!(
@@ -1037,6 +1133,7 @@ fn append_commit_history(
                     change.location
                 ))
             })();
+
             match pin {
                 Ok(pin) => Ok(Some(pin)),
                 Err(error) => {
@@ -1057,6 +1154,7 @@ fn append_commit_history(
                             provenance,
                         });
                     }
+
                     Ok(None)
                 }
             }
@@ -1069,6 +1167,7 @@ fn append_commit_history(
                     let mut added = String::new();
                     let mut patch = String::new();
                     let mut patch_truncated = false;
+
                     for hunk in &hunks {
                         for line in &hunk.lines {
                             let (prefix, normalized) = match line.kind {
@@ -1079,24 +1178,29 @@ fn append_commit_history(
                             normalized.push_str(line.text.trim_end());
                             normalized.push('\n');
                             let remaining = MAX_PATCH_BYTES.saturating_sub(patch.len());
+
                             if remaining > 2 {
                                 patch.push(prefix);
                                 let text = bounded(&line.text, remaining - 2);
                                 patch.push_str(text);
+
                                 if !text.ends_with('\n') {
                                     patch.push('\n');
                                 }
+
                                 patch_truncated |= text.len() != line.text.len();
                             } else {
                                 patch_truncated = true;
                             }
                         }
                     }
+
                     let label = if removed == added {
                         "mechanical trailing-whitespace-only change; discounted churn"
                     } else {
                         "substantive textual change; corrective intent is unverified, not inferred from the message"
                     };
+
                     Observation {
                         commit_id: Some(info.id.clone()),
                         from_extended_window,
@@ -1148,6 +1252,7 @@ fn append_commit_history(
             history_bytes.saturating_add(observation.detail.len() + observation.provenance.len());
         observations.push(observation);
     }
+
     Ok(())
 }
 
@@ -1173,6 +1278,7 @@ mod tests {
                 )
                 .unwrap();
                 block.complexity = Some(3);
+
                 FileState::from_text(
                     RepoPath::new(path).unwrap(),
                     Language::Rust,
@@ -1188,6 +1294,7 @@ mod tests {
             .filter(|node| node.block.is_some())
             .map(|node| node.id)
             .collect();
+
         CollectedReview {
             summary: ReviewSummary {
                 files: Vec::new(),
@@ -1235,6 +1342,7 @@ mod tests {
         ] {
             assert!(signal(EvidenceKind::TrustBoundary, line), "{line}");
         }
+
         for line in [
             "(Some(plan), requested, _) => {",
             "let tokenizer = Tokenizer::new();",
@@ -1242,6 +1350,7 @@ mod tests {
         ] {
             assert!(!signal(EvidenceKind::TrustBoundary, line), "{line}");
         }
+
         assert!(signal(
             EvidenceKind::Concurrency,
             "let guard: MutexGuard<'_, T>;"
@@ -1300,9 +1409,11 @@ mod tests {
             None,
         );
         assert_ne!(first.snapshot_hash, changed.snapshot_hash);
+
         for evidence in &first.candidates[0].evidence {
             assert!(!changed.contains_evidence(&first.candidates[0].target, &evidence.id));
         }
+
         let scope = RepoPath::new("src/a.rs").unwrap();
         let scoped = capture_with(&initial, &FocusScope::Under(scope.clone()), &db, None).unwrap();
         assert_eq!(
@@ -1507,9 +1618,11 @@ mod tests {
                 .iter()
                 .any(|e| e.kind == EvidenceKind::HistoryStatus && e.detail.contains("truncated"))
         );
+
         for _ in 0..MAX_HISTORY_COMMITS {
             run_git(&root, &["commit", "--allow-empty", "-qm", "empty"]);
         }
+
         let inventory = capture(&fixture, &db, Some(&gix::open(&root).unwrap()));
         assert!(
             inventory
@@ -1611,7 +1724,8 @@ mod tests {
             "ordinary ev-<hash> evidence IDs must not trigger extended commit history diffs"
         );
 
-        // Explicitly citing an older commit ID still resolves that commit from the extended window.
+        // Explicitly citing an older commit ID still resolves that commit from
+        // the extended window.
         let cited_commit_id = format!("ev-{auth_commit}-{}", "b".repeat(64));
         let referenced_commit = HashSet::from([cited_commit_id.as_str()]);
         let hist_with_commit =

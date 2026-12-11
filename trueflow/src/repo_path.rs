@@ -28,6 +28,7 @@ impl RepoPath {
             if segment.is_empty() {
                 return Err(anyhow!("repo path contains empty segment: {raw}"));
             }
+
             if matches!(segment, "." | "..") {
                 return Err(anyhow!(
                     "repo path contains invalid segment {segment:?}: {raw}"
@@ -94,6 +95,7 @@ impl RepoPath {
         } else {
             format!("{}/{}", self.0, child)
         };
+
         Self::new(joined)
     }
 }
@@ -157,6 +159,7 @@ impl FromStr for RepoPath {
 
 pub(crate) fn normalize_repo_path_string(path: &str) -> String {
     let normalized = path.trim_start_matches("./").replace('\\', "/");
+
     if normalized == "." {
         String::new()
     } else {

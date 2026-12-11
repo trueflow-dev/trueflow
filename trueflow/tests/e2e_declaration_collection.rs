@@ -41,6 +41,7 @@ struct ParsedTuiArgs {
 
 fn parse_tui(args: &[&str]) -> Result<ParsedTuiArgs> {
     let cli = Cli::try_parse_from(args)?;
+
     match cli.command {
         Commands::Tui {
             mode,
@@ -162,17 +163,21 @@ fn configured_declarations_are_selected_and_cli_mode_overrides_them() -> Result<
 #[test]
 fn declaration_mode_rejects_cli_block_filters_with_actionable_errors() -> Result<()> {
     let config = parse_config("[tui]\nmode = \"blocks\"\n")?;
+
     for (flag, value) in [("--only", "function"), ("--exclude", "comment")] {
         let parsed = parse_tui(&["trueflow", "tui", "--mode", "declarations", flag, value])?;
+
         let Err(error) = resolve_launch(&config, &parsed) else {
             anyhow::bail!("declaration mode must reject block-only CLI filter {flag}");
         };
+
         let message = format!("{error:#}");
         assert!(
             message.contains(flag) && message.contains("declaration"),
             "error for {flag} must name both the invalid flag and declaration mode: {message}"
         );
     }
+
     Ok(())
 }
 
@@ -204,6 +209,7 @@ fn configured_block_filters_do_not_remove_private_declarations() -> Result<()> {
             ("Visible", &Visibility::Public),
         ]
     );
+
     Ok(())
 }
 
@@ -267,6 +273,7 @@ fn unsupported_language_and_fully_reviewed_are_distinct_empty_states() -> Result
         fully_reviewed.status,
         DeclarationReviewStatus::FullyReviewed
     );
+
     Ok(())
 }
 
@@ -283,6 +290,7 @@ fn declaration_for_unit(
 fn force_kind_and_ordinal_ties(diff: &mut DeclarationDiff) {
     for unit in &mut diff.units {
         let declaration = declaration_for_unit(unit);
+
         if matches!(
             declaration.name.as_str(),
             "kind_function" | "kind_struct" | "ordinal_early" | "ordinal_late"
@@ -472,9 +480,11 @@ fn mixed_rust_and_unsupported_java_collection_retains_reviewable_items_and_unsup
         )]),
     };
     let captures = capture_declaration_sources(&repo.path, &query)?;
+
     let [capture] = captures.as_slice() else {
         anyhow::bail!("expected one capture batch, got {}", captures.len());
     };
+
     assert!(
         capture.diagnostics.is_empty(),
         "fixture capture failed: {:?}",
@@ -488,6 +498,7 @@ fn mixed_rust_and_unsupported_java_collection_retains_reviewable_items_and_unsup
                 pair.head.as_ref().or(pair.base.as_ref()).with_context(|| {
                     format!("captured pair {} has no endpoint", pair.id.as_str())
                 })?;
+
             Ok((
                 RepoPath::from_relative_path(&snapshot.path)?,
                 snapshot.language,
@@ -552,6 +563,7 @@ fn mixed_rust_and_unsupported_java_collection_retains_reviewable_items_and_unsup
         },
         "mixed review must not report unqualified Ready while Java remains unsupported"
     );
+
     Ok(())
 }
 
@@ -597,5 +609,6 @@ fn partial_projector_languages_are_not_reported_as_unsupported() -> Result<()> {
             .any(|item| item.snapshot.language == Language::Nix),
         "the Nix declaration must remain reviewable"
     );
+
     Ok(())
 }

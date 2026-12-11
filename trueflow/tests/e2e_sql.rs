@@ -95,6 +95,7 @@ fn test_sql_fixture_detects_language_and_structural_statement_blocks() -> Result
         find_block(schema_blocks, "DROP VIEW IF EXISTS legacy_accounts")?["kind"].as_str(),
         Some("type")
     );
+
     for needle in [
         "SELECT id, email\nFROM active_accounts",
         "INSERT INTO accounts (id, email, status)",

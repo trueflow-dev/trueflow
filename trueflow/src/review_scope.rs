@@ -52,6 +52,7 @@ impl ScopePreset {
             ScopePreset::Commit { id, summary } => {
                 let short_id = short_commit_id(id);
                 let summary = truncate_text(summary, 32);
+
                 if summary.is_empty() {
                     format!("commit {short_id}")
                 } else {
@@ -162,20 +163,26 @@ fn short_commit_id(id: &str) -> String {
 
 fn truncate_text(text: &str, max_chars: usize) -> String {
     let trimmed = text.trim();
+
     if max_chars == 0 || trimmed.is_empty() {
         return String::new();
     }
+
     if trimmed.chars().count() <= max_chars {
         return trimmed.to_string();
     }
+
     let cutoff = max_chars.saturating_sub(3).max(1);
     let mut out = String::new();
+
     for (idx, ch) in trimmed.chars().enumerate() {
         if idx >= cutoff {
             break;
         }
+
         out.push(ch);
     }
+
     out.push_str("...");
     out
 }

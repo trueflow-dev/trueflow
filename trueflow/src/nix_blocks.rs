@@ -34,17 +34,21 @@ pub(crate) fn split_structural_children(
 
 fn split_binding_children(source: &str) -> Result<Option<Vec<NixSpan>>> {
     let wrapped = format!("{{{source}}}");
+
     let Some(tree) = parse_expression_tree(&wrapped)? else {
         return Ok(None);
     };
+
     let Some(expression) = tree.root_node().child_by_field_name("expression") else {
         return Ok(None);
     };
+
     let Some(binding_set) = first_child_of_kind(expression, "binding_set") else {
         return Ok(None);
     };
 
     let mut cursor = binding_set.walk();
+
     let Some(item) = binding_set
         .children(&mut cursor)
         .find(|child| matches!(child.kind(), "binding" | "inherit" | "inherit_from"))
@@ -62,6 +66,7 @@ fn split_expression_children(source: &str) -> Result<Option<Vec<NixSpan>>> {
     let Some(tree) = parse_expression_tree(source)? else {
         return Ok(None);
     };
+
     let Some(expression) = tree.root_node().child_by_field_name("expression") else {
         return Ok(None);
     };
@@ -76,6 +81,7 @@ fn parse_expression_tree(source: &str) -> Result<Option<Tree>> {
 
 fn should_structurally_split_expression(node: Node<'_>) -> bool {
     let semantic = semantic_nix_node(node);
+
     match semantic.kind() {
         "function_expression"
         | "let_expression"
@@ -92,6 +98,7 @@ fn should_structurally_split_expression(node: Node<'_>) -> bool {
 
 fn split_binding_node(node: Node<'_>, source: &str, offset: usize) -> Option<Vec<NixSpan>> {
     let expression = semantic_nix_node(node.child_by_field_name("expression")?);
+
     if !should_structurally_split_expression(expression) {
         return None;
     }
@@ -107,6 +114,7 @@ fn split_binding_node(node: Node<'_>, source: &str, offset: usize) -> Option<Vec
             body.start_byte().saturating_sub(offset),
             BlockKind::FunctionSignature,
         );
+
         if should_structurally_split_expression(body) {
             spans.extend(collect_expression_children(body, source, offset));
         } else {
@@ -128,11 +136,13 @@ fn split_binding_node(node: Node<'_>, source: &str, offset: usize) -> Option<Vec
         expression.end_byte().saturating_sub(offset),
         node.end_byte().saturating_sub(offset),
     );
+
     Some(spans)
 }
 
 fn collect_expression_children(node: Node<'_>, source: &str, offset: usize) -> Vec<NixSpan> {
     let semantic = semantic_nix_node(node);
+
     match semantic.kind() {
         "function_expression" => collect_function_children(semantic, source, offset),
         "let_expression" => collect_let_children(semantic, source, offset),
@@ -180,6 +190,7 @@ fn collect_function_children(mut node: Node<'_>, source: &str, offset: usize) ->
         } else {
             spans.push(expression_child_span(body, offset));
         }
+
         break;
     }
 
@@ -208,6 +219,7 @@ fn collect_let_children(node: Node<'_>, source: &str, offset: usize) -> Vec<NixS
 
     if let Some(binding_set) = binding_set {
         collect_binding_set_children(binding_set, source, offset, &mut spans);
+
         if let Some(body) = body {
             push_interstitial(
                 &mut spans,
@@ -250,6 +262,7 @@ fn collect_prefix_and_body_children(node: Node<'_>, source: &str, offset: usize)
         body.end_byte().saturating_sub(offset),
         node.end_byte().saturating_sub(offset),
     );
+
     spans
 }
 
@@ -272,6 +285,7 @@ fn collect_attrset_children(node: Node<'_>, source: &str, offset: usize) -> Vec<
         binding_set.end_byte().saturating_sub(offset),
         node.end_byte().saturating_sub(offset),
     );
+
     spans
 }
 
@@ -288,6 +302,7 @@ fn collect_list_children(node: Node<'_>, source: &str, offset: usize) -> Vec<Nix
 
     let mut spans = Vec::new();
     let mut last_end = node.start_byte().saturating_sub(offset);
+
     for element in elements {
         push_interstitial(
             &mut spans,
@@ -298,18 +313,21 @@ fn collect_list_children(node: Node<'_>, source: &str, offset: usize) -> Vec<Nix
         spans.push(expression_child_span(element, offset));
         last_end = element.end_byte().saturating_sub(offset);
     }
+
     push_interstitial(
         &mut spans,
         source,
         last_end,
         node.end_byte().saturating_sub(offset),
     );
+
     spans
 }
 
 fn collect_if_children(node: Node<'_>, source: &str, offset: usize) -> Option<Vec<NixSpan>> {
     let consequence = semantic_nix_node(node.child_by_field_name("consequence")?);
     let alternative = semantic_nix_node(node.child_by_field_name("alternative")?);
+
     if !if_expression_has_structural_branch(node) {
         return None;
     }
@@ -335,6 +353,7 @@ fn collect_if_children(node: Node<'_>, source: &str, offset: usize) -> Option<Ve
         alternative.end_byte().saturating_sub(offset),
         node.end_byte().saturating_sub(offset),
     );
+
     Some(spans)
 }
 
@@ -351,6 +370,7 @@ fn collect_binding_set_children(
         .collect::<Vec<_>>();
 
     let mut last_end = binding_set.start_byte().saturating_sub(offset);
+
     for item in items {
         push_interstitial(
             spans,
@@ -371,6 +391,7 @@ fn collect_binding_set_children(
         );
         last_end = item.end_byte().saturating_sub(offset);
     }
+
     push_interstitial(
         spans,
         source,
@@ -381,6 +402,7 @@ fn collect_binding_set_children(
 
 fn expression_child_span(node: Node<'_>, offset: usize) -> NixSpan {
     let semantic = semantic_nix_node(node);
+
     NixSpan::new(
         semantic.start_byte().saturating_sub(offset),
         semantic.end_byte().saturating_sub(offset),
@@ -416,12 +438,14 @@ fn if_expression_has_structural_branch(node: Node<'_>) -> bool {
     else {
         return false;
     };
+
     let Some(alternative) = node
         .child_by_field_name("alternative")
         .map(semantic_nix_node)
     else {
         return false;
     };
+
     branch_is_structural(consequence) || branch_is_structural(alternative)
 }
 
@@ -442,16 +466,20 @@ fn branch_is_structural(node: Node<'_>) -> bool {
 fn semantic_nix_node(mut node: Node<'_>) -> Node<'_> {
     while node.kind() == "parenthesized_expression" {
         let mut cursor = node.walk();
+
         let Some(child) = node.children(&mut cursor).find(|child| child.is_named()) else {
             break;
         };
+
         node = child;
     }
+
     node
 }
 
 fn first_child_of_kind<'a>(node: Node<'a>, kind: &str) -> Option<Node<'a>> {
     let mut cursor = node.walk();
+
     node.children(&mut cursor)
         .find(|child| child.kind() == kind)
 }
@@ -465,23 +493,28 @@ fn complete_source_tiling(spans: Vec<NixSpan>, source: &str) -> Vec<NixSpan> {
 
     let mut tiled = Vec::with_capacity(spans.len() + 2);
     let mut cursor = 0;
+
     for span in spans {
         if cursor < span.start {
             push_interstitial(&mut tiled, source, cursor, span.start);
         }
+
         if span.end > span.start {
             tiled.push(span);
             cursor = cursor.max(span.end);
         }
     }
+
     if cursor < source.len() {
         push_interstitial(&mut tiled, source, cursor, source.len());
     }
+
     normalize_spans(tiled)
 }
 
 fn normalize_spans(spans: Vec<NixSpan>) -> Vec<NixSpan> {
     let mut normalized: Vec<NixSpan> = Vec::with_capacity(spans.len());
+
     for span in spans {
         if let Some(previous) = normalized.last_mut()
             && previous.kind == span.kind
@@ -492,6 +525,7 @@ fn normalize_spans(spans: Vec<NixSpan>) -> Vec<NixSpan> {
             normalized.push(span);
         }
     }
+
     normalized
 }
 
@@ -507,6 +541,7 @@ fn push_interstitial(spans: &mut Vec<NixSpan>, source: &str, start: usize, end: 
     }
 
     let chunk = &source[start..end];
+
     if chunk.is_empty() {
         return;
     }
@@ -537,6 +572,7 @@ fn push_interstitial(spans: &mut Vec<NixSpan>, source: &str, start: usize, end: 
         } else {
             segment_start = line_start;
         }
+
         current_kind = Some(kind);
         line_start = line_end;
     }
@@ -548,6 +584,7 @@ fn push_interstitial(spans: &mut Vec<NixSpan>, source: &str, start: usize, end: 
 
 fn classify_interstitial_line(line: &str, comment_tracker: &mut BlockCommentTracker) -> BlockKind {
     let trimmed = line.trim();
+
     if comment_tracker.chunk_is_comment_only(line, CommentSyntax::of(Language::Nix)) {
         BlockKind::Comment
     } else if trimmed.is_empty() || is_nix_structural_noise(line) {
@@ -559,6 +596,7 @@ fn classify_interstitial_line(line: &str, comment_tracker: &mut BlockCommentTrac
 
 fn is_nix_structural_noise(chunk: &str) -> bool {
     let trimmed = chunk.trim();
+
     !trimmed.is_empty()
         && trimmed
             .chars()

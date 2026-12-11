@@ -67,5 +67,6 @@ fn revision_review_preserves_source_parser_degradation_diagnostics() -> Result<(
         json_array(&String::from_utf8(revision.stdout)?)?,
         json_array(&String::from_utf8(worktree.stdout)?)?,
     );
+
     Ok(())
 }

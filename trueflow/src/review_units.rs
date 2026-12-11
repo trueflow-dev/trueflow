@@ -43,6 +43,7 @@ impl ReviewUnitSpan {
         let rel_start = self.start_byte.checked_sub(parent.start_byte)?;
         let rel_end = self.end_byte.checked_sub(parent.start_byte)?;
         let content = parent.content.get(rel_start..rel_end)?;
+
         Some(Block {
             hash: self.hash.clone(),
             content: content.to_owned(),

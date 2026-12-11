@@ -65,11 +65,13 @@ pub(super) fn project(
         diagnostics: Vec::new(),
     };
     projector.collect_scope(tree.root_node(), None, None, &Visibility::Public)?;
+
     if tree.root_node().has_error() {
         projector.diagnostics.push(ProjectionDiagnostic::new(
             "C/C++ source contains syntax errors; declarations with errors in projected surfaces were omitted",
         ));
     }
+
     Ok((projector.declarations, projector.diagnostics))
 }
 
@@ -83,23 +85,28 @@ impl Projector<'_> {
     ) -> Result<()> {
         let mut pending = Vec::<Part>::new();
         let mut cursor = scope.walk();
+
         for child in scope.named_children(&mut cursor) {
             if child.kind() == "comment" {
                 self.update_pending_comment(child, &mut pending);
                 continue;
             }
+
             if is_preprocessor_container(child.kind()) {
                 pending.clear();
                 self.collect_scope(child, parent_id, parent_name, default_visibility)?;
                 continue;
             }
+
             if let Some(block) = linkage_block(child) {
                 pending.clear();
                 self.collect_scope(block, parent_id, parent_name, default_visibility)?;
                 continue;
             }
+
             if child.kind() == "namespace_definition" {
                 let attachments = std::mem::take(&mut pending);
+
                 if let Some(body) = child.child_by_field_name("body") {
                     self.add_namespace(
                         child,
@@ -110,10 +117,12 @@ impl Projector<'_> {
                         default_visibility,
                     )?;
                 }
+
                 continue;
             }
 
             self.expire_detached_docs(child.start_byte(), &mut pending);
+
             if let Some(specifier) = aggregate_specifier(child)
                 .filter(|specifier| is_aggregate_declaration(child, *specifier))
             {
@@ -128,6 +137,7 @@ impl Projector<'_> {
                 )?;
                 continue;
             }
+
             if let Some(declarators) = callable_declarators(child) {
                 if declarators.len() != 1 {
                     self.diagnostics.push(ProjectionDiagnostic::new(
@@ -136,6 +146,7 @@ impl Projector<'_> {
                     pending.clear();
                     continue;
                 }
+
                 self.add_callable(
                     child,
                     declarators[0],
@@ -147,6 +158,7 @@ impl Projector<'_> {
                 )?;
                 continue;
             }
+
             if matches!(child.kind(), "type_definition" | "alias_declaration") {
                 self.add_type_alias(
                     child,
@@ -157,6 +169,7 @@ impl Projector<'_> {
                 )?;
                 continue;
             }
+
             if child.kind() == "declaration"
                 && let Some(kind) = file_scope_value_kind(child, self.source)
             {
@@ -170,8 +183,10 @@ impl Projector<'_> {
                 )?;
                 continue;
             }
+
             pending.clear();
         }
+
         Ok(())
     }
 
@@ -192,9 +207,11 @@ impl Projector<'_> {
             )));
             return self.collect_scope(body, parent_id.as_ref(), parent_name, &Visibility::Private);
         };
+
         let Some(namespace_name) = node_text(name_node, self.source) else {
             return Ok(());
         };
+
         let (qualifier, name) = namespace_name
             .rsplit_once("::")
             .map_or((None, namespace_name), |(qualifier, name)| {
@@ -204,23 +221,29 @@ impl Projector<'_> {
             .and_then(|qualifier| qualify(parent_name, Some(qualifier)))
             .or_else(|| parent_name.map(str::to_owned));
         let qualified_name = qualify(parent_name, Some(namespace_name));
+
         let Some(signature_range) = namespace_signature_range(item, body, self.source) else {
             return Ok(());
         };
+
         attachments.push(Part {
             range: signature_range,
             role: SourceComponentRole::Signature,
         });
+
         if self.parts_have_errors(item, &attachments) {
             self.diagnostics.push(ProjectionDiagnostic::new(format!(
                 "omitted C++ namespace {namespace_name} because its signature contains a syntax error"
             )));
             return Ok(());
         }
+
         let components = self.components(item, &attachments)?;
+
         if components.is_empty() {
             return Ok(());
         }
+
         let kind = DeclarationKind::Module;
         let projection_text = component_text(&components);
         let hash = projection_hash(self.language, kind, &components);
@@ -272,6 +295,7 @@ impl Projector<'_> {
             .filter(|declaration| declaration.parent_part.as_ref() == Some(&id))
             .map(|declaration| declaration.id.clone())
             .collect();
+
         Ok(())
     }
 
@@ -287,14 +311,17 @@ impl Projector<'_> {
             item.child_by_field_name("name")
         } else {
             let declarators = direct_declarators(item);
+
             if declarators.len() != 1 {
                 self.diagnostics.push(ProjectionDiagnostic::new(
                     "multi-declarator typedef cannot be projected without duplicate ownership",
                 ));
                 return Ok(());
             }
+
             terminal_declarator_name(declarators[0])
         };
+
         let Some(name_node) = name_node else {
             self.diagnostics.push(ProjectionDiagnostic::new(format!(
                 "omitted C/C++ type alias at byte {} because its declarator has no reliable name",
@@ -302,10 +329,13 @@ impl Projector<'_> {
             )));
             return Ok(());
         };
+
         let range = name_node.byte_range();
+
         let Some(name) = self.source.get(range.clone()).map(str::to_owned) else {
             return Ok(());
         };
+
         self.add_inventory_declaration(
             item,
             NameInfo {
@@ -336,12 +366,14 @@ impl Projector<'_> {
         visibility: Visibility,
     ) -> Result<()> {
         let declarators = direct_declarators(item);
+
         if declarators.len() != 1 {
             self.diagnostics.push(ProjectionDiagnostic::new(
                 "multi-declarator C/C++ value declaration cannot be projected without duplicate ownership",
             ));
             return Ok(());
         }
+
         let Some(name_node) = terminal_declarator_name(declarators[0]) else {
             self.diagnostics.push(ProjectionDiagnostic::new(format!(
                 "omitted C/C++ file-scope value at byte {} because its declarator has no reliable name",
@@ -349,10 +381,13 @@ impl Projector<'_> {
             )));
             return Ok(());
         };
+
         let range = name_node.byte_range();
+
         let Some(name) = self.source.get(range.clone()).map(str::to_owned) else {
             return Ok(());
         };
+
         let visibility = if kind == DeclarationKind::Static {
             Visibility::Private
         } else {
@@ -369,6 +404,7 @@ impl Projector<'_> {
                 role: SourceComponentRole::Value,
             },
         };
+
         self.add_inventory_declaration(
             item,
             NameInfo {
@@ -398,6 +434,7 @@ impl Projector<'_> {
         visibility: Visibility,
     ) -> Result<()> {
         attachments.push(surface);
+
         if self.parts_have_errors(item, &attachments) {
             self.diagnostics.push(ProjectionDiagnostic::new(format!(
                 "omitted C/C++ {kind:?} {} because its projected surface contains a syntax error",
@@ -405,10 +442,13 @@ impl Projector<'_> {
             )));
             return Ok(());
         }
+
         let components = self.components(item, &attachments)?;
+
         if components.is_empty() {
             return Ok(());
         }
+
         let projection_text = component_text(&components);
         let hash = projection_hash(self.language, kind, &components);
         let source_ordinal = self.next_ordinal;
@@ -457,6 +497,7 @@ impl Projector<'_> {
             children: Vec::new(),
             type_use_sites,
         });
+
         Ok(())
     }
 
@@ -476,12 +517,14 @@ impl Projector<'_> {
             )));
             return Ok(());
         };
+
         let kind = match specifier.kind() {
             "enum_specifier" => DeclarationKind::Enum,
             "class_specifier" => DeclarationKind::Class,
             "struct_specifier" | "union_specifier" => DeclarationKind::Struct,
             _ => return Ok(()),
         };
+
         if specifier.kind() == "union_specifier" {
             self.diagnostics.push(ProjectionDiagnostic::new(format!(
                 "C/C++ union {} is represented as Struct because the declaration model has no union kind",
@@ -492,6 +535,7 @@ impl Projector<'_> {
         let mut parts = attachments;
         parts.extend(aggregate_parts(item, specifier, self.source));
         let item_end = aggregate_item_end(item, self.source);
+
         if self.parts_have_errors(item, &parts) {
             self.diagnostics.push(ProjectionDiagnostic::new(format!(
                 "omitted C/C++ {kind:?} {} because its projected surface contains a syntax error",
@@ -499,10 +543,13 @@ impl Projector<'_> {
             )));
             return Ok(());
         }
+
         let components = self.components(item, &parts)?;
+
         if components.is_empty() {
             return Ok(());
         }
+
         let projection_text = component_text(&components);
         let hash = projection_hash(self.language, kind, &components);
         let source_ordinal = self.next_ordinal;
@@ -562,6 +609,7 @@ impl Projector<'_> {
                 .map(|declaration| declaration.id.clone())
                 .collect();
         }
+
         Ok(())
     }
 
@@ -574,26 +622,34 @@ impl Projector<'_> {
     ) -> Result<()> {
         let mut pending = Vec::<Part>::new();
         let mut cursor = body.walk();
+
         for child in body.named_children(&mut cursor) {
             if child.kind() == "comment" {
                 self.update_pending_comment(child, &mut pending);
                 continue;
             }
+
             if child.kind() == "access_specifier" {
                 pending.clear();
+
                 if let Some(access) = access_visibility(child, self.source) {
                     *visibility = access;
                 }
+
                 continue;
             }
+
             if is_preprocessor_container(child.kind()) {
-                // Access specifiers inside a conditional block apply textually to the
-                // members that follow it, so the block shares the enclosing visibility.
+                // Access specifiers inside a conditional block apply textually
+                // to the members that follow it, so the block shares the
+                // enclosing visibility.
                 pending.clear();
                 self.collect_member_scope(child, parent_id, parent_name, visibility)?;
                 continue;
             }
+
             self.expire_detached_docs(child.start_byte(), &mut pending);
+
             if let Some(specifier) = aggregate_specifier(child)
                 .filter(|specifier| is_aggregate_declaration(child, *specifier))
             {
@@ -607,6 +663,7 @@ impl Projector<'_> {
                 )?;
                 continue;
             }
+
             if let Some(declarators) = callable_declarators(child) {
                 if declarators.len() != 1 {
                     self.diagnostics.push(ProjectionDiagnostic::new(
@@ -615,6 +672,7 @@ impl Projector<'_> {
                     pending.clear();
                     continue;
                 }
+
                 let friend = child.kind() == "friend_declaration";
                 self.add_callable(
                     child,
@@ -631,8 +689,10 @@ impl Projector<'_> {
                 )?;
                 continue;
             }
+
             pending.clear();
         }
+
         Ok(())
     }
 
@@ -654,6 +714,7 @@ impl Projector<'_> {
             )));
             return Ok(());
         };
+
         let visibility = if name_info.qualifier.is_some() && !member_scope {
             Visibility::Implicit
         } else if !member_scope && has_static_storage(item, self.source) {
@@ -669,13 +730,16 @@ impl Projector<'_> {
             type_node.is_none(),
             member_scope || name_info.qualifier.is_some(),
         );
+
         let Some(signature_range) = callable_signature_range(item, self.source) else {
             return Ok(());
         };
+
         attachments.push(Part {
             range: signature_range,
             role: SourceComponentRole::Signature,
         });
+
         if self.parts_have_errors(item, &attachments) {
             self.diagnostics.push(ProjectionDiagnostic::new(format!(
                 "omitted C/C++ {kind:?} {} because its signature contains a syntax error",
@@ -683,10 +747,13 @@ impl Projector<'_> {
             )));
             return Ok(());
         }
+
         let components = self.components(item, &attachments)?;
+
         if components.is_empty() {
             return Ok(());
         }
+
         let projection_text = component_text(&components);
         let hash = projection_hash(self.language, kind, &components);
         let source_ordinal = self.next_ordinal;
@@ -730,6 +797,7 @@ impl Projector<'_> {
             children: Vec::new(),
             type_use_sites,
         });
+
         Ok(())
     }
 
@@ -743,7 +811,9 @@ impl Projector<'_> {
             pending.clear();
             return;
         };
+
         let leading = doc_comment(text) == Some(DocComment::Leading);
+
         if !leading
             || pending.last().is_some_and(|previous| {
                 !immediately_precedes(self.source, previous.range.end, comment.start_byte())
@@ -751,6 +821,7 @@ impl Projector<'_> {
         {
             pending.clear();
         }
+
         if leading {
             pending.push(Part {
                 range: whole_comment_line(self.source, comment.byte_range()),
@@ -775,12 +846,14 @@ impl Projector<'_> {
 
 fn aggregate_parts(item: Node<'_>, specifier: Node<'_>, source: &str) -> Vec<Part> {
     let item_end = aggregate_item_end(item, source);
+
     let Some(body) = specifier.child_by_field_name("body") else {
         return vec![Part {
             range: item.start_byte()..item_end,
             role: SourceComponentRole::AggregateShape,
         }];
     };
+
     if specifier.kind() == "enum_specifier" {
         return enum_parts(item.start_byte()..item_end, body, source);
     }
@@ -797,9 +870,11 @@ fn aggregate_parts(item: Node<'_>, specifier: Node<'_>, source: &str) -> Vec<Par
         last_shape_member_end: None,
     };
     let mut cursor = body.walk();
+
     for member in body.named_children(&mut cursor) {
         shape.push_member(member);
     }
+
     shape.flush_docs();
     let ShapeBuilder {
         mut parts,
@@ -808,26 +883,31 @@ fn aggregate_parts(item: Node<'_>, specifier: Node<'_>, source: &str) -> Vec<Par
     } = shape;
     let close_start =
         whitespace_suffix_start(source, previous_end, body.end_byte().saturating_sub(1));
+
     if close_start < body.end_byte() {
         parts.push(Part {
             range: close_start..body.end_byte(),
             role: SourceComponentRole::AggregateShape,
         });
     }
+
     if body.end_byte() < item_end {
         parts.push(Part {
             range: body.end_byte()..item_end,
             role: SourceComponentRole::AggregateShape,
         });
     }
+
     parts
 }
 
-/// An enum is one shape whose enumerator documentation comments are Documentation parts.
+/// An enum is one shape whose enumerator documentation comments are
+/// Documentation parts.
 fn enum_parts(range: Range<usize>, body: Node<'_>, source: &str) -> Vec<Part> {
     let mut parts = Vec::new();
     let mut start = range.start;
     let mut cursor = body.walk();
+
     for comment in body
         .named_children(&mut cursor)
         .filter(|child| child.kind() == "comment")
@@ -835,6 +915,7 @@ fn enum_parts(range: Range<usize>, body: Node<'_>, source: &str) -> Vec<Part> {
         if node_text(comment, source).and_then(doc_comment).is_none() {
             continue;
         }
+
         let line = whole_comment_line(source, comment.byte_range());
         parts.push(Part {
             range: start..line.start,
@@ -846,6 +927,7 @@ fn enum_parts(range: Range<usize>, body: Node<'_>, source: &str) -> Vec<Part> {
             role: SourceComponentRole::Documentation,
         });
     }
+
     parts.push(Part {
         range: start..range.end,
         role: SourceComponentRole::AggregateShape,
@@ -858,7 +940,8 @@ fn enum_parts(range: Range<usize>, body: Node<'_>, source: &str) -> Vec<Part> {
 enum MemberShape {
     /// Field-like syntax projected into the aggregate shape.
     Shape,
-    /// A callable or nested aggregate child that exclusively owns its surface and docs.
+    /// A callable or nested aggregate child that exclusively owns its surface
+    /// and docs.
     Child,
     /// Syntax that neither the shape nor a child projects.
     Ignored,
@@ -868,6 +951,7 @@ fn member_shape(member: Node<'_>) -> MemberShape {
     let owned_by_child = contains_callable_declarator(member)
         || aggregate_specifier(member)
             .is_some_and(|specifier| is_aggregate_declaration(member, specifier));
+
     match (member.kind(), owned_by_child) {
         (_, true) => MemberShape::Child,
         ("access_specifier" | "field_declaration" | "declaration", false) => MemberShape::Shape,
@@ -875,16 +959,19 @@ fn member_shape(member: Node<'_>) -> MemberShape {
     }
 }
 
-/// Builds an aggregate body's shape parts. Leading documentation follows the member collector's
-/// attachment rules: docs immediately preceding a child belong to that child, every other
-/// documentation comment belongs to the shape.
+/// Builds an aggregate body's shape parts. Leading documentation follows the
+/// member collector's attachment rules: docs immediately preceding a child
+/// belong to that child, every other documentation comment belongs to the
+/// shape.
 struct ShapeBuilder<'a> {
     source: &'a str,
     parts: Vec<Part>,
     previous_end: usize,
-    /// Contiguous leading documentation awaiting its owner, as (whitespace prefix start, line).
+    /// Contiguous leading documentation awaiting its owner, as (whitespace
+    /// prefix start, line).
     pending_docs: Vec<(usize, Range<usize>)>,
-    /// End of the last member projected into the shape, which may carry trailing `///<` docs.
+    /// End of the last member projected into the shape, which may carry
+    /// trailing `///<` docs.
     last_shape_member_end: Option<usize>,
 }
 
@@ -911,22 +998,27 @@ impl ShapeBuilder<'_> {
             self.push_comment(member);
             return;
         }
+
         self.last_shape_member_end = None;
+
         if is_preprocessor_container(member.kind()) {
             self.flush_docs();
             self.push_preprocessor(member);
             return;
         }
+
         let shape = member_shape(member);
         let docs_owned_by_child = matches!(shape, MemberShape::Child)
             && self.pending_docs.last().is_some_and(|(_, line)| {
                 immediately_precedes(self.source, line.end, member.start_byte())
             });
+
         if docs_owned_by_child {
             self.pending_docs.clear();
         } else {
             self.flush_docs();
         }
+
         let prefix_start =
             whitespace_suffix_start(self.source, self.previous_end, member.start_byte());
         let member_end = if member.kind() == "access_specifier" {
@@ -934,6 +1026,7 @@ impl ShapeBuilder<'_> {
         } else {
             member.end_byte()
         };
+
         match shape {
             MemberShape::Shape if member.kind() == "access_specifier" => {
                 self.push_part(
@@ -952,6 +1045,7 @@ impl ShapeBuilder<'_> {
             }
             MemberShape::Child | MemberShape::Ignored => {}
         }
+
         self.previous_end = member_end;
     }
 
@@ -962,6 +1056,7 @@ impl ShapeBuilder<'_> {
             .last_shape_member_end
             .is_some_and(|end| immediately_precedes(self.source, end, comment.start_byte()));
         self.last_shape_member_end = None;
+
         match kind {
             Some(DocComment::Trailing) if trails_shape_member => {
                 self.push_part(
@@ -977,6 +1072,7 @@ impl ShapeBuilder<'_> {
                 }) {
                     self.flush_docs();
                 }
+
                 let prefix_lower = self
                     .pending_docs
                     .last()
@@ -992,21 +1088,25 @@ impl ShapeBuilder<'_> {
         }
     }
 
-    /// Conditional directives inside an aggregate body are part of its shape; the members they
-    /// guard are projected exactly as unguarded members.
+    /// Conditional directives inside an aggregate body are part of its shape;
+    /// the members they guard are projected exactly as unguarded members.
     fn push_preprocessor(&mut self, directive: Node<'_>) {
         let mut cursor = directive.walk();
+
         for (index, child) in directive.children(&mut cursor).enumerate() {
             let field = u32::try_from(index)
                 .ok()
                 .and_then(|index| directive.field_name_for_child(index));
+
             if child.is_named() && !matches!(field, Some("condition" | "name")) {
                 self.push_member(child);
                 continue;
             }
+
             if node_text(child, self.source).is_none_or(|text| text.trim().is_empty()) {
                 continue;
             }
+
             self.flush_docs();
             self.last_shape_member_end = None;
             self.push_part(
@@ -1016,6 +1116,7 @@ impl ShapeBuilder<'_> {
             );
             self.previous_end = child.end_byte();
         }
+
         self.flush_docs();
     }
 }
@@ -1026,6 +1127,7 @@ fn field_shape_parts(field: Node<'_>) -> Vec<Part> {
     removals.sort_by_key(|range| range.start);
     let mut parts = Vec::new();
     let mut start = field.start_byte();
+
     for removal in removals {
         if removal.start > start {
             parts.push(Part {
@@ -1033,14 +1135,17 @@ fn field_shape_parts(field: Node<'_>) -> Vec<Part> {
                 role: SourceComponentRole::AggregateShape,
             });
         }
+
         start = start.max(removal.end);
     }
+
     if start < field.end_byte() {
         parts.push(Part {
             range: start..field.end_byte(),
             role: SourceComponentRole::AggregateShape,
         });
     }
+
     parts
 }
 
@@ -1054,16 +1159,21 @@ fn collect_initializer_removals(node: Node<'_>, removals: &mut Vec<Range<usize>>
         removals.push(initializer_removal(declarator.end_byte(), value));
         return;
     }
+
     let mut cursor = node.walk();
     let mut last_declarator_end = None;
+
     for (index, child) in node.children(&mut cursor).enumerate() {
         let Ok(index) = u32::try_from(index) else {
             break;
         };
+
         let field_name = node.field_name_for_child(index);
+
         if field_name == Some("declarator") {
             last_declarator_end = Some(child.end_byte());
         }
+
         if field_name == Some("default_value") {
             removals.push(initializer_removal(
                 last_declarator_end.unwrap_or(node.start_byte()),
@@ -1085,9 +1195,11 @@ fn callable_signature_range(item: Node<'_>, source: &str) -> Option<Range<usize>
         .child_by_field_name("body")
         .map(|body| body.start_byte())
         .unwrap_or(item.end_byte());
+
     if let Some(initializers) = direct_named_child(function, "field_initializer_list") {
         end = end.min(initializers.start_byte());
     }
+
     if item.kind() == "template_declaration" {
         end = end.min(
             function
@@ -1096,6 +1208,7 @@ fn callable_signature_range(item: Node<'_>, source: &str) -> Option<Range<usize>
                 .unwrap_or(item.end_byte()),
         );
     }
+
     while end > item.start_byte()
         && source
             .as_bytes()
@@ -1104,11 +1217,13 @@ fn callable_signature_range(item: Node<'_>, source: &str) -> Option<Range<usize>
     {
         end -= 1;
     }
+
     (end > item.start_byte()).then_some(item.start_byte()..end)
 }
 
 fn namespace_signature_range(item: Node<'_>, body: Node<'_>, source: &str) -> Option<Range<usize>> {
     let mut end = body.start_byte();
+
     while end > item.start_byte()
         && source
             .as_bytes()
@@ -1117,11 +1232,13 @@ fn namespace_signature_range(item: Node<'_>, body: Node<'_>, source: &str) -> Op
     {
         end -= 1;
     }
+
     (end > item.start_byte()).then_some(item.start_byte()..end)
 }
 
 fn direct_declarators(node: Node<'_>) -> Vec<Node<'_>> {
     let mut cursor = node.walk();
+
     node.children_by_field_name("declarator", &mut cursor)
         .collect()
 }
@@ -1132,6 +1249,7 @@ fn file_scope_value_kind(node: Node<'_>, source: &str) -> Option<DeclarationKind
         .named_children(&mut cursor)
         .filter(|child| matches!(child.kind(), "storage_class_specifier" | "type_qualifier"));
     let mut constant = false;
+
     for modifier in modifiers {
         match node_text(modifier, source).map(str::trim) {
             Some("static") => return Some(DeclarationKind::Static),
@@ -1139,6 +1257,7 @@ fn file_scope_value_kind(node: Node<'_>, source: &str) -> Option<DeclarationKind
             _ => {}
         }
     }
+
     constant.then_some(DeclarationKind::Constant)
 }
 
@@ -1149,11 +1268,13 @@ fn value_key_discriminator(item: Node<'_>, source: &str) -> String {
         .collect()
 }
 
-/// The body of a lambda initializer, which never enters the value's review surface.
+/// The body of a lambda initializer, which never enters the value's review
+/// surface.
 fn lambda_body(declarator: Node<'_>) -> Option<Node<'_>> {
     if declarator.kind() != "init_declarator" {
         return None;
     }
+
     declarator
         .child_by_field_name("value")
         .filter(|value| value.kind() == "lambda_expression")?
@@ -1172,8 +1293,10 @@ fn collect_entity_declarators<'a>(node: Node<'a>, found: &mut Vec<Node<'a>>) {
         if node.kind() == "operator_cast" || !is_function_pointer_variable(node) {
             found.push(node);
         }
+
         return;
     }
+
     if matches!(
         node.kind(),
         "parameter_declaration"
@@ -1183,7 +1306,9 @@ fn collect_entity_declarators<'a>(node: Node<'a>, found: &mut Vec<Node<'a>>) {
     ) {
         return;
     }
+
     let mut cursor = node.walk();
+
     for child in node.named_children(&mut cursor) {
         collect_entity_declarators(child, found);
     }
@@ -1193,15 +1318,19 @@ fn is_function_pointer_variable(function: Node<'_>) -> bool {
     let Some(mut declarator) = function.child_by_field_name("declarator") else {
         return false;
     };
+
     if declarator.kind() != "parenthesized_declarator" {
         return false;
     }
+
     while let Some(child) = declarator.child_by_field_name("declarator") {
         if child.kind() == "pointer_declarator" {
             return true;
         }
+
         declarator = child;
     }
+
     false
 }
 
@@ -1216,17 +1345,20 @@ fn function_node(node: Node<'_>) -> Option<Node<'_>> {
     ) {
         return contains_callable_syntax(node).then_some(node);
     }
+
     if matches!(
         node.kind(),
         "template_declaration" | "friend_declaration" | "linkage_specification"
     ) {
         let mut cursor = node.walk();
+
         for child in node.named_children(&mut cursor) {
             if let Some(function) = function_node(child) {
                 return Some(function);
             }
         }
     }
+
     None
 }
 
@@ -1234,11 +1366,14 @@ fn contains_callable_syntax(node: Node<'_>) -> bool {
     if matches!(node.kind(), "function_declarator" | "operator_cast") {
         return true;
     }
+
     // Callables inside a nested aggregate body belong to that aggregate.
     if node.kind() == "field_declaration_list" {
         return false;
     }
+
     let mut cursor = node.walk();
+
     node.named_children(&mut cursor)
         .any(contains_callable_syntax)
 }
@@ -1253,7 +1388,9 @@ fn callable_name(declarator: Node<'_>, source: &str) -> Option<NameInfo> {
             qualifier: None,
         });
     }
+
     let mut current = declarator.child_by_field_name("declarator")?;
+
     loop {
         match current.kind() {
             "identifier" | "field_identifier" | "operator_name" | "destructor_name" => {
@@ -1283,7 +1420,9 @@ fn callable_name_from_name_node(node: Node<'_>, source: &str) -> Option<NameInfo
     if node.kind() == "operator_cast" {
         return callable_name(node, source);
     }
+
     let range = node.byte_range();
+
     Some(NameInfo {
         name: source.get(range.clone())?.to_owned(),
         range,
@@ -1300,9 +1439,11 @@ fn callable_kind(
     if name.starts_with("operator") {
         return DeclarationKind::Operator;
     }
+
     if name.starts_with('~') {
         return DeclarationKind::Destructor;
     }
+
     if missing_return_type
         && parent_name.is_some_and(|parent| {
             parent
@@ -1314,12 +1455,14 @@ fn callable_kind(
     {
         return DeclarationKind::Constructor;
     }
+
     if member {
         DeclarationKind::Method
     } else {
         DeclarationKind::Function
     }
 }
+
 fn is_callable_kind(kind: DeclarationKind) -> bool {
     matches!(
         kind,
@@ -1338,6 +1481,7 @@ fn aggregate_specifier(node: Node<'_>) -> Option<Node<'_>> {
     ) {
         return Some(node);
     }
+
     if matches!(
         node.kind(),
         "declaration"
@@ -1347,12 +1491,14 @@ fn aggregate_specifier(node: Node<'_>) -> Option<Node<'_>> {
             | "friend_declaration"
     ) {
         let mut cursor = node.walk();
+
         for child in node.named_children(&mut cursor) {
             if let Some(specifier) = aggregate_specifier(child) {
                 return Some(specifier);
             }
         }
     }
+
     None
 }
 
@@ -1360,7 +1506,9 @@ fn is_aggregate_declaration(item: Node<'_>, specifier: Node<'_>) -> bool {
     if specifier.child_by_field_name("body").is_some() || item.id() == specifier.id() {
         return true;
     }
+
     let mut cursor = item.walk();
+
     !item.named_children(&mut cursor).any(|child| {
         child.id() != specifier.id()
             && matches!(
@@ -1388,9 +1536,11 @@ fn aggregate_name(item: Node<'_>, specifier: Node<'_>, source: &str) -> Option<N
             qualifier: None,
         });
     }
+
     let name = specifier.child_by_field_name("name")?;
     let range = name.byte_range();
     let text = source.get(range.clone())?;
+
     Some(NameInfo {
         name: text.rsplit("::").next().unwrap_or(text).to_owned(),
         range,
@@ -1403,6 +1553,7 @@ fn terminal_declarator_name(mut node: Node<'_>) -> Option<Node<'_>> {
         if matches!(node.kind(), "type_identifier" | "identifier") {
             return Some(node);
         }
+
         node = node.child_by_field_name("declarator")?;
     }
 }
@@ -1414,14 +1565,17 @@ fn aggregate_item_end(item: Node<'_>, source: &str) -> usize {
     ) {
         return item.end_byte();
     }
+
     let bytes = source.as_bytes();
     let mut end = item.end_byte();
+
     while bytes
         .get(end)
         .is_some_and(|byte| matches!(byte, b' ' | b'\t'))
     {
         end += 1;
     }
+
     if bytes.get(end) == Some(&b';') {
         end + 1
     } else {
@@ -1432,12 +1586,14 @@ fn aggregate_item_end(item: Node<'_>, source: &str) -> usize {
 fn access_specifier_end(node: Node<'_>, source: &str) -> usize {
     let bytes = source.as_bytes();
     let mut end = node.end_byte();
+
     while bytes
         .get(end)
         .is_some_and(|byte| matches!(byte, b' ' | b'\t'))
     {
         end += 1;
     }
+
     if bytes.get(end) == Some(&b':') {
         end + 1
     } else {
@@ -1463,15 +1619,18 @@ fn materialize_components(
     let mut parts = parts.to_vec();
     parts.sort_by_key(|part| part.range.start);
     let mut boundaries = Vec::new();
+
     for part in &parts {
         boundaries.push(part.range.start);
         boundaries.push(part.range.end);
+
         for attribute in attributes {
             if attribute.start < part.range.end && attribute.end > part.range.start {
                 boundaries.push(attribute.start.max(part.range.start));
                 boundaries.push(attribute.end.min(part.range.end));
             }
         }
+
         for comment in comments {
             if comment.range.start < part.range.end && comment.range.end > part.range.start {
                 boundaries.push(comment.range.start.max(part.range.start));
@@ -1479,18 +1638,22 @@ fn materialize_components(
             }
         }
     }
+
     boundaries.sort_unstable();
     boundaries.dedup();
 
     let mut components = Vec::new();
+
     for pair in boundaries.windows(2) {
         let range = pair[0]..pair[1];
+
         let Some(part) = parts
             .iter()
             .find(|part| part.range.start <= range.start && part.range.end >= range.end)
         else {
             continue;
         };
+
         if part.role != SourceComponentRole::Documentation
             && comments
                 .iter()
@@ -1498,6 +1661,7 @@ fn materialize_components(
         {
             continue;
         }
+
         let role = if attributes
             .iter()
             .any(|attribute| attribute.start <= range.start && attribute.end >= range.end)
@@ -1509,6 +1673,7 @@ fn materialize_components(
         let text = source
             .get(range.clone())
             .context("C/C++ declaration component was not on UTF-8 boundaries")?;
+
         if !text.is_empty() {
             components.push(SourceComponent {
                 role,
@@ -1517,6 +1682,7 @@ fn materialize_components(
             });
         }
     }
+
     Ok(components)
 }
 
@@ -1528,12 +1694,14 @@ fn attribute_ranges(item: Node<'_>, parts: &[Part]) -> Vec<Range<usize>> {
 
 fn collect_attribute_ranges(node: Node<'_>, parts: &[Part], ranges: &mut Vec<Range<usize>>) {
     let node_range = node.byte_range();
+
     if !parts
         .iter()
         .any(|part| node_range.start < part.range.end && node_range.end > part.range.start)
     {
         return;
     }
+
     if matches!(
         node.kind(),
         "attribute_declaration" | "attribute_specifier" | "ms_declspec_modifier"
@@ -1541,7 +1709,9 @@ fn collect_attribute_ranges(node: Node<'_>, parts: &[Part], ranges: &mut Vec<Ran
         ranges.push(node_range);
         return;
     }
+
     let mut cursor = node.walk();
+
     for child in node.named_children(&mut cursor) {
         collect_attribute_ranges(child, parts, ranges);
     }
@@ -1553,7 +1723,9 @@ fn collect_comments(node: Node<'_>, source: &str, comments: &mut Vec<Comment>) {
         comments.push(Comment { range });
         return;
     }
+
     let mut cursor = node.walk();
+
     for child in node.named_children(&mut cursor) {
         collect_comments(child, source, comments);
     }
@@ -1562,23 +1734,27 @@ fn collect_comments(node: Node<'_>, source: &str, comments: &mut Vec<Comment>) {
 fn whole_comment_line(source: &str, range: Range<usize>) -> Range<usize> {
     let bytes = source.as_bytes();
     let mut end = range.end;
+
     while bytes
         .get(end)
         .is_some_and(|byte| matches!(byte, b' ' | b'\t'))
     {
         end += 1;
     }
+
     if bytes.get(end) == Some(&b'\r') {
         end += 1;
     }
+
     if bytes.get(end) == Some(&b'\n') {
         end += 1;
     }
+
     range.start..end
 }
 
-/// A Doxygen comment, which documents the declaration that follows it (`///`, `/** */`) or the
-/// member it trails on the same line (`///<`, `/**< */`).
+/// A Doxygen comment, which documents the declaration that follows it (`///`,
+/// `/** */`) or the member it trails on the same line (`///<`, `/**< */`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DocComment {
     Leading,
@@ -1587,6 +1763,7 @@ enum DocComment {
 
 fn doc_comment(text: &str) -> Option<DocComment> {
     let trimmed = text.trim_start();
+
     if ["///<", "//!<", "/**<", "/*!<"]
         .iter()
         .any(|marker| trimmed.starts_with(marker))
@@ -1611,9 +1788,11 @@ fn immediately_precedes(source: &str, previous_end: usize, next_start: usize) ->
 fn whitespace_suffix_start(source: &str, lower: usize, end: usize) -> usize {
     let bytes = source.as_bytes();
     let mut start = end;
+
     while start > lower && bytes.get(start - 1).is_some_and(u8::is_ascii_whitespace) {
         start -= 1;
     }
+
     start
 }
 
@@ -1621,17 +1800,22 @@ fn has_syntax_error_in_parts(node: Node<'_>, parts: &[Part]) -> bool {
     if !node.has_error() {
         return false;
     }
+
     let node_range = node.byte_range();
+
     if !parts
         .iter()
         .any(|part| node_range.start < part.range.end && node_range.end >= part.range.start)
     {
         return false;
     }
+
     if node.is_error() || node.is_missing() {
         return true;
     }
+
     let mut cursor = node.walk();
+
     node.children(&mut cursor)
         .any(|child| has_syntax_error_in_parts(child, parts))
 }
@@ -1666,11 +1850,13 @@ fn collect_type_identifiers(
     sites: &mut Vec<TypeUseSite>,
 ) -> Result<()> {
     let range = node.byte_range();
+
     if !components.iter().any(|component| {
         range.start < component.source_range.end && range.end > component.source_range.start
     }) {
         return Ok(());
     }
+
     if node.kind() == "type_identifier"
         && range != *declaration_name
         && !is_template_parameter_name(node)
@@ -1687,7 +1873,9 @@ fn collect_type_identifiers(
             source_range: range,
         });
     }
+
     let mut cursor = node.walk();
+
     for child in node.named_children(&mut cursor) {
         collect_type_identifiers(
             child,
@@ -1698,6 +1886,7 @@ fn collect_type_identifiers(
             sites,
         )?;
     }
+
     Ok(())
 }
 
@@ -1725,6 +1914,7 @@ fn type_use_role(mut node: Node<'_>, declaration_kind: DeclarationKind) -> TypeU
             _ => node = parent,
         }
     }
+
     if is_callable_kind(declaration_kind) {
         TypeUseRole::Return
     } else {
@@ -1736,6 +1926,7 @@ fn is_template_parameter_name(node: Node<'_>) -> bool {
     let Some(parent) = node.parent() else {
         return false;
     };
+
     match parent.kind() {
         "type_parameter_declaration" | "variadic_type_parameter_declaration" => true,
         "optional_type_parameter_declaration" => parent
@@ -1747,6 +1938,7 @@ fn is_template_parameter_name(node: Node<'_>) -> bool {
 
 fn direct_named_child<'a>(node: Node<'a>, kind: &str) -> Option<Node<'a>> {
     let mut cursor = node.walk();
+
     node.named_children(&mut cursor)
         .find(|child| child.kind() == kind)
 }
@@ -1755,12 +1947,15 @@ fn has_static_storage(node: Node<'_>, source: &str) -> bool {
     if matches!(node.kind(), "compound_statement" | "try_statement") {
         return false;
     }
+
     if node.kind() == "storage_class_specifier"
         && node_text(node, source).is_some_and(|text| text.trim() == "static")
     {
         return true;
     }
+
     let mut cursor = node.walk();
+
     node.named_children(&mut cursor)
         .any(|child| has_static_storage(child, source))
 }
@@ -1772,12 +1967,14 @@ fn is_preprocessor_container(kind: &str) -> bool {
     )
 }
 
-/// The declaration list of an `extern "C" { ... }` block, whose members are file-scope
-/// declarations. A single-declaration `extern "C" int f(void);` is projected as one callable.
+/// The declaration list of an `extern "C" { ... }` block, whose members are
+/// file-scope declarations. A single-declaration `extern "C" int f(void);` is
+/// projected as one callable.
 fn linkage_block(node: Node<'_>) -> Option<Node<'_>> {
     if node.kind() != "linkage_specification" {
         return None;
     }
+
     node.child_by_field_name("body")
         .filter(|body| body.kind() == "declaration_list")
 }

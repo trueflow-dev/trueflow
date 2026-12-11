@@ -33,6 +33,7 @@ impl DeclarationReviewDiffBatch {
             capture_diagnostics: Vec::new(),
         }
     }
+
     pub fn with_capability_notices(
         mut self,
         capability_notices: Vec<DeclarationFileCapability>,
@@ -41,7 +42,8 @@ impl DeclarationReviewDiffBatch {
         self
     }
 
-    /// Files capture skipped, such as invalid UTF-8; they keep the review partial.
+    /// Files capture skipped, such as invalid UTF-8; they keep the review
+    /// partial.
     pub fn with_capture_diagnostics(mut self, capture_diagnostics: Vec<CaptureDiagnostic>) -> Self {
         self.capture_diagnostics = capture_diagnostics;
         self
@@ -54,12 +56,14 @@ impl DeclarationReviewDiffBatch {
     pub fn diff(&self) -> &DeclarationDiff {
         &self.diff
     }
+
     pub fn capability_notices(&self) -> &[DeclarationFileCapability] {
         &self.capability_notices
     }
 }
 
-/// Inputs needed to collect declaration review targets without re-reading source files.
+/// Inputs needed to collect declaration review targets without re-reading
+/// source files.
 #[derive(Debug, Clone)]
 pub struct DeclarationReviewQuery {
     batches: Vec<DeclarationReviewDiffBatch>,
@@ -129,11 +133,13 @@ struct OrderedItem {
     item: CollectedDeclarationItem,
 }
 
-/// Collect canonical declaration review items from immutable snapshot/diff batches.
+/// Collect canonical declaration review items from immutable snapshot/diff
+/// batches.
 ///
-/// Collection deliberately does not accept block filters: every projected visibility is
-/// reviewable. A diff unit must identify exactly one snapshot pair by its pair and endpoint
-/// snapshot IDs, so repeated comparison labels and byte-identical captures remain distinct.
+/// Collection deliberately does not accept block filters: every projected
+/// visibility is reviewable. A diff unit must identify exactly one snapshot
+/// pair by its pair and endpoint snapshot IDs, so repeated comparison labels
+/// and byte-identical captures remain distinct.
 pub fn collect_declaration_review(
     query: &DeclarationReviewQuery,
 ) -> Result<CollectedDeclarationReview> {
@@ -158,6 +164,7 @@ pub fn collect_declaration_review(
             if !unit.review_target {
                 continue;
             }
+
             reviewable_unit_count += 1;
 
             if query.reviewed_target_ids.contains(&declaration.id) {
@@ -167,6 +174,7 @@ pub fn collect_declaration_review(
             let latest_verdict = coverage
                 .binding_for(&unit.snapshot_pair_id, &declaration.id)
                 .map(|binding| binding.verdict().clone());
+
             if latest_verdict == Some(Verdict::Approved) {
                 continue;
             }
@@ -270,6 +278,7 @@ fn resolve_snapshot_pair<'a>(
         if pair.id != unit.snapshot_pair_id {
             continue;
         }
+
         pair_id_count += 1;
         let endpoints_match = match unit.change_kind {
             DeclarationChangeKind::Added => {
@@ -284,6 +293,7 @@ fn resolve_snapshot_pair<'a>(
                 pair.base.as_ref().map(|snapshot| &snapshot.id) == unit.base_snapshot_id.as_ref()
             }
         };
+
         if endpoints_match {
             resolved_count += 1;
             resolved = Some(pair);
@@ -331,6 +341,7 @@ fn display_side<'a>(
                     unit.snapshot_pair_id.as_str()
                 )
             })?;
+
             Ok((snapshot, declaration))
         }
         DeclarationChangeKind::Changed => {
@@ -351,6 +362,7 @@ fn display_side<'a>(
                     unit.snapshot_pair_id.as_str()
                 )
             })?;
+
             Ok((snapshot, declaration))
         }
         DeclarationChangeKind::Deleted => {
@@ -371,14 +383,16 @@ fn display_side<'a>(
                     unit.snapshot_pair_id.as_str()
                 )
             })?;
+
             Ok((snapshot, declaration))
         }
     }
 }
 
-/// Every language without a declaration projector has Unsupported capabilities, so the
-/// capability alone decides; partial projectors such as Nix and Just are never unsupported.
-/// Capture reports such files as capability notices without loading them.
+/// Every language without a declaration projector has Unsupported capabilities,
+/// so the capability alone decides; partial projectors such as Nix and Just are
+/// never unsupported. Capture reports such files as capability notices without
+/// loading them.
 fn collect_unsupported_languages(
     batch: &DeclarationReviewDiffBatch,
     unsupported_languages: &mut Vec<Language>,

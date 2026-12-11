@@ -13,12 +13,14 @@ pub fn copy_dir_all(src: &Path, dst: &Path) -> Result<()> {
         .with_context(|| format!("failed to read fixture dir {}", src.display()))?
     {
         let entry = entry?;
+
         if entry.file_name() == OsStr::new(FIXTURE_PLACEHOLDER) {
             continue;
         }
 
         let file_type = entry.file_type()?;
         let target = dst.join(entry.file_name());
+
         if file_type.is_dir() {
             copy_dir_all(&entry.path(), &target)?;
         } else if file_type.is_file() {

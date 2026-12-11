@@ -85,6 +85,7 @@ impl ReviewOrder {
             .collect::<HashMap<_, _>>();
         let mut accepted = HashSet::with_capacity(priority_prefix.len());
         let mut ordered = Vec::with_capacity(canonical.len());
+
         for node_id in priority_prefix.iter().copied() {
             if accepted.insert(node_id)
                 && let Some(cursor) = cursor_by_node.get(&node_id)
@@ -92,6 +93,7 @@ impl ReviewOrder {
                 ordered.push((*cursor).clone());
             }
         }
+
         for cursor in canonical {
             if accepted.insert(cursor.node_id) {
                 ordered.push(cursor);
@@ -107,6 +109,7 @@ impl ReviewOrder {
             .enumerate()
             .map(|(index, cursor)| (cursor.node_id, index))
             .collect::<HashMap<_, _>>();
+
         Self {
             ordered,
             index_by_node,
@@ -125,6 +128,7 @@ impl ReviewOrder {
         let Some(index) = self.index_by_node.get(&parent).copied() else {
             return false;
         };
+
         let mut ordered = std::mem::take(&mut self.ordered);
         ordered.splice(
             index..=index,
@@ -139,6 +143,7 @@ impl ReviewOrder {
     pub fn iter_node_ids(&self) -> impl Iterator<Item = TreeNodeId> + '_ {
         self.ordered.iter().map(|cursor| cursor.node_id)
     }
+
     pub fn first_reviewable_block(&self) -> Option<TreeNodeId> {
         self.ordered.first().map(|cursor| cursor.node_id)
     }
@@ -151,6 +156,7 @@ impl ReviewOrder {
         match anchor {
             ReviewAnchor::Block(current) => {
                 let index = *self.index_by_node.get(&current)?;
+
                 self.ordered
                     .iter()
                     .skip(index + 1)
@@ -201,6 +207,7 @@ fn review_item(tree: &Tree, node_id: TreeNodeId) -> Option<(u8, u8, ReviewCursor
         start_line: block.start_line,
         node_id,
     };
+
     Some((group_rank, band_rank, cursor))
 }
 
@@ -260,6 +267,7 @@ pub(crate) fn is_test_block(path: &RepoPath, node: &TreeNode) -> bool {
 
 fn is_test_path(path: &RepoPath) -> bool {
     let path = Path::new(path.as_str());
+
     if path
         .components()
         .filter_map(|component| component.as_os_str().to_str())
@@ -271,6 +279,7 @@ fn is_test_path(path: &RepoPath) -> bool {
     let Some(file_name) = path.file_name().and_then(|name| name.to_str()) else {
         return false;
     };
+
     let lower = file_name.to_ascii_lowercase();
 
     lower.starts_with("test_")

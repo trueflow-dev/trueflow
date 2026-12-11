@@ -30,6 +30,7 @@ fn parser_language(_content: &str) -> TsLanguage {
 
 fn split_top_level(root: Node<'_>, content: &SourceText<'_>, lang: Language) -> Result<Vec<Block>> {
     let values = root_json_values(root);
+
     if values.is_empty() {
         return Ok(vec![create_file_block(
             content,
@@ -85,6 +86,7 @@ fn split_object_children(
     lang: Language,
 ) -> Result<Vec<Block>> {
     let pairs = object_pairs(object);
+
     if pairs.is_empty() {
         return Ok(vec![create_file_block(
             &content[range_start..range_end],
@@ -98,6 +100,7 @@ fn split_object_children(
 
     let mut blocks = Vec::new();
     let mut last_end = range_start;
+
     for pair in pairs {
         push_non_empty_gap(&mut blocks, content, last_end, pair.start_byte(), lang)?;
         blocks.push(create_file_block(
@@ -123,6 +126,7 @@ fn split_array_children(
     lang: Language,
 ) -> Result<Vec<Block>> {
     let items = array_items(array);
+
     if items.is_empty() {
         return Ok(vec![create_file_block(
             &content[range_start..range_end],
@@ -136,6 +140,7 @@ fn split_array_children(
 
     let mut blocks = Vec::new();
     let mut last_end = range_start;
+
     for item in items {
         push_non_empty_gap(&mut blocks, content, last_end, item.start_byte(), lang)?;
         blocks.push(create_file_block(
@@ -155,6 +160,7 @@ fn split_array_children(
 
 fn root_json_values(root: Node<'_>) -> Vec<Node<'_>> {
     let mut cursor = root.walk();
+
     root.named_children(&mut cursor)
         .filter(|child| child.kind() != "comment")
         .collect()
@@ -162,6 +168,7 @@ fn root_json_values(root: Node<'_>) -> Vec<Node<'_>> {
 
 fn object_pairs(object: Node<'_>) -> Vec<Node<'_>> {
     let mut cursor = object.walk();
+
     object
         .named_children(&mut cursor)
         .filter(|child| child.kind() == "pair")
@@ -215,6 +222,7 @@ fn split_composite_children(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
 
     let tree = parse_tree(&source)?;
     let root = tree.root_node();
+
     let Some(composite) = composite_node_from_block(root, needs_pair_wrapper) else {
         return Ok(vec![create_sub_block(
             block,
@@ -289,6 +297,7 @@ fn looks_like_json_pair(content: &str) -> bool {
 
 fn composite_node_from_block(root: Node<'_>, needs_pair_wrapper: bool) -> Option<Node<'_>> {
     let value = root_json_values(root).into_iter().next()?;
+
     if !needs_pair_wrapper {
         return matches!(value.kind(), "object" | "array").then_some(value);
     }
@@ -310,6 +319,7 @@ fn push_non_empty_gap(
     }
 
     let chunk = &content[start..end];
+
     if chunk.is_empty() || chunk.trim().is_empty() {
         return Ok(());
     }
@@ -322,6 +332,7 @@ fn push_non_empty_gap(
         end,
         lang,
     )?);
+
     Ok(())
 }
 
@@ -337,6 +348,7 @@ fn push_container_interstitial(
     }
 
     let chunk = &parent.content[start..end];
+
     if chunk.is_empty() {
         return Ok(());
     }
@@ -352,6 +364,7 @@ fn push_container_interstitial(
 
 fn is_json_structural_noise(chunk: &str) -> bool {
     let trimmed = chunk.trim();
+
     !trimmed.is_empty()
         && trimmed
             .chars()

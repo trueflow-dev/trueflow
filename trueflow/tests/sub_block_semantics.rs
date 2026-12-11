@@ -43,6 +43,7 @@ fn test_rust_function_subblock_types() -> Result<()> {
         BlockKind::CodeParagraph,
         BlockKind::CodeParagraph,
     ];
+
     assert_subblock_kinds(&file_path, "process_data", Language::Rust, &expected)
 }
 
@@ -58,6 +59,7 @@ fn test_python_function_subblock_types() -> Result<()> {
         BlockKind::CodeParagraph,
         BlockKind::CodeParagraph,
     ];
+
     assert_subblock_kinds(&file_path, "process_data", Language::Python, &expected)
 }
 
@@ -73,6 +75,7 @@ fn test_js_function_subblock_types() -> Result<()> {
         BlockKind::CodeParagraph,
         BlockKind::CodeParagraph,
     ];
+
     assert_subblock_kinds(&file_path, "processData", Language::JavaScript, &expected)
 }
 
@@ -88,6 +91,7 @@ fn test_ts_function_subblock_types() -> Result<()> {
         BlockKind::CodeParagraph,
         BlockKind::CodeParagraph,
     ];
+
     assert_subblock_kinds(&file_path, "processData", Language::TypeScript, &expected)
 }
 
@@ -103,6 +107,7 @@ fn test_swift_function_subblock_types() -> Result<()> {
         BlockKind::CodeParagraph,
         BlockKind::CodeParagraph,
     ];
+
     assert_subblock_kinds(&file_path, "processData", Language::Swift, &expected)
 }
 
@@ -118,6 +123,7 @@ fn test_java_method_subblock_types() -> Result<()> {
         BlockKind::CodeParagraph,
         BlockKind::CodeParagraph,
     ];
+
     assert_subblock_kinds(&file_path, "processData", Language::Java, &expected)
 }
 

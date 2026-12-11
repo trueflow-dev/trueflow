@@ -44,11 +44,13 @@ fn test_new_markdown_file_review_is_section_granular() -> Result<()> {
 fn test_large_markdown_leaf_section_review_uses_body_blocks() -> Result<()> {
     let repo = TestRepo::new("markdown_large_leaf_review")?;
     let mut content = String::from("# Notes\n");
+
     for index in 0..55 {
         content.push_str(&format!(
             "\nParagraph {index} covers one calm review unit.\n"
         ));
     }
+
     repo.write("README.md", &content)?;
     repo.commit_all("Add long README")?;
 
@@ -78,9 +80,11 @@ fn test_large_markdown_leaf_section_review_uses_body_blocks() -> Result<()> {
 fn test_markdown_review_skips_gap_blocks_by_default() -> Result<()> {
     let repo = TestRepo::new("markdown_review_skips_gaps")?;
     let mut content = String::new();
+
     for index in 0..55 {
         content.push_str(&format!("Paragraph {index}.\n\n"));
     }
+
     repo.write("README.md", &content)?;
     repo.commit_all("Add README")?;
 

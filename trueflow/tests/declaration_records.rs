@@ -193,6 +193,7 @@ fn legacy_v2_v3_v4_signing_payloads_remain_byte_identical() -> Result<()> {
             "V{version} signing bytes changed"
         );
     }
+
     Ok(())
 }
 
@@ -221,6 +222,7 @@ fn v5_signing_payload_binds_locator_and_declaration_anchor() -> Result<()> {
             "changing the signed {case} must change V5 signing bytes"
         );
     }
+
     Ok(())
 }
 
@@ -239,6 +241,7 @@ fn signing_dispatch_rejects_every_unsupported_record_version() -> Result<()> {
             "unsupported version {version} must never borrow another version's signing shape"
         );
     }
+
     Ok(())
 }
 
@@ -271,6 +274,7 @@ fn legacy_versions_reject_declaration_only_fields_before_signing() -> Result<()>
             );
         }
     }
+
     Ok(())
 }
 
@@ -325,6 +329,7 @@ fn v5_declaration_target_requires_a_complete_locator_and_declaration_check() -> 
             declaration_check_on_block,
         ),
     ]);
+
     Ok(())
 }
 
@@ -350,6 +355,7 @@ fn declaration_locator_fields_are_required_during_deserialization() -> Result<()
             "missing locator field {field} must fail closed"
         );
     }
+
     Ok(())
 }
 
@@ -384,6 +390,7 @@ fn declaration_target_locator_and_anchor_must_name_one_projection_snapshot() -> 
         ("anchor/locator snapshot id mismatch", anchor_snapshot_id),
         ("anchor/locator content hash mismatch", anchor_content_hash),
     ]);
+
     Ok(())
 }
 
@@ -417,6 +424,7 @@ fn declaration_anchor_rejects_empty_unordered_overlapping_or_out_of_bounds_range
         declaration_anchor_mut(&mut record)?.ranges = ranges;
         assert!(record.validate().is_err(), "{case} must be rejected");
     }
+
     Ok(())
 }
 
@@ -448,6 +456,7 @@ fn declaration_anchor_proves_utf8_boundaries_exact_slices_and_snapshot_hash_agai
             "{case} must be rejected"
         );
     }
+
     Ok(())
 }
 
@@ -474,6 +483,7 @@ fn malformed_declaration_records_fail_during_deserialization() -> Result<()> {
             "{case} must fail at the deserialization boundary"
         );
     }
+
     Ok(())
 }
 
@@ -517,6 +527,7 @@ fn v2_v3_v4_declaration_signals_fail_during_deserialization() -> Result<()> {
             );
         }
     }
+
     Ok(())
 }
 
@@ -538,6 +549,7 @@ fn explicit_null_declaration_fields_respect_the_v4_v5_runtime_boundary() -> Resu
             "an ordinary V{version} record must accept explicitly null optional declaration fields"
         );
     }
+
     Ok(())
 }
 
@@ -586,6 +598,7 @@ fn diff_target_with_any_declaration_signal_fails_closed_during_history_load() ->
         "diff targets carrying declaration signals were silently accepted by the legacy-diff skip: {}",
         silently_skipped.join(", ")
     );
+
     Ok(())
 }
 
@@ -611,7 +624,8 @@ fn load_fails_closed_when_history_contains_a_malformed_declaration_record() -> R
         "JSONL load must not skip a malformed signed declaration record and continue with partial history"
     );
 
-    // Also verify TursoDB fails closed if a stored declaration row is tampered with mismatched projection_hash.
+    // Also verify TursoDB fails closed if a stored declaration row is tampered
+    // with mismatched projection_hash.
     let turso_root = temp_test_dir("declaration_record_invalid_load_turso");
     let turso_store = FileStore::for_root(&turso_root)?;
     let valid = declaration_record()?;
@@ -631,6 +645,7 @@ fn load_fails_closed_when_history_contains_a_malformed_declaration_record() -> R
             fn wake(self: Arc<Self>) {
                 self.0.unpark();
             }
+
             fn wake_by_ref(self: &Arc<Self>) {
                 self.0.unpark();
             }
@@ -650,6 +665,7 @@ fn load_fails_closed_when_history_contains_a_malformed_declaration_record() -> R
             Ok::<(), anyhow::Error>(())
         };
         let mut fut = std::pin::pin!(fut);
+
         loop {
             match fut.as_mut().poll(&mut cx) {
                 Poll::Ready(result) => {
@@ -664,6 +680,7 @@ fn load_fails_closed_when_history_contains_a_malformed_declaration_record() -> R
         turso_store.read_history().is_err(),
         "TursoDB load must fail closed when a stored declaration record fails validation"
     );
+
     Ok(())
 }
 
@@ -679,6 +696,7 @@ fn append_rejects_an_invalid_declaration_record_without_writing_it() -> Result<(
         !store.db_path().exists(),
         "validation must happen before opening or mutating the history"
     );
+
     Ok(())
 }
 
@@ -744,5 +762,6 @@ fn equal_projection_hashes_at_distinct_locators_remain_distinct_in_history() -> 
                 .context("second locator")?
         )
     );
+
     Ok(())
 }

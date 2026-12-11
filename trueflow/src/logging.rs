@@ -24,6 +24,7 @@ pub fn init_logging(mode: LoggingMode, debug: bool) -> Result<()> {
     };
 
     let mut log_warning = None;
+
     match mode {
         LoggingMode::Stderr => init_stderr_subscriber(level)?,
         LoggingMode::File => match create_log_file() {
@@ -38,6 +39,7 @@ pub fn init_logging(mode: LoggingMode, debug: bool) -> Result<()> {
     if let Some(err) = log_warning {
         tracing::warn!(error = %err, "Failed to open log file, using stderr");
     }
+
     Ok(())
 }
 
@@ -53,6 +55,7 @@ fn init_stderr_subscriber(level: LevelFilter) -> Result<()> {
                 .compact(),
         )
         .try_init()?;
+
     Ok(())
 }
 
@@ -69,6 +72,7 @@ fn init_file_subscriber(level: LevelFilter, log_file: std::fs::File) -> Result<(
                 .compact(),
         )
         .try_init()?;
+
     Ok(())
 }
 

@@ -37,6 +37,7 @@ fn test_go_fixture_detects_language_and_structural_blocks() -> Result<()> {
         .as_array()
         .context("blocks should be array")?;
     let kinds = block_kinds_without_gaps(blocks);
+
     for expected in [
         "module",
         "import",
@@ -52,6 +53,7 @@ fn test_go_fixture_detects_language_and_structural_blocks() -> Result<()> {
             "expected Go {expected} block in fixture (kinds={kinds:?})"
         );
     }
+
     assert!(
         !kinds.contains(&"Paragraph"),
         "did not expect text fallback blocks (kinds={kinds:?})"

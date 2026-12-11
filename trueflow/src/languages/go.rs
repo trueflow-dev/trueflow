@@ -64,6 +64,7 @@ fn classify_type_declaration(node: Node<'_>) -> BlockKind {
 
 fn classify_field_declaration(node: Node<'_>, content: &str, _in_container: bool) -> BlockKind {
     let text = node.utf8_text(content.as_bytes()).unwrap_or_default();
+
     if text.contains("func(") {
         BlockKind::Method
     } else {
@@ -73,6 +74,7 @@ fn classify_field_declaration(node: Node<'_>, content: &str, _in_container: bool
 
 fn classify_type_element(node: Node<'_>) -> BlockKind {
     let mut cursor = node.walk();
+
     for child in node.named_children(&mut cursor) {
         if let Some(kind) = classify_node(child, "", true)
             && !matches!(kind, BlockKind::Code)
@@ -110,6 +112,7 @@ fn collect_nested_blocks(node: Node<'_>, content: &str, _lang: Language) -> Vec<
 
 fn type_declaration_specs(declaration: Node<'_>) -> Vec<Node<'_>> {
     let mut cursor = declaration.walk();
+
     declaration
         .named_children(&mut cursor)
         .filter(|child| matches!(child.kind(), "type_spec" | "type_alias"))
@@ -140,6 +143,7 @@ fn collect_type_declaration_blocks(declaration: Node<'_>, content: &str) -> Vec<
                 let members = type_like_node(*spec)
                     .map(|type_node| collect_container_member_spans(type_node, content))
                     .unwrap_or_default();
+
                 std::iter::once(spec_block).chain(members)
             })
             .collect(),
@@ -152,10 +156,13 @@ fn collect_container_member_spans(type_node: Node<'_>, content: &str) -> Vec<Nes
             let Some(body) = first_named_child(type_node) else {
                 return Vec::new();
             };
+
             let mut cursor = body.walk();
+
             body.named_children(&mut cursor)
                 .filter_map(|child| {
                     let kind = classify_node(child, content, true)?;
+
                     (!matches!(kind, BlockKind::Code)).then(|| NestedBlock {
                         start_byte: child.start_byte(),
                         end_byte: child.end_byte(),
@@ -171,10 +178,12 @@ fn collect_container_member_spans(type_node: Node<'_>, content: &str) -> Vec<Nes
         }
         "interface_type" => {
             let mut cursor = type_node.walk();
+
             type_node
                 .named_children(&mut cursor)
                 .filter_map(|child| {
                     let kind = classify_node(child, content, true)?;
+
                     (!matches!(kind, BlockKind::Code)).then(|| NestedBlock {
                         start_byte: child.start_byte(),
                         end_byte: child.end_byte(),
@@ -195,6 +204,7 @@ fn collect_container_member_spans(type_node: Node<'_>, content: &str) -> Vec<Nes
 fn collect_test_ranges(tree: &Tree, source: &str) -> Result<Vec<ByteSpan>> {
     let mut ranges = Vec::new();
     let mut stack = vec![tree.root_node()];
+
     while let Some(node) = stack.pop() {
         if matches!(node.kind(), "function_declaration" | "method_declaration")
             && let Some(name) = function_name(node, source)
@@ -207,6 +217,7 @@ fn collect_test_ranges(tree: &Tree, source: &str) -> Result<Vec<ByteSpan>> {
         let children = node.named_children(&mut cursor).collect::<Vec<_>>();
         stack.extend(children.into_iter().rev());
     }
+
     Ok(ranges)
 }
 
@@ -242,14 +253,17 @@ fn sub_split(kind: BlockKind) -> SubSplitRegistration {
 fn split_function_like(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
     let tree = parse_tree(&block.content).context("Failed to parse Go function-like block")?;
     let root = tree.root_node();
+
     let Some(function_node) = find_named_descendant_any(root, FUNCTION_LIKE_DECLARATIONS) else {
         return crate::sub_splitter::split_code_review_units(block);
     };
+
     let Some(body_node) = function_node.child_by_field_name("body") else {
         return crate::sub_splitter::split_code_review_units(block);
     };
 
     let signature_end = signature_end_offset(&block.content, body_node.start_byte());
+
     if signature_end == 0 || signature_end > block.content.len() {
         return crate::sub_splitter::split_code_review_units(block);
     }
@@ -260,6 +274,7 @@ fn split_function_like(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
 fn split_type_like(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
     let tree = parse_tree(&block.content).context("Failed to parse Go type-like block")?;
     let root = tree.root_node();
+
     if let Some(declaration) = find_named_descendant_any(root, &["type_declaration"])
         && let specs @ [_, _, ..] = type_declaration_specs(declaration).as_slice()
     {
@@ -281,6 +296,7 @@ fn split_type_like(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
     };
 
     let items = collect_container_member_blocks(block, type_node)?;
+
     if items.is_empty() {
         crate::sub_splitter::split_code_review_units(block)
     } else {
@@ -295,6 +311,7 @@ fn parse_tree(source: &str) -> Result<Tree> {
 
 fn find_type_like_descendant<'a>(node: Node<'a>) -> Option<Node<'a>> {
     let mut stack = vec![node];
+
     while let Some(current) = stack.pop() {
         if let Some(type_node) = type_like_node(current) {
             return Some(type_node);
@@ -310,6 +327,7 @@ fn find_type_like_descendant<'a>(node: Node<'a>) -> Option<Node<'a>> {
 
 fn find_named_descendant_any<'a>(node: Node<'a>, kinds: &[&str]) -> Option<Node<'a>> {
     let mut stack = vec![node];
+
     while let Some(current) = stack.pop() {
         if kinds.iter().any(|kind| *kind == current.kind()) {
             return Some(current);
@@ -359,9 +377,11 @@ fn split_review_units_after_signature(
 
     let rest = &content[signature_end..];
     let mut start = 0;
+
     for gap in paragraph_break_regex().find_iter(rest) {
         if start < gap.start() {
             let chunk = &rest[start..gap.start()];
+
             if !chunk.is_empty() {
                 push_review_chunk(block, &mut blocks, chunk, signature_end + start)?;
             }
@@ -378,6 +398,7 @@ fn split_review_units_after_signature(
 
     if start < rest.len() {
         let chunk = &rest[start..];
+
         if !chunk.is_empty() {
             push_review_chunk(block, &mut blocks, chunk, signature_end + start)?;
         }
@@ -402,6 +423,7 @@ fn push_review_chunk(
         )?);
 
         let remainder = &chunk[comment_end..];
+
         if !remainder.trim().is_empty() {
             blocks.push(create_sub_block_with_kind(
                 parent,
@@ -410,10 +432,12 @@ fn push_review_chunk(
                 BlockKind::CodeParagraph,
             )?);
         }
+
         return Ok(());
     }
 
     let kind = classify_code_chunk(chunk);
+
     if !matches!(kind, BlockKind::Gap) {
         blocks.push(create_sub_block_with_kind(
             parent,
@@ -422,6 +446,7 @@ fn push_review_chunk(
             kind,
         )?);
     }
+
     Ok(())
 }
 
@@ -441,11 +466,13 @@ fn classify_code_chunk(chunk: &str) -> BlockKind {
 
 fn signature_end_offset(content: &str, block_start: usize) -> usize {
     let bytes = content.as_bytes();
+
     if block_start >= bytes.len() {
         return bytes.len();
     }
 
     let mut end = block_start.saturating_add(1);
+
     if bytes.get(block_start + 1) == Some(&b'\r') && bytes.get(block_start + 2) == Some(&b'\n') {
         end = block_start + 3;
     } else if bytes.get(block_start + 1) == Some(&b'\n') {

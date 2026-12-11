@@ -354,5 +354,6 @@ fn inspect_split_from_subdirectory_discovers_repo_root() -> Result<()> {
         sub_blocks.len() >= 2,
         "inspect --split from sibling subdir must find and split function: {sub_blocks:#?}"
     );
+
     Ok(())
 }

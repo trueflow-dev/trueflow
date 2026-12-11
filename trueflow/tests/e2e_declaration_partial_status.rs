@@ -35,6 +35,7 @@ fn dirty_query(paths: &[&str]) -> Result<ResolvedReviewQuery> {
         .iter()
         .map(|path| RepoPath::new(*path).map(ChangedPath::identity))
         .collect::<Result<HashSet<_>>>()?;
+
     Ok(ResolvedReviewQuery {
         filters: BlockFilters::default(),
         scan_options: ScanOptions::default(),
@@ -70,9 +71,11 @@ fn mixed_unsupported_projection_remains_visible_during_and_after_supported_revie
 
     let query = dirty_query(&["src/lib.rs", "src/Converter.java"])?;
     let captures = capture_declaration_sources(&repo.path, &query)?;
+
     let [capture] = captures.as_slice() else {
         anyhow::bail!("expected one dirty capture batch, got {}", captures.len());
     };
+
     assert!(
         capture.diagnostics.is_empty(),
         "fixture capture failed: {:?}",
@@ -130,12 +133,14 @@ fn mixed_unsupported_projection_remains_visible_during_and_after_supported_revie
         },
         "mixed launch must not collapse its incomplete status to Ready"
     );
+
     let [rust_target] = prepared.targets() else {
         anyhow::bail!(
             "unsupported Java must leave exactly one reviewable Rust target, got {:?}",
             prepared.targets()
         );
     };
+
     assert_eq!(rust_target.display_path, RepoPath::new("src/lib.rs")?);
     assert_eq!(rust_target.snapshot.language, Language::Rust);
     assert_eq!(rust_target.declaration.name, "convert");
@@ -168,5 +173,6 @@ fn mixed_unsupported_projection_remains_visible_during_and_after_supported_revie
         !before_review.contains("Declaration review complete"),
         "incomplete Java work was reported as complete before Rust review: {before_review}"
     );
+
     Ok(())
 }

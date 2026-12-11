@@ -71,11 +71,13 @@ pub(super) fn project(
         diagnostics: Vec::new(),
     };
     projector.collect_program(tree.root_node())?;
+
     if tree.root_node().has_error() {
         projector.diagnostics.push(ProjectionDiagnostic::new(
             "TypeScript source contains syntax errors; declarations with errors in projected surfaces were omitted",
         ));
     }
+
     Ok((projector.declarations, projector.diagnostics))
 }
 
@@ -92,6 +94,7 @@ impl Projector<'_> {
     ) -> Result<()> {
         let mut pending_documentation = Vec::new();
         let mut cursor = scope.walk();
+
         for child in scope.named_children(&mut cursor) {
             if child.kind() == "comment" {
                 if is_jsdoc(child, self.source) {
@@ -99,6 +102,7 @@ impl Projector<'_> {
                 } else {
                     pending_documentation.clear();
                 }
+
                 continue;
             }
 
@@ -106,7 +110,9 @@ impl Projector<'_> {
                 pending_documentation.clear();
                 continue;
             };
+
             let documentation = std::mem::take(&mut pending_documentation);
+
             match item.kind {
                 DeclarationKind::Function => {
                     self.add_callable(
@@ -142,6 +148,7 @@ impl Projector<'_> {
                 _ => {}
             }
         }
+
         Ok(())
     }
 
@@ -157,6 +164,7 @@ impl Projector<'_> {
         } else {
             item.declaration.child_by_field_name("body")
         };
+
         let Some(body) = body else {
             self.diagnostics.push(ProjectionDiagnostic::new(format!(
                 "omitted TypeScript {:?} at byte {} because it has no aggregate body",
@@ -165,6 +173,7 @@ impl Projector<'_> {
             )));
             return Ok(());
         };
+
         let Some(name_node) = item
             .declaration
             .child_by_field_name("name")
@@ -177,6 +186,7 @@ impl Projector<'_> {
             )));
             return Ok(());
         };
+
         let name = node_text(name_node, self.source)
             .context("TypeScript aggregate name was not on UTF-8 boundaries")?
             .to_owned();
@@ -203,6 +213,7 @@ impl Projector<'_> {
         let mut pending_documentation = Vec::new();
         let mut pending_decorators = Vec::<Range<usize>>::new();
         let mut cursor = body.walk();
+
         for member in body.named_children(&mut cursor) {
             if member.kind() == "comment" {
                 if is_jsdoc(member, self.source) {
@@ -211,8 +222,10 @@ impl Projector<'_> {
                     pending_documentation.clear();
                     pending_decorators.clear();
                 }
+
                 continue;
             }
+
             if member.kind() == "decorator" {
                 pending_decorators.push(member.byte_range());
                 continue;
@@ -226,6 +239,7 @@ impl Projector<'_> {
                 .map(|range| range.start)
                 .min()
                 .unwrap_or(member.start_byte());
+
             if is_callable_member(member) {
                 callables.push(MemberCallable {
                     item: member,
@@ -251,6 +265,7 @@ impl Projector<'_> {
                         role: aggregate_role,
                     });
                     add_documentation_semantics(&mut semantics, &member_documentation);
+
                     if let Some(terminator) = declaration_terminator(member, self.source) {
                         includes.push(terminator.clone());
                         semantics.push(SemanticRange {
@@ -268,6 +283,7 @@ impl Projector<'_> {
                         role: aggregate_role,
                     });
                     add_documentation_semantics(&mut semantics, &member_documentation);
+
                     if let Some(terminator) = declaration_terminator(member, self.source) {
                         includes.push(terminator.clone());
                         semantics.push(SemanticRange {
@@ -287,6 +303,7 @@ impl Projector<'_> {
         }
 
         let close_start = body.end_byte().saturating_sub(1);
+
         if close_start >= header_end {
             let include_start = leading_whitespace_start(self.source, close_start);
             includes.push(include_start..item.outer.end_byte());
@@ -295,7 +312,9 @@ impl Projector<'_> {
                 role: aggregate_role,
             });
         }
+
         normalize_ranges(&mut includes);
+
         if has_syntax_error_in_ranges(item.outer, &includes) {
             self.diagnostics.push(ProjectionDiagnostic::new(format!(
                 "omitted TypeScript {:?} {name} because its projected surface contains a syntax error",
@@ -329,6 +348,7 @@ impl Projector<'_> {
 
         let lineage = declaration_lineage(parent_lineage, item.kind, &name);
         let children_start = self.declarations.len();
+
         for callable in callables {
             let callable_kind = callable_kind(callable.item, self.source);
             self.add_callable(
@@ -341,11 +361,13 @@ impl Projector<'_> {
                 Some(&lineage),
             )?;
         }
+
         self.declarations[parent_index].children = self.declarations[children_start..]
             .iter()
             .filter(|declaration| declaration.parent_part.as_ref() == Some(&id))
             .map(|declaration| declaration.id.clone())
             .collect();
+
         Ok(())
     }
 
@@ -364,6 +386,7 @@ impl Projector<'_> {
             )));
             return Ok(());
         };
+
         let name = node_text(name_node, self.source)
             .context("TypeScript aggregate name was not on UTF-8 boundaries")?
             .to_owned();
@@ -372,6 +395,7 @@ impl Projector<'_> {
             .map_or(item.outer.start_byte(), |range| range.start);
         let include = surface_start..item.outer.end_byte();
         let includes = std::slice::from_ref(&include);
+
         if has_syntax_error_in_ranges(item.outer, includes) {
             self.diagnostics.push(ProjectionDiagnostic::new(format!(
                 "omitted TypeScript {:?} {name} because its projected surface contains a syntax error",
@@ -379,6 +403,7 @@ impl Projector<'_> {
             )));
             return Ok(());
         }
+
         let role = if item.kind == DeclarationKind::TypeAlias {
             SourceComponentRole::TypeAlias
         } else {
@@ -420,6 +445,7 @@ impl Projector<'_> {
             components,
             &overload_discriminator,
         )?;
+
         Ok(())
     }
 
@@ -434,6 +460,7 @@ impl Projector<'_> {
             .declaration
             .child_by_field_name("name")
             .or_else(|| direct_child_by_kind(item.declaration, "global"));
+
         let Some(name_node) = name_node else {
             self.diagnostics.push(ProjectionDiagnostic::new(format!(
                 "omitted TypeScript Module at byte {} because it has no declared name",
@@ -441,6 +468,7 @@ impl Projector<'_> {
             )));
             return Ok(());
         };
+
         let name = node_text(name_node, self.source)
             .context("TypeScript module name was not on UTF-8 boundaries")?
             .to_owned();
@@ -454,6 +482,7 @@ impl Projector<'_> {
             .declaration
             .child_by_field_name("body")
             .or_else(|| direct_child_by_kind(item.declaration, "statement_block"));
+
         if let Some(body) = body {
             let header_end = opening_delimiter_end(body, self.source).unwrap_or(body.start_byte());
             includes.push(surface_start..header_end);
@@ -462,6 +491,7 @@ impl Projector<'_> {
                 role: SourceComponentRole::AggregateShape,
             });
             let close_start = body.end_byte().saturating_sub(1);
+
             if close_start >= header_end {
                 includes.push(
                     leading_whitespace_start(self.source, close_start)..item.outer.end_byte(),
@@ -478,13 +508,16 @@ impl Projector<'_> {
                 role: SourceComponentRole::AggregateShape,
             });
         }
+
         normalize_ranges(&mut includes);
+
         if has_syntax_error_in_ranges(item.outer, &includes) {
             self.diagnostics.push(ProjectionDiagnostic::new(format!(
                 "omitted TypeScript Module {name} because its projected surface contains a syntax error"
             )));
             return Ok(());
         }
+
         let components = build_components(
             self.source,
             &includes,
@@ -506,6 +539,7 @@ impl Projector<'_> {
             components,
             &discriminator,
         )?;
+
         if let Some(body) = body {
             let lineage = declaration_lineage(parent_lineage, DeclarationKind::Module, &name);
             let children_start = self.declarations.len();
@@ -516,6 +550,7 @@ impl Projector<'_> {
                 .map(|declaration| declaration.id.clone())
                 .collect();
         }
+
         Ok(())
     }
 
@@ -532,6 +567,7 @@ impl Projector<'_> {
             .named_children(&mut cursor)
             .filter(|child| child.kind() == "variable_declarator")
             .collect::<Vec<_>>();
+
         let [declarator] = declarators.as_slice() else {
             self.diagnostics.push(ProjectionDiagnostic::new(format!(
                 "omitted TypeScript {:?} declaration at byte {} because a multi-declarator statement has no exclusive standalone source surface",
@@ -540,6 +576,7 @@ impl Projector<'_> {
             )));
             return Ok(());
         };
+
         let Some(name_node) = declarator.child_by_field_name("name") else {
             self.diagnostics.push(ProjectionDiagnostic::new(format!(
                 "omitted TypeScript {:?} at byte {} because it has no declared name",
@@ -548,6 +585,7 @@ impl Projector<'_> {
             )));
             return Ok(());
         };
+
         if name_node.kind() != "identifier" {
             self.diagnostics.push(ProjectionDiagnostic::new(format!(
                 "omitted TypeScript {:?} at byte {} because destructuring has no single lossless declaration identity",
@@ -556,6 +594,7 @@ impl Projector<'_> {
             )));
             return Ok(());
         }
+
         let name = node_text(name_node, self.source)
             .context("TypeScript value name was not on UTF-8 boundaries")?
             .to_owned();
@@ -578,6 +617,7 @@ impl Projector<'_> {
         };
         let include = surface_start..surface_end;
         let includes = std::slice::from_ref(&include);
+
         if has_syntax_error_in_ranges(item.outer, includes) {
             self.diagnostics.push(ProjectionDiagnostic::new(format!(
                 "omitted TypeScript {:?} {name} because its projected surface contains a syntax error",
@@ -585,6 +625,7 @@ impl Projector<'_> {
             )));
             return Ok(());
         }
+
         let mut semantics = vec![SemanticRange {
             range: item.outer.start_byte()..surface_end,
             role,
@@ -610,6 +651,7 @@ impl Projector<'_> {
             components,
             &discriminator,
         )?;
+
         Ok(())
     }
 
@@ -649,6 +691,7 @@ impl Projector<'_> {
                 )));
                 return Ok(());
             };
+
             (
                 node_text(name_node, self.source)
                     .context("TypeScript callable name was not on UTF-8 boundaries")?
@@ -658,12 +701,14 @@ impl Projector<'_> {
         };
 
         let signature_end = callable_signature_end(declaration, self.source);
+
         if signature_end <= outer.start_byte() {
             self.diagnostics.push(ProjectionDiagnostic::new(format!(
                 "omitted TypeScript {kind:?} {name} because its projected surface is incomplete"
             )));
             return Ok(());
         }
+
         let surface_start = leading_start
             .into_iter()
             .chain(documentation.first().map(|range| range.start))
@@ -671,12 +716,14 @@ impl Projector<'_> {
             .unwrap_or(outer.start_byte());
         let include = surface_start..signature_end;
         let includes = std::slice::from_ref(&include);
+
         if has_syntax_error_in_ranges(outer, includes) {
             self.diagnostics.push(ProjectionDiagnostic::new(format!(
                 "omitted TypeScript {kind:?} {name} because its projected surface contains a syntax error"
             )));
             return Ok(());
         }
+
         let mut semantics = vec![SemanticRange {
             range: outer.start_byte()..signature_end,
             role: SourceComponentRole::Signature,
@@ -708,6 +755,7 @@ impl Projector<'_> {
             components,
             &overload_discriminator,
         )?;
+
         Ok(())
     }
 
@@ -731,6 +779,7 @@ impl Projector<'_> {
             )));
             anyhow::bail!("TypeScript declaration unexpectedly had no projectable components");
         }
+
         let projection_text = components
             .iter()
             .map(|component| component.text.as_str())
@@ -771,20 +820,22 @@ impl Projector<'_> {
             children: Vec::new(),
             type_use_sites,
         });
+
         Ok(id)
     }
 }
 
 fn top_level_item(node: Node<'_>) -> Option<TopLevelItem<'_>> {
     let outer = node;
-    // An anonymous `export default function () {}` or `export default class {}` is parsed as
-    // the export's value rather than its declaration.
+    // An anonymous `export default function () {}` or `export default class {}`
+    // is parsed as the export's value rather than its declaration.
     let mut declaration = if node.kind() == "export_statement" {
         node.child_by_field_name("declaration")
             .or_else(|| node.child_by_field_name("value"))?
     } else {
         node
     };
+
     if declaration.kind() == "ambient_declaration"
         && direct_child_by_kind(declaration, "global").is_none()
     {
@@ -805,6 +856,7 @@ fn top_level_item(node: Node<'_>) -> Option<TopLevelItem<'_>> {
             )
         })?;
     }
+
     let kind = match declaration.kind() {
         "function_declaration"
         | "function_signature"
@@ -829,6 +881,7 @@ fn top_level_item(node: Node<'_>) -> Option<TopLevelItem<'_>> {
         "variable_declaration" => DeclarationKind::Static,
         _ => return None,
     };
+
     Some(TopLevelItem {
         outer,
         declaration,
@@ -848,6 +901,7 @@ fn default_export_keyword(outer: Node<'_>) -> Option<Node<'_>> {
     if outer.kind() != "export_statement" {
         return None;
     }
+
     direct_child_by_kind(outer, "default")
 }
 
@@ -870,7 +924,9 @@ fn callable_kind(node: Node<'_>, source: &str) -> DeclarationKind {
     {
         return DeclarationKind::Constructor;
     }
+
     let mut cursor = node.walk();
+
     if node
         .children(&mut cursor)
         .any(|child| matches!(child.kind(), "get" | "set"))
@@ -884,6 +940,7 @@ fn callable_kind(node: Node<'_>, source: &str) -> DeclarationKind {
 fn callable_signature_end(declaration: Node<'_>, source: &str) -> usize {
     let body = declaration.child_by_field_name("body");
     let mut end = body.map_or(declaration.end_byte(), |body| body.start_byte());
+
     while end > declaration.start_byte()
         && source
             .as_bytes()
@@ -892,11 +949,13 @@ fn callable_signature_end(declaration: Node<'_>, source: &str) -> usize {
     {
         end -= 1;
     }
+
     if body.is_none()
         && let Some(terminator) = declaration_terminator(declaration, source)
     {
         end = terminator.end;
     }
+
     end
 }
 
@@ -904,29 +963,36 @@ fn field_signature_end(field: Node<'_>, source: &str) -> usize {
     let Some(value) = field.child_by_field_name("value") else {
         return field.end_byte();
     };
+
     let bytes = source.as_bytes();
     let mut end = value.start_byte();
+
     while end > field.start_byte() && bytes.get(end - 1).is_some_and(u8::is_ascii_whitespace) {
         end -= 1;
     }
+
     if bytes.get(end - 1) == Some(&b'=') {
         end -= 1;
+
         while end > field.start_byte() && bytes.get(end - 1).is_some_and(u8::is_ascii_whitespace) {
             end -= 1;
         }
     }
+
     end
 }
 
 fn declaration_terminator(declaration: Node<'_>, source: &str) -> Option<Range<usize>> {
     let bytes = source.as_bytes();
     let mut start = declaration.end_byte();
+
     while bytes
         .get(start)
         .is_some_and(|byte| matches!(*byte, b' ' | b'\t'))
     {
         start += 1;
     }
+
     (bytes.get(start) == Some(&b';')).then_some(start..start + 1)
 }
 
@@ -940,9 +1006,11 @@ fn opening_delimiter_end(body: Node<'_>, source: &str) -> Option<usize> {
 fn leading_whitespace_start(source: &str, start: usize) -> usize {
     let bytes = source.as_bytes();
     let mut cursor = start;
+
     while cursor > 0 && bytes.get(cursor - 1).is_some_and(u8::is_ascii_whitespace) {
         cursor -= 1;
     }
+
     cursor
 }
 
@@ -962,11 +1030,13 @@ fn member_visibility(member: Node<'_>, source: &str) -> Visibility {
     {
         return Visibility::Private;
     }
+
     let mut cursor = member.walk();
     let modifier = member
         .named_children(&mut cursor)
         .find(|child| child.kind() == "accessibility_modifier")
         .and_then(|node| node_text(node, source));
+
     match modifier.map(str::trim) {
         Some("public") => Visibility::Public,
         Some("protected") => Visibility::Protected,
@@ -986,10 +1056,12 @@ fn add_documentation_semantics(semantics: &mut Vec<SemanticRange>, documentation
 fn normalize_ranges(ranges: &mut Vec<Range<usize>>) {
     ranges.sort_by_key(|range| (range.start, range.end));
     let mut normalized = Vec::<Range<usize>>::with_capacity(ranges.len());
+
     for range in ranges.drain(..) {
         if range.is_empty() {
             continue;
         }
+
         if let Some(previous) = normalized.last_mut()
             && range.start <= previous.end
         {
@@ -998,6 +1070,7 @@ fn normalize_ranges(ranges: &mut Vec<Range<usize>>) {
             normalized.push(range);
         }
     }
+
     *ranges = normalized;
 }
 
@@ -1026,6 +1099,7 @@ fn collect_identity_tokens(
     discriminator: &mut String,
 ) {
     let node_range = node.byte_range();
+
     if node.kind() == "comment"
         || !identity_ranges
             .iter()
@@ -1033,6 +1107,7 @@ fn collect_identity_tokens(
     {
         return;
     }
+
     if node.child_count() == 0 {
         if identity_ranges
             .iter()
@@ -1043,9 +1118,12 @@ fn collect_identity_tokens(
             discriminator.push(':');
             discriminator.push_str(text);
         }
+
         return;
     }
+
     let mut cursor = node.walk();
+
     for child in node.children(&mut cursor) {
         collect_identity_tokens(child, identity_ranges, source, discriminator);
     }
@@ -1053,6 +1131,7 @@ fn collect_identity_tokens(
 
 fn declaration_lineage(parent_lineage: Option<&str>, kind: DeclarationKind, name: &str) -> String {
     let parent = parent_lineage.unwrap_or_default();
+
     format!(
         "{}:{}{}:{}{}:{}",
         parent.len(),
@@ -1066,9 +1145,11 @@ fn declaration_lineage(parent_lineage: Option<&str>, kind: DeclarationKind, name
 
 fn value_key_discriminator(outer: Node<'_>, declarator: Node<'_>, source: &str) -> String {
     let mut identity_end = declarator.end_byte();
+
     if let Some(value) = declarator.child_by_field_name("value") {
         identity_end = value.start_byte();
         let bytes = source.as_bytes();
+
         while identity_end > declarator.start_byte()
             && bytes
                 .get(identity_end - 1)
@@ -1076,10 +1157,12 @@ fn value_key_discriminator(outer: Node<'_>, declarator: Node<'_>, source: &str) 
         {
             identity_end -= 1;
         }
+
         if bytes.get(identity_end - 1) == Some(&b'=') {
             identity_end -= 1;
         }
     }
+
     let identity_range = outer.start_byte()..identity_end;
     let mut discriminator = String::new();
     collect_identity_tokens(
@@ -1088,6 +1171,7 @@ fn value_key_discriminator(outer: Node<'_>, declarator: Node<'_>, source: &str) 
         source,
         &mut discriminator,
     );
+
     discriminator
 }
 
@@ -1099,21 +1183,25 @@ fn build_components(
     decorators: &[Range<usize>],
 ) -> Result<Vec<SourceComponent>> {
     let mut boundaries = Vec::new();
+
     for include in includes {
         boundaries.push(include.start);
         boundaries.push(include.end);
+
         for semantic in semantics {
             if ranges_overlap(include, &semantic.range) {
                 boundaries.push(semantic.range.start.max(include.start));
                 boundaries.push(semantic.range.end.min(include.end));
             }
         }
+
         for comment in comments {
             if ranges_overlap(include, &comment.range) {
                 boundaries.push(comment.range.start.max(include.start));
                 boundaries.push(comment.range.end.min(include.end));
             }
         }
+
         for decorator in decorators {
             if ranges_overlap(include, decorator) {
                 boundaries.push(decorator.start.max(include.start));
@@ -1121,12 +1209,15 @@ fn build_components(
             }
         }
     }
+
     boundaries.sort_unstable();
     boundaries.dedup();
 
     let mut components = Vec::new();
+
     for pair in boundaries.windows(2) {
         let range = pair[0]..pair[1];
+
         if range.is_empty()
             || !includes
                 .iter()
@@ -1134,10 +1225,12 @@ fn build_components(
         {
             continue;
         }
+
         let selected_doc = semantics.iter().any(|semantic| {
             semantic.role == SourceComponentRole::Documentation
                 && contains_range(&semantic.range, &range)
         });
+
         if comments.iter().any(|comment| {
             contains_range(&comment.range, &range) && !(comment.jsdoc && selected_doc)
         }) {
@@ -1161,6 +1254,7 @@ fn build_components(
             .get(range.clone())
             .context("TypeScript declaration component was not on UTF-8 boundaries")?
             .to_owned();
+
         if !text.is_empty() {
             components.push(SourceComponent {
                 role,
@@ -1169,6 +1263,7 @@ fn build_components(
             });
         }
     }
+
     Ok(components)
 }
 
@@ -1197,7 +1292,9 @@ fn collect_syntax_ranges(
         "decorator" => decorators.push(node.byte_range()),
         _ => {}
     }
+
     let mut cursor = node.walk();
+
     for child in node.named_children(&mut cursor) {
         collect_syntax_ranges(child, source, comments, decorators);
     }
@@ -1216,17 +1313,22 @@ fn has_syntax_error_in_ranges(node: Node<'_>, ranges: &[Range<usize>]) -> bool {
     if !node.has_error() {
         return false;
     }
+
     let node_range = node.byte_range();
+
     if !ranges
         .iter()
         .any(|range| node_range.start < range.end && node_range.end >= range.start)
     {
         return false;
     }
+
     if node.is_error() || node.is_missing() {
         return true;
     }
+
     let mut cursor = node.walk();
+
     node.children(&mut cursor)
         .any(|child| has_syntax_error_in_ranges(child, ranges))
 }
@@ -1261,17 +1363,21 @@ fn collect_type_parameter_names(
     names: &mut Vec<Range<usize>>,
 ) {
     let range = node.byte_range();
+
     if !components.iter().any(|component| {
         range.start < component.source_range.end && range.end > component.source_range.start
     }) {
         return;
     }
+
     if node.kind() == "type_parameter"
         && let Some(name) = node.child_by_field_name("name")
     {
         names.push(name.byte_range());
     }
+
     let mut cursor = node.walk();
+
     for child in node.named_children(&mut cursor) {
         collect_type_parameter_names(child, components, names);
     }
@@ -1287,11 +1393,13 @@ fn collect_type_identifiers(
     sites: &mut Vec<TypeUseSite>,
 ) -> Result<()> {
     let range = node.byte_range();
+
     if !components.iter().any(|component| {
         range.start < component.source_range.end && range.end > component.source_range.start
     }) {
         return Ok(());
     }
+
     if node.kind() == "type_identifier"
         && !ignored_names.contains(&range)
         && components
@@ -1306,7 +1414,9 @@ fn collect_type_identifiers(
             source_range: range,
         });
     }
+
     let mut cursor = node.walk();
+
     for child in node.named_children(&mut cursor) {
         collect_type_identifiers(
             child,
@@ -1318,6 +1428,7 @@ fn collect_type_identifiers(
             sites,
         )?;
     }
+
     Ok(())
 }
 
@@ -1327,6 +1438,7 @@ fn type_use_role(
     declaration_kind: DeclarationKind,
 ) -> TypeUseRole {
     let mut ancestor = node.parent();
+
     while let Some(current) = ancestor {
         match current.kind() {
             "constraint"
@@ -1350,11 +1462,14 @@ fn type_use_role(
             "type_alias_declaration" => return TypeUseRole::AliasTarget,
             _ => {}
         }
+
         if current.id() == declaration.id() {
             break;
         }
+
         ancestor = current.parent();
     }
+
     if declaration_kind == DeclarationKind::TypeAlias {
         TypeUseRole::AliasTarget
     } else {

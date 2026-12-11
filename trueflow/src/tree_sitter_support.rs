@@ -10,6 +10,7 @@ thread_local! {
 pub(crate) fn try_parse_with_language(source: &str, language: &TsLanguage) -> Result<Option<Tree>> {
     let cached = THREAD_PARSERS.with(|cell| {
         let mut pool = cell.borrow_mut();
+
         pool.iter()
             .position(|(cached_lang, _)| cached_lang == language)
             .map(|idx| pool.swap_remove(idx).1)
@@ -27,6 +28,7 @@ pub(crate) fn try_parse_with_language(source: &str, language: &TsLanguage) -> Re
     THREAD_PARSERS.with(|cell| {
         cell.borrow_mut().push((language.clone(), parser));
     });
+
     Ok(tree)
 }
 
@@ -44,6 +46,7 @@ pub(crate) fn find_named_descendant<'a>(node: Node<'a>, kind: &str) -> Option<No
 
 pub(crate) fn find_named_descendant_any<'a>(node: Node<'a>, kinds: &[&str]) -> Option<Node<'a>> {
     let mut stack = vec![node];
+
     while let Some(current) = stack.pop() {
         if kinds.iter().any(|kind| *kind == current.kind()) {
             return Some(current);
@@ -59,12 +62,14 @@ pub(crate) fn find_named_descendant_any<'a>(node: Node<'a>, kinds: &[&str]) -> O
 
 pub(crate) fn first_child_of_kind<'a>(node: Node<'a>, kind: &str) -> Option<Node<'a>> {
     let mut cursor = node.walk();
+
     node.children(&mut cursor)
         .find(|child| child.kind() == kind)
 }
 
 pub(crate) fn elisp_list_head_symbol<'a>(node: Node<'a>, content: &'a str) -> Option<&'a str> {
     let head = node.named_child(0)?;
+
     (head.kind() == "symbol")
         .then(|| head.utf8_text(content.as_bytes()).ok())
         .flatten()
@@ -103,6 +108,7 @@ pub(crate) fn markdown_heading_level(node: Node<'_>, content: &str) -> Option<u8
         "atx_heading" => {
             let line = content.get(node.start_byte()..)?.lines().next()?;
             let level = line.chars().take_while(|ch| *ch == '#').count();
+
             if level > 0 {
                 u8::try_from(level.min(6)).ok()
             } else {
@@ -113,6 +119,7 @@ pub(crate) fn markdown_heading_level(node: Node<'_>, content: &str) -> Option<u8
         // the underline child that follows it.
         "setext_heading" => {
             let mut cursor = node.walk();
+
             node.named_children(&mut cursor)
                 .find_map(|child| match child.kind() {
                     "setext_h1_underline" => Some(1),
@@ -140,6 +147,7 @@ pub(crate) fn ruby_assignment_targets_constant(node: Node<'_>) -> bool {
 
 fn ruby_lhs_targets_constant(node: Node<'_>) -> bool {
     let mut stack = vec![node];
+
     while let Some(current) = stack.pop() {
         match current.kind() {
             "constant" => {}
@@ -158,5 +166,6 @@ fn ruby_lhs_targets_constant(node: Node<'_>) -> bool {
             _ => return false,
         }
     }
+
     true
 }

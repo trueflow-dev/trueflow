@@ -17,6 +17,7 @@ fn feedback_scenario_review_block_uses_cli_record_defaults() -> Result<()> {
         Some("src/lib.rs")
     );
     assert_eq!(record.line_hint, Some(0));
+
     match &record.repo_ref {
         RepoRef::Vcs {
             revision: record_revision,

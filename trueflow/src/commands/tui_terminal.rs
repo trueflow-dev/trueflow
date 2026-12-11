@@ -132,6 +132,7 @@ pub(crate) fn enter_tui_mode<W: io::Write>(
         EnableMouseCapture,
         EnableBracketedPaste
     )?;
+
     if capabilities.keyboard_enhancement_supported()
         && let Err(error) = execute!(
             writer,
@@ -139,11 +140,14 @@ pub(crate) fn enter_tui_mode<W: io::Write>(
         )
     {
         let primary = anyhow::Error::new(error);
+
         if let Err(restore) = leave_base_tui_mode(writer) {
             return Err(merge_primary_and_restore_error(&primary, &restore));
         }
+
         return Err(primary);
     }
+
     Ok(())
 }
 
@@ -158,17 +162,21 @@ pub(crate) fn leave_tui_mode<W: io::Write>(
     capabilities: TerminalCapabilities,
 ) -> Result<()> {
     let mut first_error = None;
+
     if let Err(error) = execute!(writer, DisableMouseCapture, DisableBracketedPaste) {
         first_error.get_or_insert_with(|| error.into());
     }
+
     if capabilities.keyboard_enhancement_supported()
         && let Err(error) = execute!(writer, PopKeyboardEnhancementFlags)
     {
         first_error.get_or_insert_with(|| error.into());
     }
+
     if let Err(error) = execute!(writer, LeaveAlternateScreen) {
         first_error.get_or_insert_with(|| error.into());
     }
+
     if let Some(error) = first_error {
         Err(error)
     } else {
@@ -182,9 +190,11 @@ fn validate_tty_preflight(stdin_is_tty: bool, stdout_is_tty: bool) -> Result<()>
     }
 
     let mut missing_streams = Vec::new();
+
     if !stdin_is_tty {
         missing_streams.push("stdin");
     }
+
     if !stdout_is_tty {
         missing_streams.push("stdout");
     }
@@ -249,9 +259,11 @@ impl TerminalSessionStatus {
 
     fn mark_raw_mode_disabled(&mut self) {
         self.raw_mode = TerminalModeState::Disabled;
+
         if self.tui_mode_enabled() {
             return;
         }
+
         if !self.is_restored() {
             self.phase = TerminalPhase::Suspended;
         }
@@ -259,9 +271,11 @@ impl TerminalSessionStatus {
 
     fn mark_tui_mode_disabled(&mut self) {
         self.tui_mode = TerminalModeState::Disabled;
+
         if self.raw_mode_enabled() {
             return;
         }
+
         if !self.is_restored() {
             self.phase = TerminalPhase::Suspended;
         }
@@ -296,12 +310,14 @@ impl TerminalSession {
         let capabilities = TerminalCapabilities::detect()?;
         let mut stdout = io::stdout();
         enter_tui_mode(&mut stdout, capabilities)?;
+
         if let Err(error) = enable_raw_mode() {
             let _ = leave_tui_mode(&mut stdout, capabilities);
             return Err(error.into());
         }
 
         let backend = CrosstermBackend::new(stdout);
+
         match Terminal::new(backend) {
             Ok(terminal) => Ok(Self {
                 terminal,
@@ -379,10 +395,12 @@ impl TerminalSession {
             disable_raw_mode()?;
             self.status.mark_raw_mode_disabled();
         }
+
         if self.status.tui_mode_enabled() {
             leave_tui_mode(self.terminal.backend_mut(), self.capabilities)?;
             self.status.mark_tui_mode_disabled();
         }
+
         Ok(())
     }
 
@@ -391,10 +409,12 @@ impl TerminalSession {
             enter_tui_mode(self.terminal.backend_mut(), self.capabilities)?;
             self.status.mark_tui_mode_enabled();
         }
+
         if !self.status.raw_mode_enabled() {
             enable_raw_mode()?;
             self.status.mark_raw_mode_enabled();
         }
+
         self.terminal.clear()?;
         Ok(())
     }
@@ -554,6 +574,7 @@ mod tests {
                     .output
                     .windows(b"\x1b[?2004h".len())
                     .any(|part| part == b"\x1b[?2004h");
+
                 if !self.failed && base_modes_entered {
                     self.failed = true;
                     return Err(io::Error::new(
@@ -561,6 +582,7 @@ mod tests {
                         "keyboard enhancement write failed",
                     ));
                 }
+
                 self.output.extend_from_slice(buf);
                 Ok(buf.len())
             }
@@ -643,6 +665,7 @@ mod tests {
                     .output
                     .windows(b"\x1b[?2004l".len())
                     .any(|part| part == b"\x1b[?2004l");
+
                 if !self.failed && base_modes_left {
                     self.failed = true;
                     return Err(io::Error::new(
@@ -650,6 +673,7 @@ mod tests {
                         "keyboard enhancement pop failed",
                     ));
                 }
+
                 self.output.extend_from_slice(buf);
                 Ok(buf.len())
             }
@@ -679,6 +703,7 @@ mod tests {
         assert!(rendered.contains("\u{1b}[?2004l"));
         assert!(rendered.contains("\u{1b}[?1049l"));
     }
+
     #[test]
     fn terminal_session_status_marks_restored_explicitly() {
         let mut status = TerminalSessionStatus::active();

@@ -32,6 +32,7 @@ impl VT100Backend {
         let backend = CrosstermBackend::new(SharedParser {
             parser: Rc::clone(&parser),
         });
+
         Self { parser, backend }
     }
 
@@ -93,6 +94,7 @@ impl Backend for VT100Backend {
 
     fn window_size(&mut self) -> io::Result<WindowSize> {
         let (rows, cols) = self.parser.borrow().screen().size();
+
         Ok(WindowSize {
             columns_rows: Size::new(cols, rows),
             pixels: Size::new(640, 480),

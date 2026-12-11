@@ -45,6 +45,7 @@ fn split_top_level(root: Node<'_>, content: &SourceText<'_>, lang: Language) -> 
             if pending_comment_start.is_none() {
                 pending_comment_start = Some(child.start_byte());
             }
+
             pending_comment_end = child.end_byte();
             index += 1;
             continue;
@@ -103,6 +104,7 @@ fn classify_top_level_kind(node: Node<'_>, content: &str) -> BlockKind {
 
 fn classify_statement(statement: Node<'_>, content: &str) -> BlockKind {
     let statement_text = &content[statement.start_byte()..statement.end_byte()];
+
     statement_primary_node(statement).map_or_else(
         || classify_statement_text_prefix(statement_text),
         classify_statement_node,
@@ -111,6 +113,7 @@ fn classify_statement(statement: Node<'_>, content: &str) -> BlockKind {
 
 fn statement_primary_node(statement: Node<'_>) -> Option<Node<'_>> {
     let mut cursor = statement.walk();
+
     statement.children(&mut cursor).find(|child| {
         child.is_named()
             && !is_comment_kind(child.kind())
@@ -180,6 +183,7 @@ fn classify_statement_node(node: Node<'_>) -> BlockKind {
 
 fn classify_create_type(node: Node<'_>) -> BlockKind {
     let mut cursor = node.walk();
+
     for child in node.named_children(&mut cursor) {
         match child.kind() {
             "enum_elements" => return BlockKind::Enum,
@@ -201,24 +205,28 @@ fn classify_statement_text_prefix(statement_text: &str) -> BlockKind {
     {
         return BlockKind::Type;
     }
+
     if text.starts_with("create function")
         || text.starts_with("drop function")
         || text.starts_with("create trigger")
     {
         return BlockKind::Function;
     }
+
     if text.starts_with("create table")
         || text.starts_with("alter table")
         || text.starts_with("drop table")
     {
         return BlockKind::Struct;
     }
+
     if text.starts_with("create type")
         || text.starts_with("alter type")
         || text.starts_with("drop type")
     {
         return BlockKind::Type;
     }
+
     if text.starts_with("create schema")
         || text.starts_with("create database")
         || text.starts_with("alter schema")
@@ -244,15 +252,18 @@ fn extend_with_statement_terminator(
         if next.kind() == ";" {
             return (next.end_byte(), next_index + 1);
         }
+
         if is_comment_kind(next.kind()) {
             end = next.end_byte();
             next_index += 1;
             continue;
         }
+
         if !next.is_named() {
             next_index += 1;
             continue;
         }
+
         break;
     }
 
@@ -278,6 +289,7 @@ fn push_leftover_code(
     }
 
     let chunk = &content[start..end];
+
     if chunk
         .trim_matches(|ch: char| ch.is_whitespace() || ch == ';')
         .is_empty()
@@ -293,6 +305,7 @@ fn push_leftover_code(
         end,
         lang,
     )?);
+
     Ok(())
 }
 
@@ -319,6 +332,7 @@ mod tests {
         parser
             .set_language(&tree_sitter_sql::LANGUAGE.into())
             .unwrap_or_else(|error| panic!("set SQL language: {error}"));
+
         parser
             .parse(source, None)
             .unwrap_or_else(|| panic!("parse SQL source"))
@@ -344,6 +358,7 @@ mod tests {
         let root_kind = tree.root_node().kind().to_string();
         let blocks = split_top_level(tree.root_node(), &SourceText::new(source), Language::Sql)
             .unwrap_or_else(|error| panic!("split SQL source: {error}"));
+
         (root_kind, blocks)
     }
 
@@ -352,6 +367,7 @@ mod tests {
         let source = "BEGIN;\nDELETE FROM t WHERE x =\n";
         let (root_kind, blocks) = split_source(source);
         assert_eq!(root_kind, "ERROR", "precondition: unrecoverable parse");
+
         for block in &blocks {
             if block.kind == BlockKind::Gap {
                 assert!(
@@ -363,6 +379,7 @@ mod tests {
                 );
             }
         }
+
         let covered = blocks
             .iter()
             .filter(|block| block.kind != BlockKind::Gap)
@@ -386,6 +403,7 @@ mod tests {
                 "{source:?} must not be a comment: {blocks:#?}"
             );
         }
+
         assert_eq!(
             classify_statement_text_prefix("COMMENT ON TABLE t IS 'x';"),
             BlockKind::Code
@@ -412,6 +430,7 @@ mod tests {
                 "{source:?} must be reviewable: {blocks:#?}"
             );
         }
+
         for text in [
             "create view v as select 1",
             "drop schema app",

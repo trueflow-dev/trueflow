@@ -71,7 +71,8 @@ pub enum Commands {
         #[arg(long)]
         note: Option<String>,
 
-        /// Path identifying the reviewed occurrence; coverage never moves to another file
+        /// Path identifying the reviewed occurrence; coverage never moves to
+        /// another file
         #[arg(long)]
         path: Option<RepoPath>,
 
@@ -95,9 +96,10 @@ pub enum Commands {
         #[arg(long, hide = true)]
         comment_anchor_json: Option<String>,
 
-        /// Review the block's deletion rather than its content: the block is deleted by the
-        /// reviewed comparison, whose head is REVISION (`HEAD` for `--target main` and worktree
-        /// reviews). `review --json` marks such blocks `"change": "deleted"`.
+        /// Review the block's deletion rather than its content: the block is
+        /// deleted by the reviewed comparison, whose head is REVISION (`HEAD`
+        /// for `--target main` and worktree reviews). `review --json` marks
+        /// such blocks `"change": "deleted"`.
         #[arg(long, value_name = "REVISION")]
         deleted_in: Option<String>,
 
@@ -127,11 +129,13 @@ pub enum Commands {
         #[arg(long)]
         all: bool,
 
-        /// Review targets such as `dirty`, `main`, `file:src/lib.rs`, `dir:src`, `rev:abc1234..def5678`, or `pr:11`
+        /// Review targets such as `dirty`, `main`, `file:src/lib.rs`,
+        /// `dir:src`, `rev:abc1234..def5678`, or `pr:11`
         #[arg(long, value_name = "TARGET", conflicts_with = "all")]
         target: Vec<ReviewTarget>,
 
-        /// Review committed changes since this commit (equivalent to `rev:COMMIT..HEAD`)
+        /// Review committed changes since this commit (equivalent to
+        /// `rev:COMMIT..HEAD`)
         #[arg(long, value_name = "COMMIT", conflicts_with = "all")]
         since: Option<String>,
 
@@ -143,11 +147,13 @@ pub enum Commands {
         #[arg(long)]
         exclude: Vec<BlockKind>,
 
-        /// List every pending block (`full`) or only a reading-budgeted, explained subset (`focused`, heuristic)
+        /// List every pending block (`full`) or only a reading-budgeted,
+        /// explained subset (`focused`, heuristic)
         #[arg(long, value_enum, default_value_t = ReviewPass::Full)]
         pass: ReviewPass,
 
-        /// Reading budget for `--pass focused`, e.g. 5m or 90s; defaults to [tui].pass_budget
+        /// Reading budget for `--pass focused`, e.g. 5m or 90s; defaults to
+        /// [tui].pass_budget
         #[arg(long, value_name = "DURATION")]
         budget: Option<ReviewDuration>,
     },
@@ -162,23 +168,28 @@ pub enum Commands {
         )]
         format: FeedbackFormat,
 
-        /// Only include records since this point ("all", "last", relative durations like "1h", unix ts, or RFC3339)
+        /// Only include records since this point ("all", "last", relative
+        /// durations like "1h", unix ts, or RFC3339)
         #[arg(long)]
         since: Option<FeedbackSinceExpr>,
 
-        /// Post feedback to a pull request such as `pr:11` or `https://github.com/owner/repo/pull/11`
+        /// Post feedback to a pull request such as `pr:11` or
+        /// `https://github.com/owner/repo/pull/11`
         #[arg(long, value_name = "PR", conflicts_with = "target")]
         pr: Option<PullRequestRef>,
 
-        /// Print the pull request review plan without posting it. Requires `--pr`.
+        /// Print the pull request review plan without posting it. Requires
+        /// `--pr`.
         #[arg(long, requires = "pr")]
         dry_run: bool,
 
-        /// Open the posted or submitted review in a browser. Requires `--pr` and conflicts with `--dry-run`.
+        /// Open the posted or submitted review in a browser. Requires `--pr`
+        /// and conflicts with `--dry-run`.
         #[arg(long, requires = "pr", conflicts_with = "dry_run")]
         open: bool,
 
-        /// Submit the current trueflow-owned pending review as a COMMENT review. Requires `--pr`.
+        /// Submit the current trueflow-owned pending review as a COMMENT
+        /// review. Requires `--pr`.
         #[arg(
             long,
             requires = "pr",
@@ -186,7 +197,9 @@ pub enum Commands {
         )]
         submit: bool,
 
-        /// Feedback export targets such as `dirty`, `main`, `file:src/lib.rs`, `dir:src`, or `rev:abc1234..def5678`; use `--pr` for pull request posting
+        /// Feedback export targets such as `dirty`, `main`, `file:src/lib.rs`,
+        /// `dir:src`, or `rev:abc1234..def5678`; use `--pr` for pull request
+        /// posting
         #[arg(long, value_name = "TARGET")]
         target: Vec<ReviewTarget>,
 
@@ -249,7 +262,8 @@ pub enum Commands {
     Reset(crate::commands::reset::ResetArgs),
     /// Select a time-budgeted, evidence-grounded review of unreviewed code
     Focus(crate::commands::focus::FocusArgs),
-    /// Generate a focused first-pass review of the repository's fundamental code
+    /// Generate a focused first-pass review of the repository's fundamental
+    /// code
     Onboard(crate::commands::onboard::OnboardArgs),
     /// Launch the TUI
     Tui {
@@ -257,7 +271,8 @@ pub enum Commands {
         #[arg(long, value_enum)]
         mode: Option<TuiReviewMode>,
 
-        /// Trust the current workspace when declaration review uses language servers
+        /// Trust the current workspace when declaration review uses language
+        /// servers
         #[arg(long)]
         trust_lsp_workspace: bool,
 
@@ -265,11 +280,13 @@ pub enum Commands {
         #[arg(long)]
         all: bool,
 
-        /// Review targets such as `dirty`, `main`, `file:src/lib.rs`, `dir:src`, `rev:abc1234..def5678`, or `pr:11`
+        /// Review targets such as `dirty`, `main`, `file:src/lib.rs`,
+        /// `dir:src`, `rev:abc1234..def5678`, or `pr:11`
         #[arg(long, value_name = "TARGET", conflicts_with = "all")]
         target: Vec<ReviewTarget>,
 
-        /// Review committed changes since this commit (equivalent to `rev:COMMIT..HEAD`)
+        /// Review committed changes since this commit (equivalent to
+        /// `rev:COMMIT..HEAD`)
         #[arg(long, value_name = "COMMIT", conflicts_with = "all")]
         since: Option<String>,
 
@@ -281,11 +298,13 @@ pub enum Commands {
         #[arg(long)]
         exclude: Vec<BlockKind>,
 
-        /// Walk every pending block (`full`) or a reading-budgeted subset (`focused`); defaults to [tui].pass
+        /// Walk every pending block (`full`) or a reading-budgeted subset
+        /// (`focused`); defaults to [tui].pass
         #[arg(long, value_enum)]
         pass: Option<ReviewPass>,
 
-        /// Reading budget for focused passes, e.g. 5m or 90s; defaults to [tui].pass_budget
+        /// Reading budget for focused passes, e.g. 5m or 90s; defaults to
+        /// [tui].pass_budget
         #[arg(long, value_name = "DURATION")]
         budget: Option<ReviewDuration>,
     },
@@ -373,6 +392,7 @@ mod tests {
         subcommand
             .write_long_help(&mut help)
             .unwrap_or_else(|error| panic!("failed to render {name} help output: {error}"));
+
         String::from_utf8(help)
             .unwrap_or_else(|error| panic!("{name} help output was not utf8: {error}"))
     }
@@ -483,6 +503,7 @@ mod tests {
         use crate::review_pass::ReviewPass;
 
         let cli = Cli::parse_from(["trueflow", "tui", "--pass", "focused", "--budget", "90s"]);
+
         match cli.command {
             Commands::Tui { pass, budget, .. } => {
                 assert_eq!(pass, Some(ReviewPass::Focused));
@@ -490,6 +511,7 @@ mod tests {
             }
             _ => panic!("expected tui command"),
         }
+
         for invalid in [
             ["trueflow", "tui", "--pass", "skim"],
             ["trueflow", "tui", "--budget", "61m"],
@@ -846,6 +868,7 @@ mod tests {
             "--line",
             "3",
         ]);
+
         match cli.command {
             Commands::Inspect {
                 fingerprint,

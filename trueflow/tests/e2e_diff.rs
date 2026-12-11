@@ -40,6 +40,7 @@ fn first_file_block_hash(file: &Value) -> Result<String> {
         .context("hash")
         .map(ToString::to_string)
 }
+
 fn assert_destination_only_output(
     files: &[Value],
     source_path: &str,
@@ -710,7 +711,8 @@ fn test_main_review_skips_binary_changes() -> Result<()> {
 
 #[test]
 fn test_main_review_json_keeps_deleted_whole_file_semantic_blocks() -> Result<()> {
-    // GIVEN: a file exists on main and the feature branch deletes that whole file
+    // GIVEN: a file exists on main and the feature branch deletes that whole
+    // file
     let repo = TestRepo::new("diff_deleted_whole_file")?;
     repo.write(
         "src/obsolete.rs",
@@ -727,7 +729,8 @@ fn test_main_review_json_keeps_deleted_whole_file_semantic_blocks() -> Result<()
     let deleted_file = review_file_by_path(&files, "src/obsolete.rs")?;
     let contents = file_block_contents(deleted_file)?;
 
-    // THEN: the deleted file still appears with its base-side semantic block content
+    // THEN: the deleted file still appears with its base-side semantic block
+    // content
     assert_eq!(files.len(), 1);
     assert!(
         contents

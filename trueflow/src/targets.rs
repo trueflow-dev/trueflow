@@ -16,9 +16,11 @@ impl RevisionExpr {
     pub fn new(value: impl Into<String>) -> Result<Self> {
         let value = value.into();
         let value = value.trim();
+
         if value.is_empty() {
             return Err(anyhow!("revision cannot be empty"));
         }
+
         Ok(Self(value.to_string()))
     }
 
@@ -85,10 +87,12 @@ impl RevisionRangeExpr {
         else {
             return Ok(None);
         };
+
         let or_head = |side: &str| match side.trim() {
             "" => "HEAD".to_string(),
             side => side.to_string(),
         };
+
         Self::with_base(or_head(start), or_head(end), base).map(Some)
     }
 }
@@ -119,21 +123,26 @@ impl ReviewTarget {
             "main" => return Ok(Self::MainDiff),
             _ => {}
         }
+
         if let Some(rest) = raw.strip_prefix("file:") {
             return Ok(Self::File(RepoPath::new(rest)?));
         }
+
         if let Some(rest) = raw.strip_prefix("dir:") {
             return Ok(Self::Dir(RepoPath::new(rest)?));
         }
+
         if let Some(rest) = raw.strip_prefix("rev:") {
             return Ok(match RevisionRangeExpr::parse(rest)? {
                 Some(range) => Self::RevisionRange(range),
                 None => Self::Revision(RevisionExpr::new(rest)?),
             });
         }
+
         if raw.starts_with("pr:") || raw.starts_with("http://") || raw.starts_with("https://") {
             return Ok(Self::PullRequest(PullRequestRef::from_cli(raw)?));
         }
+
         Err(anyhow!("Unknown review target: {raw}"))
     }
 
@@ -200,6 +209,7 @@ impl ScopedPathSelection {
     ) -> Self {
         let eligible_changed_locations = changed.as_ref().map(|changed_paths| {
             let has_explicit_filter = !files.is_empty() || !dirs.is_empty();
+
             changed_paths
                 .iter()
                 .filter(|changed_path| {
@@ -214,6 +224,7 @@ impl ScopedPathSelection {
                 .map(|changed_path| changed_path.location.clone())
                 .collect()
         });
+
         Self {
             files,
             dirs,
@@ -256,6 +267,7 @@ impl ScopedPathSelection {
                 &changed_path.source_location,
             )
             || path_matches_explicit_selection(&self.files, &self.dirs, &changed_path.location);
+
         explicitly_selected
             && self
                 .changed
@@ -420,6 +432,7 @@ impl ResolvedTargets {
 
 pub fn resolve_targets(targets: &[ReviewTarget]) -> Result<ResolvedTargets> {
     let repo_cache = RefCell::new(None);
+
     resolve_targets_with_changed(
         targets,
         |revision| {
@@ -456,9 +469,11 @@ fn with_workdir_repo<T>(
     }
 
     let repo = repo_cache.borrow();
+
     let Some(repo) = repo.as_ref() else {
         return Err(anyhow!("workdir repository cache was not initialized"));
     };
+
     action(repo)
 }
 
@@ -663,6 +678,7 @@ where
                     RevisionRangeBase::Start => start,
                     RevisionRangeBase::MergeBase => merge_base(&start, &end)?,
                 };
+
                 ResolvedReviewTarget::RevisionRange(CommitRange { start, end })
             }
             ReviewTarget::PullRequest(_) => {
@@ -705,6 +721,7 @@ fn resolve_content_source(targets: &[ResolvedReviewTarget]) -> Result<ReviewCont
                     "Historical targets cannot be mixed with worktree-based targets"
                 ));
             }
+
             saw_worktree_target = true;
             continue;
         }
@@ -785,6 +802,7 @@ mod tests {
         let range = |start: &str, end: &str, base| {
             ReviewTarget::RevisionRange(RevisionRangeExpr::with_base(start, end, base).unwrap())
         };
+
         for (raw, expected) in [
             (
                 "rev:main..HEAD",
@@ -813,6 +831,7 @@ mod tests {
         ] {
             assert_eq!(ReviewTarget::from_cli(raw).unwrap(), expected, "{raw}");
         }
+
         assert_eq!(
             ReviewTarget::from_cli("rev:HEAD~2").unwrap(),
             ReviewTarget::Revision(RevisionExpr::new("HEAD~2").unwrap())
@@ -1231,6 +1250,7 @@ mod tests {
                 expected_excluded.push(path);
             }
         }
+
         let renamed_out = ChangedPath {
             source_location: RepoPath::new("src/scoped/renamed_source.rs").unwrap(),
             location: RepoPath::new("archive/renamed_dest.rs").unwrap(),
@@ -1244,12 +1264,15 @@ mod tests {
             vec![RepoPath::new("src/scoped").unwrap()],
             Some(changed),
         );
+
         for path in &expected_included {
             assert!(selection.includes(path));
         }
+
         for path in &expected_excluded {
             assert!(!selection.includes(path));
         }
+
         let elapsed = started.elapsed();
 
         assert!(

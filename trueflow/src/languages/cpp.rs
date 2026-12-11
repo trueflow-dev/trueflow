@@ -57,6 +57,7 @@ fn classify_type_definition(node: Node<'_>, content: &str) -> BlockKind {
     let Some(type_node) = node.child_by_field_name("type") else {
         return BlockKind::Type;
     };
+
     classify_node(type_node, content, false).unwrap_or(BlockKind::Type)
 }
 
@@ -64,6 +65,7 @@ fn classify_template_declaration(node: Node<'_>, content: &str, in_container: bo
     let Some(inner) = template_inner_node(node) else {
         return BlockKind::Code;
     };
+
     classify_node(inner, content, in_container).unwrap_or(BlockKind::Code)
 }
 
@@ -73,6 +75,7 @@ fn template_inner_node<'a>(node: Node<'a>) -> Option<Node<'a>> {
     }
 
     let mut cursor = node.walk();
+
     node.named_children(&mut cursor)
         .find(|child| !matches!(child.kind(), "template_parameter_list" | "requires_clause"))
 }
@@ -85,6 +88,7 @@ fn classify_function_definition(node: Node<'_>, content: &str, in_container: boo
     let Some(name) = cpp_function_name(node, content) else {
         return BlockKind::Function;
     };
+
     if name.contains("::") {
         BlockKind::Method
     } else {
@@ -118,9 +122,11 @@ fn classify_declaration(node: Node<'_>, content: &str, in_container: bool) -> Bl
     }
 
     let text = node.utf8_text(content.as_bytes()).unwrap_or_default();
+
     if text.trim_start().starts_with("using ") {
         return BlockKind::Import;
     }
+
     if text.trim_start().starts_with("typedef ") {
         return BlockKind::Type;
     }
@@ -179,18 +185,21 @@ fn nested_child_frames(node: Node<'_>) -> Vec<(Node<'_>, bool)> {
             let Some(body) = node.child_by_field_name("body") else {
                 return Vec::new();
             };
+
             (body, false)
         }
         "class_specifier" | "struct_specifier" => {
             let Some(body) = node.child_by_field_name("body") else {
                 return Vec::new();
             };
+
             (body, true)
         }
         _ => return Vec::new(),
     };
 
     let mut cursor = body.walk();
+
     body.named_children(&mut cursor)
         .map(|child| (child, in_container))
         .collect()
@@ -199,6 +208,7 @@ fn nested_child_frames(node: Node<'_>) -> Vec<(Node<'_>, bool)> {
 fn collect_test_ranges(tree: &Tree, source: &str) -> Result<Vec<ByteSpan>> {
     let mut ranges = Vec::new();
     let mut stack = vec![tree.root_node()];
+
     while let Some(node) = stack.pop() {
         if node.kind() == "function_definition"
             && let Some(name) = cpp_function_name(node, source)
@@ -211,6 +221,7 @@ fn collect_test_ranges(tree: &Tree, source: &str) -> Result<Vec<ByteSpan>> {
         let children = node.named_children(&mut cursor).collect::<Vec<_>>();
         stack.extend(children.into_iter().rev());
     }
+
     Ok(ranges)
 }
 
@@ -226,6 +237,7 @@ fn cpp_function_name(function_node: Node<'_>, source: &str) -> Option<String> {
 
 fn cpp_declarator_name(node: Node<'_>, source: &str) -> Option<String> {
     let mut stack = vec![node];
+
     while let Some(current) = stack.pop() {
         match current.kind() {
             "identifier"
@@ -249,9 +261,11 @@ fn cpp_declarator_name(node: Node<'_>, source: &str) -> Option<String> {
         }
 
         let mut children = Vec::new();
+
         if let Some(declarator) = current.child_by_field_name("declarator") {
             children.push(declarator);
         }
+
         let mut cursor = current.walk();
         children.extend(current.named_children(&mut cursor));
         stack.extend(children.into_iter().rev());
@@ -262,6 +276,7 @@ fn cpp_declarator_name(node: Node<'_>, source: &str) -> Option<String> {
 
 fn node_contains_kind(node: Node<'_>, kind: &str) -> bool {
     let mut stack = vec![node];
+
     while let Some(current) = stack.pop() {
         if current.kind() == kind {
             return true;
@@ -271,11 +286,13 @@ fn node_contains_kind(node: Node<'_>, kind: &str) -> bool {
         let children = current.children(&mut cursor).collect::<Vec<_>>();
         stack.extend(children.into_iter().rev());
     }
+
     false
 }
 
 fn node_contains_const_qualifier(node: Node<'_>, content: &str) -> bool {
     let mut stack = vec![node];
+
     while let Some(current) = stack.pop() {
         if current.kind() == "type_qualifier"
             && current
@@ -290,6 +307,7 @@ fn node_contains_const_qualifier(node: Node<'_>, content: &str) -> bool {
         let children = current.children(&mut cursor).collect::<Vec<_>>();
         stack.extend(children.into_iter().rev());
     }
+
     false
 }
 
@@ -315,14 +333,17 @@ fn sub_split(kind: BlockKind) -> SubSplitRegistration {
 fn split_function_like(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
     let tree = parse_tree(&block.content).context("Failed to parse C++ function-like block")?;
     let root = tree.root_node();
+
     let Some(function_node) = find_named_descendant_any(root, FUNCTION_LIKE_DECLARATIONS) else {
         return crate::sub_splitter::split_code_review_units(block);
     };
+
     let Some(body_node) = function_node.child_by_field_name("body") else {
         return crate::sub_splitter::split_code_review_units(block);
     };
 
     let signature_end = signature_end_offset(&block.content, body_node.start_byte());
+
     if signature_end == 0 || signature_end > block.content.len() {
         return crate::sub_splitter::split_code_review_units(block);
     }
@@ -333,6 +354,7 @@ fn split_function_like(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
 fn split_container_like(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
     let tree = parse_tree(&block.content).context("Failed to parse C++ container block")?;
     let root = tree.root_node();
+
     let Some(container) = find_structural_container_descendant(root) else {
         return crate::sub_splitter::split_code_review_units(block);
     };
@@ -342,12 +364,14 @@ fn split_container_like(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
             let Some(body) = container.child_by_field_name("body") else {
                 return crate::sub_splitter::split_code_review_units(block);
             };
+
             collect_direct_child_blocks(block, body, false)?
         }
         "class_specifier" | "struct_specifier" => {
             let Some(body) = container.child_by_field_name("body") else {
                 return crate::sub_splitter::split_code_review_units(block);
             };
+
             collect_direct_child_blocks(block, body, true)?
         }
         "enum_specifier" => collect_enum_member_blocks(block, container)?,
@@ -368,6 +392,7 @@ fn parse_tree(source: &str) -> Result<Tree> {
 
 fn find_named_descendant_any<'a>(node: Node<'a>, kinds: &[&str]) -> Option<Node<'a>> {
     let mut stack = vec![node];
+
     while let Some(current) = stack.pop() {
         if kinds.iter().any(|kind| *kind == current.kind()) {
             return Some(current);
@@ -383,6 +408,7 @@ fn find_named_descendant_any<'a>(node: Node<'a>, kinds: &[&str]) -> Option<Node<
 
 fn find_structural_container_descendant<'a>(node: Node<'a>) -> Option<Node<'a>> {
     let mut stack = vec![node];
+
     while let Some(current) = stack.pop() {
         match current.kind() {
             "namespace_definition" | "class_specifier" | "struct_specifier" | "enum_specifier" => {
@@ -392,6 +418,7 @@ fn find_structural_container_descendant<'a>(node: Node<'a>) -> Option<Node<'a>> 
                 if let Some(inner) = template_inner_node(current) {
                     stack.push(inner);
                 }
+
                 continue;
             }
             _ => {}
@@ -412,13 +439,16 @@ fn collect_direct_child_blocks(
 ) -> Result<Vec<Block>> {
     let mut blocks = Vec::new();
     let mut cursor = body.walk();
+
     for child in body.named_children(&mut cursor) {
         if child.kind() == "access_specifier" {
             continue;
         }
+
         let Some(kind) = classify_node(child, &parent.content, in_container) else {
             continue;
         };
+
         if matches!(kind, BlockKind::Code) {
             continue;
         }
@@ -430,6 +460,7 @@ fn collect_direct_child_blocks(
             kind,
         )?);
     }
+
     Ok(blocks)
 }
 
@@ -440,10 +471,12 @@ fn collect_enum_member_blocks(parent: &ParentBlock<'_>, enum_node: Node<'_>) -> 
 
     let mut blocks = Vec::new();
     let mut cursor = body.walk();
+
     for child in body.named_children(&mut cursor) {
         if child.kind() != "enumerator" {
             continue;
         }
+
         blocks.push(create_sub_block_with_kind(
             parent,
             &parent.content[child.start_byte()..child.end_byte()],
@@ -451,6 +484,7 @@ fn collect_enum_member_blocks(parent: &ParentBlock<'_>, enum_node: Node<'_>) -> 
             BlockKind::Const,
         )?);
     }
+
     Ok(blocks)
 }
 
@@ -473,9 +507,11 @@ fn split_review_units_after_signature(
 
     let rest = &content[signature_end..];
     let mut start = 0;
+
     for gap in paragraph_break_regex().find_iter(rest) {
         if start < gap.start() {
             let chunk = &rest[start..gap.start()];
+
             if !chunk.is_empty() {
                 push_review_chunk(block, &mut blocks, chunk, signature_end + start)?;
             }
@@ -492,6 +528,7 @@ fn split_review_units_after_signature(
 
     if start < rest.len() {
         let chunk = &rest[start..];
+
         if !chunk.is_empty() {
             push_review_chunk(block, &mut blocks, chunk, signature_end + start)?;
         }
@@ -516,6 +553,7 @@ fn push_review_chunk(
         )?);
 
         let remainder = &chunk[comment_end..];
+
         if !remainder.trim().is_empty() {
             blocks.push(create_sub_block_with_kind(
                 parent,
@@ -524,10 +562,12 @@ fn push_review_chunk(
                 BlockKind::CodeParagraph,
             )?);
         }
+
         return Ok(());
     }
 
     let kind = classify_code_chunk(chunk);
+
     if !matches!(kind, BlockKind::Gap) {
         blocks.push(create_sub_block_with_kind(
             parent,
@@ -536,6 +576,7 @@ fn push_review_chunk(
             kind,
         )?);
     }
+
     Ok(())
 }
 
@@ -555,11 +596,13 @@ fn classify_code_chunk(chunk: &str) -> BlockKind {
 
 fn signature_end_offset(content: &str, block_start: usize) -> usize {
     let bytes = content.as_bytes();
+
     if block_start >= bytes.len() {
         return bytes.len();
     }
 
     let mut end = block_start.saturating_add(1);
+
     if bytes.get(block_start + 1) == Some(&b'\r') && bytes.get(block_start + 2) == Some(&b'\n') {
         end = block_start + 3;
     } else if bytes.get(block_start + 1) == Some(&b'\n') {

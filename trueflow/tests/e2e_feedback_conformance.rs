@@ -318,6 +318,7 @@ fn assert_feedback_case(scenario: &FeedbackScenario, case: &FeedbackCase) -> Res
             content
         );
     }
+
     if let Some(unexpected) = case.unexpected_content_substring {
         let content = block_content(&entries).context("expected block content")?;
         assert!(
@@ -334,6 +335,7 @@ fn assert_feedback_case(scenario: &FeedbackScenario, case: &FeedbackCase) -> Res
 
 fn review_ids(entries: &[Value]) -> Result<Vec<String>> {
     let mut ids = Vec::new();
+
     for entry in entries {
         for review in entry["reviews"]
             .as_array()
@@ -347,6 +349,7 @@ fn review_ids(entries: &[Value]) -> Result<Vec<String>> {
             );
         }
     }
+
     ids.sort();
     Ok(ids)
 }

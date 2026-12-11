@@ -54,9 +54,11 @@ fn log_defaults_to_latest_16_in_reverse_chronological_append_order_and_supports_
 -> Result<()> {
     let repo = TestRepo::new("log_ordering_and_limit")?;
     let mut source = String::new();
+
     for idx in 0..20 {
         source.push_str(&format!("pub fn fn_{idx:02}() -> usize {{ {idx} }}\n\n"));
     }
+
     repo.write("src/lib.rs", &source)?;
     repo.commit_all("Add 20 functions")?;
 
@@ -64,10 +66,12 @@ fn log_defaults_to_latest_16_in_reverse_chronological_append_order_and_supports_
     let blocks = scanned[0]["blocks"].as_array().context("blocks array")?;
     assert_eq!(blocks.len(), 20);
 
-    // Seed 20 records with controlled monotonically non-decreasing timestamps (including ties)
-    // through the repo store so tie-breaking by append index is deterministic.
+    // Seed 20 records with controlled monotonically non-decreasing timestamps
+    // (including ties) through the repo store so tie-breaking by append index
+    // is deterministic.
     let head = git_rev_parse_head(&repo)?;
     let mut records = Vec::with_capacity(blocks.len());
+
     for (idx, block) in blocks.iter().enumerate() {
         let hash = block["hash"].as_str().context("block hash")?;
         let start_line = block["start_line"].as_u64().context("start_line")?;
@@ -90,9 +94,11 @@ fn log_defaults_to_latest_16_in_reverse_chronological_append_order_and_supports_
             "tags": null
         }));
     }
+
     write_repo_review_values(&repo.path, &records)?;
 
-    // Default `--limit` is 16: records 19 down to 4 in exact reverse append order.
+    // Default `--limit` is 16: records 19 down to 4 in exact reverse append
+    // order.
     let default_json = json_array(&repo.run(&["log", "--json"])?)?;
     let default_ids: Vec<&str> = default_json
         .iter()
@@ -138,6 +144,7 @@ fn log_filters_by_verdict_check_and_subdir_path_and_renders_metadata() -> Result
             .find(|entry| entry["path"].as_str() == Some(target_path))
             .with_context(|| format!("missing scanned file {target_path}"))?;
         let block = &file["blocks"][0];
+
         Ok((
             block["hash"].as_str().context("hash")?.to_string(),
             block["start_line"]
@@ -188,7 +195,8 @@ fn log_filters_by_verdict_check_and_subdir_path_and_renders_metadata() -> Result
     assert_eq!(approved_only.len(), 1);
     assert_eq!(approved_only[0]["path_hint"].as_str(), Some("pkg/src/a.rs"));
 
-    // Running from subdirectory `pkg` with relative `--path src/b.rs` resolves to `pkg/src/b.rs`.
+    // Running from subdirectory `pkg` with relative `--path src/b.rs` resolves
+    // to `pkg/src/b.rs`.
     let subdir = repo.path.join("pkg");
     let subdir_filtered =
         json_array(&repo.run_in(&["log", "--path", "src/b.rs", "--json"], &subdir)?)?;

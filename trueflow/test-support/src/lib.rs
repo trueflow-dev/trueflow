@@ -55,9 +55,11 @@ impl TestRepo {
 
     pub fn write(&self, path: &str, content: &str) -> Result<()> {
         let p = self.path.join(path);
+
         if let Some(parent) = p.parent() {
             fs::create_dir_all(parent)?;
         }
+
         fs::write(p, content)?;
         Ok(())
     }
@@ -93,9 +95,11 @@ impl TestRepo {
 
     pub fn run_err(&self, args: &[&str]) -> Result<String> {
         let output = build_cmd(&self.path, &self.env_dir, args)?.output()?;
+
         if output.status.success() {
             anyhow::bail!("trueflow succeeded but expected failure");
         }
+
         Ok(String::from_utf8(output.stderr)?)
     }
 
@@ -108,6 +112,7 @@ impl TestRepo {
             cache_mode: ScanCacheMode::Disabled,
             ..ScanOptions::default()
         };
+
         trueflow::scanner::scan_directory(&self.path, &options)
     }
 
@@ -151,6 +156,7 @@ impl ReviewBenchRepo {
             "Bench User",
             "benchmark fixture",
         )?;
+
         Ok(Self { path })
     }
 
@@ -165,6 +171,7 @@ impl ReviewBenchRepo {
                 format!("pub fn generated_{index:03}() {{ println!(\"before\"); }}\n"),
             )?;
         }
+
         run_git(&path, &["add", "."])?;
         run_git(&path, &["commit", "-m", "base"])?;
         run_git(&path, &["branch", "-M", "main"])?;
@@ -176,6 +183,7 @@ impl ReviewBenchRepo {
                 format!("pub fn generated_{index:03}() {{ println!(\"after\"); }}\n"),
             )?;
         }
+
         run_git(&path, &["add", "."])?;
         run_git(&path, &["commit", "-m", "modify generated files"])?;
 
@@ -228,11 +236,13 @@ fn prepare_fixture_repo(
     missing_label: &str,
 ) -> Result<PathBuf> {
     let src = fixture_source_dir(name);
+
     if !src.is_dir() {
         return Err(anyhow!("{missing_label} not found: {}", src.display()));
     }
 
     let path = temp_dir(temp_base, name);
+
     if path.exists() {
         fs::remove_dir_all(&path)?;
     }
@@ -260,6 +270,7 @@ fn trueflow_bin() -> Result<PathBuf> {
         .and_then(Path::parent)
         .context("failed to resolve target/debug directory from current test executable")?;
     let candidate = debug_dir.join(format!("trueflow{}", std::env::consts::EXE_SUFFIX));
+
     if candidate.is_file() {
         return Ok(candidate);
     }
@@ -288,6 +299,7 @@ fn build_cmd(dir: &Path, env_dir: &Path, args: &[&str]) -> Result<Command> {
         .env("TRUEFLOW_CACHE_DIR", cache.join("trueflow-scan"))
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", home.join(".gitconfig"));
+
     Ok(cmd)
 }
 
@@ -302,22 +314,26 @@ fn run_cmd_with_env(
     envs: &[(&str, &str)],
 ) -> Result<String> {
     let mut cmd = build_cmd(dir, env_dir, args)?;
+
     for (key, value) in envs {
         cmd.env(key, value);
     }
 
     let output = cmd.output()?;
+
     if !output.status.success() {
         anyhow::bail!(
             "trueflow failed: {}",
             String::from_utf8_lossy(&output.stderr)
         );
     }
+
     Ok(String::from_utf8(output.stdout)?)
 }
 
 fn run_git_checked(dir: &Path, args: &[&str]) -> Result<Vec<u8>> {
     let output = Command::new("git").args(args).current_dir(dir).output()?;
+
     if !output.status.success() {
         anyhow::bail!(
             "git {:?} failed: {}{}",
@@ -326,6 +342,7 @@ fn run_git_checked(dir: &Path, args: &[&str]) -> Result<Vec<u8>> {
             String::from_utf8_lossy(&output.stderr)
         );
     }
+
     Ok(output.stdout)
 }
 
@@ -356,9 +373,11 @@ fn truncate(s: &str, max: usize) -> String {
 /// top-level `files` array.
 pub fn json_array(output: &str) -> Result<Vec<Value>> {
     let json = json(output)?;
+
     if let Some(array) = json.as_array() {
         return Ok(array.clone());
     }
+
     json["files"]
         .as_array()
         .cloned()
@@ -388,10 +407,11 @@ fn first_file(output: &str) -> Result<Value> {
 
 /// Return the first file's blocks from scan/review JSON output.
 ///
-/// Input contract: JSON array or scan-result object with at least one file entry
-/// containing a `blocks` array.
+/// Input contract: JSON array or scan-result object with at least one file
+/// entry containing a `blocks` array.
 pub fn first_file_blocks(output: &str) -> Result<Vec<Value>> {
     let file = first_file(output)?;
+
     file["blocks"]
         .as_array()
         .cloned()
@@ -400,22 +420,25 @@ pub fn first_file_blocks(output: &str) -> Result<Vec<Value>> {
 
 /// Return the `tree_hash` from the first file entry in scan JSON output.
 ///
-/// Input contract: JSON array or scan-result object with at least one file entry
-/// containing `tree_hash`.
+/// Input contract: JSON array or scan-result object with at least one file
+/// entry containing `tree_hash`.
 pub fn first_file_tree_hash(output: &str) -> Result<String> {
     let file = first_file(output)?;
+
     file["tree_hash"]
         .as_str()
         .map(str::to_string)
         .context("tree_hash should be string")
 }
 
-/// Return the first block hash from the first file entry in scan/review JSON output.
+/// Return the first block hash from the first file entry in scan/review JSON
+/// output.
 ///
-/// Input contract: JSON array or scan-result object with at least one file entry
-/// containing a non-empty `blocks` array.
+/// Input contract: JSON array or scan-result object with at least one file
+/// entry containing a non-empty `blocks` array.
 pub fn first_block_hash(output: &str) -> Result<String> {
     let blocks = first_file_blocks(output)?;
+
     blocks.first().context("Expected block in output")?["hash"]
         .as_str()
         .map(str::to_string)
@@ -424,8 +447,8 @@ pub fn first_block_hash(output: &str) -> Result<String> {
 
 /// Return the first block hash and its file path from scan/review JSON output.
 ///
-/// Input contract: JSON array or scan-result object with at least one file entry
-/// containing a non-empty `blocks` array.
+/// Input contract: JSON array or scan-result object with at least one file
+/// entry containing a non-empty `blocks` array.
 pub fn first_block_info(output: &str) -> Result<(String, String)> {
     let file = first_file(output)?;
     let path = file["path"].as_str().context("Path should be string")?;
@@ -435,6 +458,7 @@ pub fn first_block_info(output: &str) -> Result<(String, String)> {
     let hash = blocks.first().context("Expected block in output")?["hash"]
         .as_str()
         .context("Hash should be string")?;
+
     Ok((hash.to_string(), path.to_string()))
 }
 
@@ -448,6 +472,7 @@ fn find_tree_hash_inner(node: &Value, path: &str) -> Option<String> {
     if node.get("path")?.as_str()? == path {
         return node.get("hash")?.as_str().map(str::to_string);
     }
+
     node.get("children")?
         .as_array()?
         .iter()
@@ -458,7 +483,9 @@ pub fn read_review_records(path: &Path) -> Result<Vec<Record>> {
     if !path.exists() {
         return Ok(Vec::new());
     }
+
     let content = fs::read_to_string(path)?;
+
     Ok(content
         .lines()
         .filter(|line| !line.trim().is_empty())
@@ -486,6 +513,7 @@ pub fn write_repo_review_values(repo_root: &Path, records: &[Value]) -> Result<(
                 .with_context(|| format!("test review record at index {idx} failed to deserialize"))
         })
         .collect::<Result<Vec<_>>>()?;
+
     write_repo_review_records(repo_root, &parsed)
 }
 
@@ -553,10 +581,12 @@ fn write_jsonl<T>(
     fs::create_dir_all(dir)?;
     let file = fs::File::create(dir.join("reviews.jsonl"))?;
     let mut writer = BufWriter::new(file);
+
     for record in records {
         write_record(&mut writer, record)?;
         writer.write_all(b"\n")?;
     }
+
     Ok(())
 }
 

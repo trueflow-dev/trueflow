@@ -28,6 +28,7 @@ fn optimize_imports(blocks: Vec<Block>, source: &SourceText<'_>) -> Vec<Block> {
                     .map(|candidate| candidate.end_line)
                     .unwrap_or(block.start_line);
                 let line_gap = block.start_line.saturating_sub(previous_import_end);
+
                 if line_gap > MAX_IMPORT_GAP_LINES {
                     return Decision::FlushAndBuffer;
                 }
@@ -38,9 +39,11 @@ fn optimize_imports(blocks: Vec<Block>, source: &SourceText<'_>) -> Vec<Block> {
                     .map(|candidate| candidate.start_line)
                     .unwrap_or(block.start_line);
                 let span = block.end_line.saturating_sub(start_line);
+
                 if span > MAX_IMPORT_SPAN_LINES {
                     return Decision::FlushAndBuffer;
                 }
+
                 return Decision::Buffer;
             }
 
@@ -48,9 +51,11 @@ fn optimize_imports(blocks: Vec<Block>, source: &SourceText<'_>) -> Vec<Block> {
                 if buffer.is_empty() {
                     return Decision::FlushAndEmit;
                 }
+
                 if block.line_span().len() > MAX_IMPORT_GAP_LINES {
                     return Decision::FlushAndEmit;
                 }
+
                 return Decision::Buffer;
             }
 
@@ -168,12 +173,14 @@ where
                 if !buffer.is_empty() {
                     optimized.extend(flusher(mem::take(&mut buffer)));
                 }
+
                 buffer.push(block);
             }
             Decision::FlushAndEmit => {
                 if !buffer.is_empty() {
                     optimized.extend(flusher(mem::take(&mut buffer)));
                 }
+
                 optimized.push(block);
             }
         }
@@ -193,6 +200,7 @@ fn flush_blocks(
     source: &SourceText<'_>,
 ) -> Vec<Block> {
     let target_count = buffer.iter().filter(|b| b.kind == target_kind).count();
+
     if target_count < 2 {
         return buffer;
     }
@@ -200,11 +208,13 @@ fn flush_blocks(
     let Some(first_idx) = buffer.iter().position(|b| b.kind == target_kind) else {
         return buffer;
     };
+
     let Some(last_idx) = buffer.iter().rposition(|b| b.kind == target_kind) else {
         return buffer;
     };
 
     let range = &buffer[first_idx..=last_idx];
+
     let Some(merged_block) = exact_source_merge(source, range, merged_kind) else {
         return buffer;
     };
@@ -229,6 +239,7 @@ fn exact_source_merge(
     for block in blocks {
         let start = block.start_byte;
         let end = block.end_byte;
+
         if start > end
             || end > source.len()
             || !source.is_char_boundary(start)
@@ -238,9 +249,11 @@ fn exact_source_merge(
         {
             return None;
         }
+
         if previous_end.is_some_and(|previous_end| previous_end > start) {
             return None;
         }
+
         previous_end = Some(end);
     }
 
@@ -316,6 +329,7 @@ fn should_merge_small_file(blocks: &[Block]) -> bool {
         .iter()
         .filter(|block| is_small_file_logic_kind(block.kind))
         .count();
+
     if logic_block_count > 1 {
         return false;
     }
@@ -412,11 +426,13 @@ mod tests {
     fn optimize_test_blocks(mut blocks: Vec<Block>) -> Vec<Block> {
         let capacity = blocks.iter().map(|block| block.content.len()).sum();
         let mut source = String::with_capacity(capacity);
+
         for block in &mut blocks {
             block.start_byte = source.len();
             source.push_str(&block.content);
             block.end_byte = source.len();
         }
+
         optimize(blocks, &source)
     }
 
@@ -427,6 +443,7 @@ mod tests {
 
     fn assert_blocks_unchanged(actual: &[Block], expected: &[Block]) {
         assert_eq!(actual.len(), expected.len());
+
         for (actual, expected) in actual.iter().zip(expected) {
             assert_eq!(actual.hash, expected.hash);
             assert_eq!(actual.content, expected.content);
@@ -666,6 +683,7 @@ mod tests {
         assert_eq!(optimized[2].kind, BlockKind::Function);
         assert_eq!(optimized[4].kind, BlockKind::Function);
     }
+
     #[test]
     fn test_small_file_pass_does_not_merge_declarative_block_sets() {
         let blocks = vec![
@@ -770,6 +788,7 @@ mod tests {
             (unicode_source, vec![non_boundary, unicode_tail]),
             (source, vec![empty_non_empty, second]),
         ];
+
         for (case_source, blocks) in cases {
             let result = flush_blocks(
                 blocks.clone(),

@@ -140,6 +140,7 @@ fn collect_declaration_items(
 
     while index < entries.len() {
         let entry = &entries[index];
+
         if entry.span.kind == BlockKind::FunctionSignature
             && let Some(name) = entry.name.as_deref()
         {
@@ -151,6 +152,7 @@ fn collect_declaration_items(
                 if next.span.kind != BlockKind::Function || next.name.as_deref() != Some(name) {
                     break;
                 }
+
                 end_byte = Some(next.span.end_byte);
                 extend_tags(&mut tags, &next.span.tags);
                 next_index += 1;
@@ -182,6 +184,7 @@ fn collect_declaration_items(
                 if next.span.kind != BlockKind::Function || next.name.as_deref() != Some(name) {
                     break;
                 }
+
                 end_byte = next.span.end_byte;
                 saw_additional_clause = true;
                 extend_tags(&mut tags, &next.span.tags);
@@ -250,6 +253,7 @@ fn classify_declaration_entry<'tree>(node: Node<'tree>, content: &str) -> Option
 
     let name = declaration_name(node, content);
     let mut tags = Vec::new();
+
     if matches!(kind, BlockKind::Function | BlockKind::FunctionSignature)
         && name.as_deref().is_some_and(is_test_like_name)
     {
@@ -280,6 +284,7 @@ fn unwrap_declaration_wrapper(mut node: Node<'_>) -> Node<'_> {
         let Some(child) = first_named_child(node) else {
             return node;
         };
+
         node = child;
     }
 }
@@ -340,6 +345,7 @@ fn node_text<'a>(node: Node<'_>, content: &'a str) -> Option<&'a str> {
 
 fn first_named_descendant_text(node: Node<'_>, content: &str) -> Option<String> {
     let mut stack = vec![node];
+
     while let Some(current) = stack.pop() {
         if let Some(text) = node_text(current, content)
             && matches!(
@@ -399,6 +405,7 @@ fn split_function_like_review_units(block: &ParentBlock<'_>) -> Result<Vec<Block
     else {
         return crate::sub_splitter::split_code_review_units(block);
     };
+
     let function_entry = &entries[function_index];
     let function_name = function_entry.name.as_deref();
 
@@ -419,6 +426,7 @@ fn split_function_like_review_units(block: &ParentBlock<'_>) -> Result<Vec<Block
     };
 
     let signature_end = signature_prefix_end.max(function_entry.span.start_byte + head_end);
+
     if signature_end == 0 || signature_end > block.content.len() {
         return crate::sub_splitter::split_code_review_units(block);
     }
@@ -443,6 +451,7 @@ fn split_function_like_review_units(block: &ParentBlock<'_>) -> Result<Vec<Block
 fn split_declaration_group_children(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
     let tree = parse_tree(&block.content).context("Failed to parse Haskell declaration group")?;
     let root = tree.root_node();
+
     let Some(group_node) =
         find_named_descendant_any(root, &["class", "instance", "deriving_instance"])
     else {
@@ -450,6 +459,7 @@ fn split_declaration_group_children(block: &ParentBlock<'_>) -> Result<Vec<Block
     };
 
     let spans = collect_group_member_spans(group_node, &block.content);
+
     if spans.is_empty() {
         return crate::sub_splitter::split_code_review_units(block);
     }
@@ -499,6 +509,7 @@ fn split_review_tail(parent: &ParentBlock<'_>, start_offset: usize) -> Result<Ve
     for gap in re.find_iter(rest) {
         if start < gap.start() {
             let chunk = &rest[start..gap.start()];
+
             if !chunk.is_empty() {
                 push_review_chunk(
                     parent,
@@ -521,6 +532,7 @@ fn split_review_tail(parent: &ParentBlock<'_>, start_offset: usize) -> Result<Ve
 
     if start < rest.len() {
         let chunk = &rest[start..];
+
         if !chunk.is_empty() {
             push_review_chunk(
                 parent,
@@ -545,6 +557,7 @@ fn push_review_chunk(
     }
 
     let chunk = &parent.content[start..end];
+
     if let Some(comment_end) = leading_haskell_comment_prefix_len(chunk) {
         let comment = &chunk[..comment_end];
         blocks.push(create_sub_block(
@@ -556,6 +569,7 @@ fn push_review_chunk(
         )?);
 
         let remainder = &chunk[comment_end..];
+
         if !remainder.trim().is_empty() {
             blocks.push(create_sub_block(
                 parent,
@@ -565,10 +579,12 @@ fn push_review_chunk(
                 &[],
             )?);
         }
+
         return Ok(());
     }
 
     let kind = classify_review_chunk(chunk);
+
     if matches!(kind, BlockKind::Gap) {
         return Ok(());
     }
@@ -620,11 +636,13 @@ fn push_top_level_interstitial(
         end,
         lang,
     )?);
+
     Ok(())
 }
 
 fn chunk_is_haskell_comment_only(chunk: &str) -> bool {
     let trimmed = chunk.trim();
+
     if trimmed.is_empty() {
         return false;
     }
@@ -634,6 +652,7 @@ fn chunk_is_haskell_comment_only(chunk: &str) -> bool {
 
     for line in chunk.lines() {
         let trimmed = line.trim_start();
+
         if trimmed.trim().is_empty() {
             continue;
         }
@@ -661,6 +680,7 @@ fn chunk_is_haskell_comment_only(chunk: &str) -> bool {
 
 fn chunk_is_haskell_trivia_only(chunk: &str) -> bool {
     let trimmed = chunk.trim();
+
     if trimmed.is_empty() {
         return false;
     }
@@ -670,6 +690,7 @@ fn chunk_is_haskell_trivia_only(chunk: &str) -> bool {
 
     for line in chunk.lines() {
         let trimmed = line.trim_start();
+
         if trimmed.trim().is_empty() {
             continue;
         }
@@ -707,6 +728,7 @@ fn leading_haskell_comment_prefix_len(chunk: &str) -> Option<usize> {
 
     for line in chunk.split_inclusive('\n') {
         let trimmed = line.trim_start();
+
         if trimmed.trim().is_empty() {
             offset += line.len();
             continue;
@@ -741,6 +763,7 @@ fn first_substantive_line_end(content: &str) -> Option<usize> {
 
     for line in content.split_inclusive('\n') {
         let trimmed = line.trim_start();
+
         if trimmed.trim().is_empty() {
             offset += line.len();
             continue;
@@ -807,6 +830,7 @@ fn parse_tree(source: &str) -> Result<Tree> {
 
 fn find_named_descendant_any<'tree>(node: Node<'tree>, kinds: &[&str]) -> Option<Node<'tree>> {
     let mut stack = vec![node];
+
     while let Some(current) = stack.pop() {
         if kinds.iter().any(|kind| *kind == current.kind()) {
             return Some(current);
@@ -910,6 +934,7 @@ mod tests {
         ] {
             assert!(is_test_like_name(name), "expected {name} to be test-like");
         }
+
         for name in ["specialCase", "helper", "property"] {
             assert!(
                 !is_test_like_name(name),

@@ -37,6 +37,7 @@ pub fn fuzzy_find_block(path: &Path, fuzzy_ident: &str) -> Result<Block> {
     if matches.is_empty() {
         bail!("No block matched '{}' in {}", fuzzy_ident, path.display());
     }
+
     if matches.len() > 1 {
         bail!(
             "Multiple blocks matched '{}' in {}",

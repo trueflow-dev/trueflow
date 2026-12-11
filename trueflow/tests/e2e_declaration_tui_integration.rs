@@ -97,6 +97,7 @@ fn dirty_query(paths: &[&str]) -> Result<ResolvedReviewQuery> {
         .iter()
         .map(|path| RepoPath::new(*path).map(ChangedPath::identity))
         .collect::<Result<HashSet<_>>>()?;
+
     Ok(ResolvedReviewQuery {
         filters: BlockFilters::default(),
         scan_options: ScanOptions::default(),
@@ -126,6 +127,7 @@ fn only_record(mut records: Vec<Record>) -> Result<Record> {
         records.len() == 1,
         "expected one appended record, got {records:#?}"
     );
+
     Ok(records.remove(0))
 }
 
@@ -178,6 +180,7 @@ fn prepared_dirty_launch_uses_exact_sources_changed_surfaces_and_global_order() 
         !visible.contains(BODY_SENTINEL),
         "executable body text leaked into the review surface"
     );
+
     Ok(())
 }
 
@@ -261,6 +264,7 @@ fn in_review_relationship_navigation_crosses_prepared_targets_and_back_restores_
         after_back, before_activation,
         "Backspace must restore the prior target, pane, and row selection"
     );
+
     Ok(())
 }
 
@@ -298,9 +302,11 @@ fn approving_relationship_destination_preserves_pending_queue_and_exact_binding(
     let controller = runtime
         .controller_mut()
         .context("prepared runtime has no declaration controller")?;
+
     for key in [KeyCode::Tab, KeyCode::Down, KeyCode::Enter, KeyCode::Tab] {
         controller.handle_key(key)?;
     }
+
     let inspected = controller.state_snapshot();
     assert_eq!(inspected.active_declaration, beta.declaration.id.as_str());
     assert_eq!(inspected.active_pane, DeclarationPane::Outline);
@@ -347,10 +353,12 @@ fn approving_relationship_destination_preserves_pending_queue_and_exact_binding(
     assert_eq!(anchor.projection_hash, beta.declaration.projection_hash);
     assert_eq!(anchor.source_len_bytes, beta.snapshot.source().len());
     assert_eq!(anchor.ranges.len(), beta.declaration.components.len());
+
     for (actual, component) in anchor.ranges.iter().zip(&beta.declaration.components) {
         assert_eq!(actual.start_byte..actual.end_byte, component.source_range);
         assert_eq!(actual.exact_text, component.text);
     }
+
     assert_eq!(
         runtime.queue_current().map(|target| &target.declaration.id),
         Some(&alpha.declaration.id),
@@ -389,6 +397,7 @@ fn approving_relationship_destination_preserves_pending_queue_and_exact_binding(
             .declaration_key,
         alpha.declaration.key
     );
+
     Ok(())
 }
 
@@ -443,6 +452,7 @@ fn failed_declaration_note_submit_keeps_editor_open_and_preserves_note() -> Resu
         !runtime.visible_text().contains("Save failed"),
         "a later key press clears the failure"
     );
+
     Ok(())
 }
 
@@ -469,6 +479,7 @@ fn failed_relationship_approval_preserves_inspection_and_leaves_destination_pend
         }]),
     )?;
     let controller = runtime.controller_mut().context("missing controller")?;
+
     for key in [
         KeyCode::Tab,
         KeyCode::Down,
@@ -478,6 +489,7 @@ fn failed_relationship_approval_preserves_inspection_and_leaves_destination_pend
     ] {
         controller.handle_key(key)?;
     }
+
     let action = controller
         .take_actions()
         .pop()
@@ -600,6 +612,7 @@ fn approval_persists_exact_v5_binding_and_only_advances_after_append() -> Result
     assert_eq!(anchor.projection_hash, locator.projection_hash);
     assert_eq!(anchor.source_len_bytes, approved.snapshot.source().len());
     assert_eq!(anchor.ranges.len(), approved.declaration.components.len());
+
     for (actual, component) in anchor.ranges.iter().zip(&approved.declaration.components) {
         assert_eq!(actual.start_byte..actual.end_byte, component.source_range);
         assert_eq!(actual.exact_text, component.text);
@@ -612,6 +625,7 @@ fn approval_persists_exact_v5_binding_and_only_advances_after_append() -> Result
         );
         assert!(!actual.exact_text.contains(BODY_SENTINEL));
     }
+
     record.validate()?;
 
     let reloaded = prepare_declaration_launch(&repo.path, &query, vec![record])?;
@@ -640,9 +654,11 @@ fn approval_persists_exact_v5_binding_and_only_advances_after_append() -> Result
         120,
         20,
     )?;
+
     let Err(error) = failing.submit(DeclarationReviewActionKind::Approve, None) else {
         anyhow::bail!("injected append failure must surface");
     };
+
     assert!(format!("{error:#}").contains("injected append failure"));
     assert_eq!(
         failing.queue_current().map(|target| &target.declaration.id),
@@ -810,6 +826,7 @@ fn comment_and_rejection_persist_then_remain_reviewable_with_status() -> Result<
             "persisted {verdict:?} status was not visible after reload"
         );
     }
+
     Ok(())
 }
 
@@ -907,6 +924,7 @@ fn shell_function_declarations_are_reviewable_without_aborting_dirty_launch() ->
         )],
         "the added function must be reviewable while deploy's body-only edit stays out of the declaration review"
     );
+
     Ok(())
 }
 
@@ -963,6 +981,7 @@ fn overlapping_diff_targets_review_an_identical_declaration_once() -> Result<()>
         "second occurrence reappeared on reload: {:?}",
         reloaded.targets()
     );
+
     Ok(())
 }
 

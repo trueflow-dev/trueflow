@@ -76,11 +76,13 @@ pub(super) fn project(
     };
     projector.collect_scope(tree.root_node(), ScopeKind::File, None, "")?;
     projector.resolve_impl_lineage();
+
     if tree.root_node().has_error() {
         projector.diagnostics.push(ProjectionDiagnostic::new(
             "Rust source contains syntax errors; declarations with errors in projected surfaces were omitted",
         ));
     }
+
     Ok((
         projector.declarations,
         projector.diagnostics,
@@ -99,6 +101,7 @@ impl Projector<'_> {
         let mut direct_children = Vec::new();
         let mut pending = Vec::<SemanticRange>::new();
         let mut cursor = scope.walk();
+
         for child in scope.named_children(&mut cursor) {
             match child.kind() {
                 "line_comment" | "block_comment" => {
@@ -117,6 +120,7 @@ impl Projector<'_> {
                             child.start_byte()
                         )));
                     }
+
                     let role = if is_doc_attribute(child, self.source) {
                         SourceComponentRole::Documentation
                     } else {
@@ -137,6 +141,7 @@ impl Projector<'_> {
                     } else {
                         DeclarationKind::Method
                     };
+
                     if let Some(index) = self.add_declaration(
                         child,
                         kind,
@@ -184,9 +189,11 @@ impl Projector<'_> {
                     else {
                         continue;
                     };
+
                     direct_children.push(parent_index);
                     let trait_id = self.declarations[parent_index].id.clone();
                     let trait_qualifier = self.declaration_qualifiers[parent_index].clone();
+
                     if let Some(body) = child.child_by_field_name("body") {
                         let children = self.collect_scope(
                             body,
@@ -202,6 +209,7 @@ impl Projector<'_> {
                 }
                 "impl_item" => {
                     pending.clear();
+
                     let Some(body) = child.child_by_field_name("body") else {
                         self.diagnostics.push(ProjectionDiagnostic::new(format!(
                             "Rust impl block at byte {} has no body; no associated declarations were projected",
@@ -209,6 +217,7 @@ impl Projector<'_> {
                         )));
                         continue;
                     };
+
                     let impl_qualifier = qualify(
                         scope_qualifier,
                         &key_tokens(child, self.source, impl_header_range(child))?,
@@ -219,6 +228,7 @@ impl Projector<'_> {
                         ScopeKind::Impl
                     };
                     let children = self.collect_scope(body, impl_scope, None, &impl_qualifier)?;
+
                     if let Some(target_name) = impl_target_name(child, self.source) {
                         self.impl_links
                             .extend(children.into_iter().map(|child_index| ImplLink {
@@ -240,9 +250,11 @@ impl Projector<'_> {
                     else {
                         continue;
                     };
+
                     direct_children.push(parent_index);
                     let module_id = self.declarations[parent_index].id.clone();
                     let module_qualifier = self.declaration_qualifiers[parent_index].clone();
+
                     if let Some(body) = child.child_by_field_name("body") {
                         let children = self.collect_scope(
                             body,
@@ -258,6 +270,7 @@ impl Projector<'_> {
                 }
                 "foreign_mod_item" => {
                     pending.clear();
+
                     if let Some(body) = child.child_by_field_name("body") {
                         let foreign_qualifier = qualify(
                             scope_qualifier,
@@ -280,6 +293,7 @@ impl Projector<'_> {
                     } else {
                         DeclarationKind::TypeAlias
                     };
+
                     if let Some(index) = self.add_declaration(
                         child,
                         kind,
@@ -338,6 +352,7 @@ impl Projector<'_> {
                 _ => pending.clear(),
             }
         }
+
         Ok(direct_children)
     }
 
@@ -357,6 +372,7 @@ impl Projector<'_> {
             )));
             return Ok(None);
         };
+
         let name = self
             .source
             .get(name_node.byte_range())
@@ -365,12 +381,14 @@ impl Projector<'_> {
 
         attachments.sort_by_key(|component| component.range.start);
         let item_ranges = projected_item_ranges(item, kind, self.source);
+
         if item_ranges.is_empty() {
             self.diagnostics.push(ProjectionDiagnostic::new(format!(
                 "omitted Rust {kind:?} {name} because its projected surface is incomplete"
             )));
             return Ok(None);
         }
+
         if has_syntax_error_in_ranges(item, &item_ranges) {
             self.diagnostics.push(ProjectionDiagnostic::new(format!(
                 "omitted Rust {kind:?} {name} because its projected surface contains a syntax error"
@@ -396,9 +414,11 @@ impl Projector<'_> {
             .first()
             .map_or(item.start_byte(), |attachment| attachment.range.start);
         let mut includes = item_ranges.clone();
+
         if source_start < item_ranges[0].start {
             includes.push(source_start..item_ranges[0].end);
         }
+
         normalize_ranges(&mut includes);
         self.comments
             .iter()
@@ -422,12 +442,14 @@ impl Projector<'_> {
         attachments.sort_by_key(|component| component.range.start);
 
         let components = build_components(self.source, &includes, &attachments, &self.comments)?;
+
         if components.is_empty() {
             self.diagnostics.push(ProjectionDiagnostic::new(format!(
                 "omitted Rust {kind:?} {name} because it has no projectable source components"
             )));
             return Ok(None);
         }
+
         let projection_text = components
             .iter()
             .map(|component| component.text.as_str())
@@ -483,12 +505,14 @@ impl Projector<'_> {
             children: Vec::new(),
             type_use_sites,
         });
+
         Ok(Some(index))
     }
 
     fn resolve_impl_lineage(&mut self) {
         for link in &self.impl_links {
             let target_qualifier = qualify(&link.target_scope, &link.target_name);
+
             let Some(parent_index) = self
                 .declaration_qualifiers
                 .iter()
@@ -504,6 +528,7 @@ impl Projector<'_> {
             else {
                 continue;
             };
+
             let parent_id = self.declarations[parent_index].id.clone();
             let child_id = self.declarations[link.child_index].id.clone();
             self.declarations[link.child_index].parent_part = Some(parent_id);
@@ -519,6 +544,7 @@ fn projected_item_ranges(item: Node<'_>, kind: DeclarationKind, source: &str) ->
     {
         let mut ranges = Vec::new();
         ranges.push(item.start_byte()..header_end);
+
         if kind == DeclarationKind::Module {
             let mut cursor = body.walk();
             ranges.extend(
@@ -530,12 +556,15 @@ fn projected_item_ranges(item: Node<'_>, kind: DeclarationKind, source: &str) ->
                     }),
             );
         }
+
         if let Some(close_start) = closing_delimiter_start(body, source) {
             let close_with_layout = leading_whitespace_start(source, close_start, header_end);
+
             if close_with_layout < item.end_byte() {
                 ranges.push(close_with_layout..item.end_byte());
             }
         }
+
         normalize_ranges(&mut ranges);
         return ranges;
     }
@@ -546,6 +575,7 @@ fn projected_item_ranges(item: Node<'_>, kind: DeclarationKind, source: &str) ->
             .map_or(item.end_byte(), |body| body.start_byte()),
         _ => item.end_byte(),
     };
+
     while end > item.start_byte()
         && source
             .as_bytes()
@@ -554,6 +584,7 @@ fn projected_item_ranges(item: Node<'_>, kind: DeclarationKind, source: &str) ->
     {
         end -= 1;
     }
+
     (end > item.start_byte())
         .then_some(item.start_byte()..end)
         .into_iter()
@@ -576,6 +607,7 @@ fn closing_delimiter_start(body: Node<'_>, source: &str) -> Option<usize> {
 
 fn leading_whitespace_start(source: &str, offset: usize, minimum: usize) -> usize {
     let mut start = offset;
+
     while start > minimum
         && source
             .as_bytes()
@@ -584,6 +616,7 @@ fn leading_whitespace_start(source: &str, offset: usize, minimum: usize) -> usiz
     {
         start -= 1;
     }
+
     start
 }
 
@@ -591,6 +624,7 @@ fn normalize_ranges(ranges: &mut Vec<Range<usize>>) {
     ranges.retain(|range| !range.is_empty());
     ranges.sort_by_key(|range| (range.start, range.end));
     let mut normalized = Vec::<Range<usize>>::with_capacity(ranges.len());
+
     for range in ranges.drain(..) {
         if let Some(previous) = normalized.last_mut()
             && range.start <= previous.end
@@ -600,6 +634,7 @@ fn normalize_ranges(ranges: &mut Vec<Range<usize>>) {
             normalized.push(range);
         }
     }
+
     *ranges = normalized;
 }
 
@@ -612,6 +647,7 @@ fn build_components(
     let (Some(first), Some(last)) = (included_ranges.first(), included_ranges.last()) else {
         return Ok(Vec::new());
     };
+
     let surface = first.start..last.end;
     let excluded = comments
         .iter()
@@ -625,24 +661,30 @@ fn build_components(
         .collect::<Vec<_>>();
 
     let mut boundaries = vec![surface.start, surface.end];
+
     for included in included_ranges {
         boundaries.push(included.start);
         boundaries.push(included.end);
     }
+
     for semantic in semantic_ranges {
         boundaries.push(semantic.range.start);
         boundaries.push(semantic.range.end);
     }
+
     for comment in &excluded {
         boundaries.push(comment.start.max(surface.start));
         boundaries.push(comment.end.min(surface.end));
     }
+
     boundaries.sort_unstable();
     boundaries.dedup();
 
     let mut components = Vec::new();
+
     for boundary in boundaries.windows(2) {
         let range = boundary[0]..boundary[1];
+
         if range.is_empty()
             || !included_ranges
                 .iter()
@@ -653,6 +695,7 @@ fn build_components(
         {
             continue;
         }
+
         let role = semantic_ranges
             .iter()
             .filter(|semantic| {
@@ -664,6 +707,7 @@ fn build_components(
             .get(range.clone())
             .context("Rust declaration component was not on UTF-8 boundaries")?
             .to_owned();
+
         if !text.is_empty() {
             components.push(SourceComponent {
                 role,
@@ -672,8 +716,10 @@ fn build_components(
             });
         }
     }
+
     Ok(components)
 }
+
 fn collect_attribute_semantics(
     node: Node<'_>,
     source: &str,
@@ -681,12 +727,14 @@ fn collect_attribute_semantics(
     semantics: &mut Vec<SemanticRange>,
 ) {
     let node_range = node.byte_range();
+
     if !includes
         .iter()
         .any(|included| node_range.start < included.end && node_range.end > included.start)
     {
         return;
     }
+
     if matches!(node.kind(), "attribute_item" | "inner_attribute_item")
         && includes
             .iter()
@@ -702,7 +750,9 @@ fn collect_attribute_semantics(
         });
         return;
     }
+
     let mut cursor = node.walk();
+
     for child in node.named_children(&mut cursor) {
         collect_attribute_semantics(child, source, includes, semantics);
     }
@@ -722,6 +772,7 @@ fn key_identity_range(item: Node<'_>, kind: DeclarationKind) -> Range<usize> {
         }
         DeclarationKind::Macro => {
             let mut cursor = item.walk();
+
             item.named_children(&mut cursor)
                 .find(|child| child.kind() == "macro_rule")
                 .map_or_else(
@@ -750,11 +801,13 @@ fn key_tokens(item: Node<'_>, source: &str, range: Range<usize>) -> Result<Strin
         if node.start_byte() >= range.end || node.end_byte() <= range.start {
             return Ok(());
         }
+
         if matches!(node.kind(), "line_comment" | "block_comment")
             || (node.kind() == "attribute_item" && is_doc_attribute(node, source))
         {
             return Ok(());
         }
+
         if node.child_count() == 0 {
             if node.start_byte() >= range.start && node.end_byte() <= range.end {
                 let token = node_text(node, source)
@@ -764,12 +817,16 @@ fn key_tokens(item: Node<'_>, source: &str, range: Range<usize>) -> Result<Strin
                 output.push_str(token);
                 output.push(';');
             }
+
             return Ok(());
         }
+
         let mut cursor = node.walk();
+
         for child in node.children(&mut cursor) {
             collect(child, source, range, output)?;
         }
+
         Ok(())
     }
 
@@ -800,7 +857,9 @@ fn collect_comments(node: Node<'_>, source: &str, comments: &mut Vec<CommentRang
         });
         return;
     }
+
     let mut cursor = node.walk();
+
     for child in node.named_children(&mut cursor) {
         collect_comments(child, source, comments);
     }
@@ -815,6 +874,7 @@ fn whole_comment_line(source: &str, range: Range<usize>) -> Range<usize> {
         .iter()
         .position(|byte| matches!(*byte, b'\r' | b'\n'))
         .map_or(source.len(), |offset| range.end + offset);
+
     if !source[line_start..range.start].trim().is_empty()
         || !source[range.end..line_content_end].trim().is_empty()
     {
@@ -822,22 +882,27 @@ fn whole_comment_line(source: &str, range: Range<usize>) -> Range<usize> {
     }
 
     let mut line_end = line_content_end;
+
     if source.as_bytes().get(line_end) == Some(&b'\r') {
         line_end += 1;
     }
+
     if source.as_bytes().get(line_end) == Some(&b'\n') {
         line_end += 1;
     }
+
     line_start..line_end
 }
 
 fn is_outer_documentation(node: Node<'_>, source: &str) -> bool {
     let text = node_text(node, source).unwrap_or_default().trim_start();
+
     (text.starts_with("///") && !text.starts_with("////"))
         || (text.starts_with("/**") && !text.starts_with("/***"))
 }
 
-/// `//!`, `/*! */` and `#![doc = ...]` inside an inline module document the module itself.
+/// `//!`, `/*! */` and `#![doc = ...]` inside an inline module document the
+/// module itself.
 fn is_inner_documentation(node: Node<'_>, source: &str) -> bool {
     match node.kind() {
         "line_comment" | "block_comment" => {
@@ -851,6 +916,7 @@ fn is_inner_documentation(node: Node<'_>, source: &str) -> bool {
 
 fn is_documentation_text(text: &str) -> bool {
     let text = text.trim_start();
+
     (text.starts_with("///") && !text.starts_with("////"))
         || text.starts_with("//!")
         || (text.starts_with("/**") && !text.starts_with("/***"))
@@ -866,9 +932,11 @@ fn is_doc_attribute(node: Node<'_>, source: &str) -> bool {
     else {
         return false;
     };
+
     let Some(after_doc) = text.trim_start().strip_prefix("doc") else {
         return false;
     };
+
     after_doc
         .chars()
         .next()
@@ -882,7 +950,9 @@ fn is_derive_attribute(node: Node<'_>, source: &str) -> bool {
     else {
         return false;
     };
+
     let attribute = text.trim_start();
+
     attribute
         .strip_prefix("derive")
         .and_then(|suffix| suffix.chars().next())
@@ -899,6 +969,7 @@ fn rust_visibility(item: Node<'_>, source: &str, implicit_visibility: bool) -> R
     let visibility = item
         .named_children(&mut cursor)
         .find(|child| child.kind() == "visibility_modifier");
+
     let Some(visibility) = visibility else {
         return Ok(if implicit_visibility {
             Visibility::Implicit
@@ -906,9 +977,11 @@ fn rust_visibility(item: Node<'_>, source: &str, implicit_visibility: bool) -> R
             Visibility::Private
         });
     };
+
     let text = source
         .get(visibility.byte_range())
         .context("Rust visibility was not on UTF-8 boundaries")?;
+
     Ok(match text.trim() {
         "pub" => Visibility::Public,
         "pub(crate)" => Visibility::Crate,
@@ -920,17 +993,22 @@ fn has_syntax_error_in_ranges(node: Node<'_>, ranges: &[Range<usize>]) -> bool {
     if !node.has_error() {
         return false;
     }
+
     let node_range = node.byte_range();
+
     if !ranges
         .iter()
         .any(|range| node_range.start < range.end && node_range.end >= range.start)
     {
         return false;
     }
+
     if node.is_error() || node.is_missing() {
         return true;
     }
+
     let mut cursor = node.walk();
+
     node.children(&mut cursor)
         .any(|child| has_syntax_error_in_ranges(child, ranges))
 }
@@ -940,7 +1018,9 @@ fn impl_target_name(item: Node<'_>, source: &str) -> Option<String> {
         if node.kind() == "type_identifier" {
             return Some(node);
         }
+
         let mut cursor = node.walk();
+
         node.named_children(&mut cursor)
             .find_map(first_type_identifier)
     }
@@ -968,6 +1048,7 @@ fn collect_type_use_sites(
         kind,
         &mut sites,
     )?;
+
     Ok(sites)
 }
 
@@ -981,11 +1062,13 @@ fn collect_type_identifiers(
     sites: &mut Vec<TypeUseSite>,
 ) -> Result<()> {
     let range = node.byte_range();
+
     if !components.iter().any(|component| {
         range.start < component.source_range.end && range.end > component.source_range.start
     }) {
         return Ok(());
     }
+
     if node.kind() == "type_identifier"
         && range != *declaration_name
         && !is_declared_type_parameter(node)
@@ -1002,7 +1085,9 @@ fn collect_type_identifiers(
             source_range: range,
         });
     }
+
     let mut cursor = node.walk();
+
     for child in node.named_children(&mut cursor) {
         collect_type_identifiers(
             item,
@@ -1014,6 +1099,7 @@ fn collect_type_identifiers(
             sites,
         )?;
     }
+
     Ok(())
 }
 
@@ -1023,6 +1109,7 @@ fn rust_type_use_role(
     declaration_kind: DeclarationKind,
 ) -> TypeUseRole {
     let range = node.byte_range();
+
     if matches!(
         declaration_kind,
         DeclarationKind::TypeAlias | DeclarationKind::AssociatedType
@@ -1032,21 +1119,25 @@ fn rust_type_use_role(
     {
         return TypeUseRole::AliasTarget;
     }
+
     if item
         .child_by_field_name("parameters")
         .is_some_and(|parameters| contains_range(parameters.byte_range(), &range))
     {
         return TypeUseRole::Parameter;
     }
+
     if item
         .child_by_field_name("return_type")
         .is_some_and(|return_type| contains_range(return_type.byte_range(), &range))
     {
         return TypeUseRole::Return;
     }
+
     if has_ancestor_kind(node, item, "enum_variant") {
         return TypeUseRole::Variant;
     }
+
     if declaration_kind == DeclarationKind::Struct
         && item
             .child_by_field_name("body")
@@ -1054,6 +1145,7 @@ fn rust_type_use_role(
     {
         return TypeUseRole::Field;
     }
+
     if has_any_ancestor_kind(
         node,
         item,
@@ -1061,6 +1153,7 @@ fn rust_type_use_role(
     ) {
         return TypeUseRole::Bound;
     }
+
     TypeUseRole::Other
 }
 
@@ -1082,11 +1175,14 @@ fn has_any_ancestor_kind(mut node: Node<'_>, item: Node<'_>, kinds: &[&str]) -> 
         if parent == item {
             return false;
         }
+
         if kinds.contains(&parent.kind()) {
             return true;
         }
+
         node = parent;
     }
+
     false
 }
 

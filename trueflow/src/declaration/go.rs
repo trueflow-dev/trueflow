@@ -63,11 +63,13 @@ pub(super) fn project(
     };
     projector.collect_file(tree.root_node())?;
     projector.resolve_method_lineage();
+
     if tree.root_node().has_error() {
         projector.diagnostics.push(ProjectionDiagnostic::new(
             "Go source contains syntax errors; declarations with errors in projected surfaces were omitted",
         ));
     }
+
     Ok((projector.declarations, projector.diagnostics))
 }
 
@@ -76,6 +78,7 @@ impl Projector<'_> {
         let mut pending_comments = Vec::<Range<usize>>::new();
         let mut previous_item_end_row = None;
         let mut cursor = root.walk();
+
         for child in root.named_children(&mut cursor) {
             if child.kind() == "comment" {
                 if previous_item_end_row == Some(child.start_position().row) {
@@ -83,12 +86,14 @@ impl Projector<'_> {
                 } else {
                     pending_comments.push(child.byte_range());
                 }
+
                 continue;
             }
 
             let documentation =
                 trailing_comment_group(self.source, &pending_comments, child.start_byte());
             pending_comments.clear();
+
             match child.kind() {
                 "function_declaration" => {
                     self.add_callable(child, DeclarationKind::Function, documentation)?;
@@ -107,8 +112,10 @@ impl Projector<'_> {
                 }
                 _ => {}
             }
+
             previous_item_end_row = Some(child.end_position().row);
         }
+
         Ok(())
     }
 
@@ -125,12 +132,14 @@ impl Projector<'_> {
             )));
             return Ok(());
         };
+
         let name = node_text(name_node, self.source)
             .context("Go callable name was not on UTF-8 boundaries")?
             .to_owned();
         let signature_end = item
             .child_by_field_name("body")
             .map_or(item.end_byte(), |body| body.start_byte());
+
         let Some(surface) = trim_range_end(self.source, item.start_byte()..signature_end) else {
             self.diagnostics.push(ProjectionDiagnostic::new(format!(
                 "omitted Go {kind:?} {name} because its projected signature is empty"
@@ -144,6 +153,7 @@ impl Projector<'_> {
             role: SourceComponentRole::Signature,
         });
         let mut type_use_sites = Vec::new();
+
         if let Some(type_parameters) = item.child_by_field_name("type_parameters") {
             collect_type_identifiers(
                 type_parameters,
@@ -152,6 +162,7 @@ impl Projector<'_> {
                 &mut type_use_sites,
             )?;
         }
+
         if let Some(receiver) = item.child_by_field_name("receiver") {
             collect_type_identifiers(
                 receiver,
@@ -160,6 +171,7 @@ impl Projector<'_> {
                 &mut type_use_sites,
             )?;
         }
+
         if let Some(parameters) = item.child_by_field_name("parameters") {
             collect_type_identifiers(
                 parameters,
@@ -168,6 +180,7 @@ impl Projector<'_> {
                 &mut type_use_sites,
             )?;
         }
+
         if let Some(result) = item.child_by_field_name("result") {
             collect_type_identifiers(
                 result,
@@ -176,6 +189,7 @@ impl Projector<'_> {
                 &mut type_use_sites,
             )?;
         }
+
         normalize_type_use_sites(&mut type_use_sites);
 
         let parent_name = item
@@ -183,12 +197,14 @@ impl Projector<'_> {
             .and_then(receiver_base_type_identifier)
             .and_then(|receiver| node_text(receiver, self.source))
             .map(str::to_owned);
+
         if kind == DeclarationKind::Method && parent_name.is_none() {
             self.diagnostics.push(ProjectionDiagnostic::new(format!(
                 "Go Method {name} at byte {} has no representable local receiver base type; aggregate lineage was omitted",
                 item.start_byte()
             )));
         }
+
         let index = self.finish_declaration(
             item,
             name,
@@ -201,9 +217,11 @@ impl Projector<'_> {
             surface,
             &[],
         )?;
+
         if let (Some(index), Some(parent_name)) = (index, parent_name) {
             self.pending_method_parents.push((index, parent_name));
         }
+
         Ok(())
     }
 
@@ -215,6 +233,7 @@ impl Projector<'_> {
         let grouped = is_grouped_declaration(declaration);
         let specs = collect_specs(declaration, &["type_spec", "type_alias"], self.source);
         let ungrouped_single = !grouped && specs.len() == 1;
+
         if grouped && !declaration_documentation.is_empty() {
             self.diagnostics.push(ProjectionDiagnostic::new(
                 "Go grouped type declaration documentation cannot be assigned to one spec without ambiguous ownership",
@@ -223,6 +242,7 @@ impl Projector<'_> {
 
         for entry in specs {
             let spec = entry.node;
+
             let Some(name_node) = spec.child_by_field_name("name") else {
                 self.diagnostics.push(ProjectionDiagnostic::new(format!(
                     "omitted Go type declaration at byte {} because it has no declared name",
@@ -230,9 +250,11 @@ impl Projector<'_> {
                 )));
                 continue;
             };
+
             let name = node_text(name_node, self.source)
                 .context("Go type declaration name was not on UTF-8 boundaries")?
                 .to_owned();
+
             let Some(target) = spec.child_by_field_name("type") else {
                 self.diagnostics.push(ProjectionDiagnostic::new(format!(
                     "omitted Go type declaration at byte {} because it has no target type",
@@ -240,6 +262,7 @@ impl Projector<'_> {
                 )));
                 continue;
             };
+
             let kind = if spec.kind() == "type_alias" {
                 DeclarationKind::TypeAlias
             } else {
@@ -265,6 +288,7 @@ impl Projector<'_> {
                 range: item.byte_range(),
                 role,
             });
+
             if matches!(kind, DeclarationKind::Struct | DeclarationKind::Interface) {
                 semantic_ranges.extend(
                     collect_aggregate_documentation(target, self.source)
@@ -288,11 +312,13 @@ impl Projector<'_> {
                         .documentation
                         .first()
                         .map_or(entry.node.start_byte(), |range| range.start);
+
                     member_line_exclusion(self.source, start..entry.node.end_byte())
                 })
                 .collect::<Vec<_>>();
 
             let mut type_use_sites = Vec::new();
+
             if let Some(type_parameters) = spec.child_by_field_name("type_parameters") {
                 collect_type_identifiers(
                     type_parameters,
@@ -301,6 +327,7 @@ impl Projector<'_> {
                     &mut type_use_sites,
                 )?;
             }
+
             match kind {
                 DeclarationKind::Struct => {
                     collect_struct_type_uses(target, self.source, &mut type_use_sites)?;
@@ -317,7 +344,9 @@ impl Projector<'_> {
                     )?;
                 }
             }
+
             normalize_type_use_sites(&mut type_use_sites);
+
             let Some(parent_index) = self.finish_declaration(
                 item,
                 name.clone(),
@@ -337,6 +366,7 @@ impl Projector<'_> {
             if !interface_methods.is_empty() {
                 let parent_id = self.declarations[parent_index].id.clone();
                 let mut children = Vec::new();
+
                 for method in interface_methods {
                     if let Some(child_index) =
                         self.add_interface_method(method, &parent_id, &name)?
@@ -344,9 +374,11 @@ impl Projector<'_> {
                         children.push(self.declarations[child_index].id.clone());
                     }
                 }
+
                 self.declarations[parent_index].children = children;
             }
         }
+
         Ok(())
     }
 
@@ -357,6 +389,7 @@ impl Projector<'_> {
         parent_name: &str,
     ) -> Result<Option<usize>> {
         let method = entry.node;
+
         let Some(name_node) = method.child_by_field_name("name") else {
             self.diagnostics.push(ProjectionDiagnostic::new(format!(
                 "omitted Go interface method at byte {} because it has no declared name",
@@ -364,6 +397,7 @@ impl Projector<'_> {
             )));
             return Ok(None);
         };
+
         let name = node_text(name_node, self.source)
             .context("Go interface method name was not on UTF-8 boundaries")?
             .to_owned();
@@ -373,6 +407,7 @@ impl Projector<'_> {
             role: SourceComponentRole::Signature,
         });
         let mut type_use_sites = Vec::new();
+
         if let Some(parameters) = method.child_by_field_name("parameters") {
             collect_type_identifiers(
                 parameters,
@@ -381,6 +416,7 @@ impl Projector<'_> {
                 &mut type_use_sites,
             )?;
         }
+
         if let Some(result) = method.child_by_field_name("result") {
             collect_type_identifiers(
                 result,
@@ -389,7 +425,9 @@ impl Projector<'_> {
                 &mut type_use_sites,
             )?;
         }
+
         normalize_type_use_sites(&mut type_use_sites);
+
         self.finish_declaration(
             method,
             name,
@@ -418,6 +456,7 @@ impl Projector<'_> {
         let grouped = is_grouped_declaration(declaration);
         let specs = collect_specs(declaration, &[spec_kind], self.source);
         let ungrouped_single = !grouped && specs.len() == 1;
+
         if grouped && !declaration_documentation.is_empty() {
             self.diagnostics.push(ProjectionDiagnostic::new(format!(
                 "Go grouped {kind:?} declaration documentation cannot be assigned to one spec without ambiguous ownership"
@@ -426,6 +465,7 @@ impl Projector<'_> {
 
         for entry in specs {
             let spec = entry.node;
+
             if kind == DeclarationKind::Constant
                 && spec.child_by_field_name("type").is_none()
                 && spec.child_by_field_name("value").is_none()
@@ -443,13 +483,16 @@ impl Projector<'_> {
                 .filter(|name| name.is_named())
                 .collect::<Vec<_>>();
             let mut names = Vec::new();
+
             for name_node in &name_nodes {
                 let name = node_text(*name_node, self.source)
                     .context("Go value declaration name was not on UTF-8 boundaries")?;
+
                 if name != "_" {
                     names.push(name.to_owned());
                 }
             }
+
             if names.is_empty() {
                 self.diagnostics.push(ProjectionDiagnostic::new(format!(
                     "omitted Go {kind:?} at byte {} because it declares no named binding",
@@ -457,7 +500,9 @@ impl Projector<'_> {
                 )));
                 continue;
             }
+
             let visibility = go_visibility(&names[0]);
+
             if names
                 .iter()
                 .skip(1)
@@ -469,6 +514,7 @@ impl Projector<'_> {
                 )));
                 continue;
             }
+
             let name = names.join(", ");
             let item = if ungrouped_single { declaration } else { spec };
             let mut semantic_ranges = if ungrouped_single {
@@ -482,6 +528,7 @@ impl Projector<'_> {
             });
 
             let mut type_use_sites = Vec::new();
+
             if let Some(type_node) = spec.child_by_field_name("type") {
                 collect_type_identifiers(
                     type_node,
@@ -490,6 +537,7 @@ impl Projector<'_> {
                     &mut type_use_sites,
                 )?;
             }
+
             normalize_type_use_sites(&mut type_use_sites);
             self.finish_declaration(
                 item,
@@ -504,6 +552,7 @@ impl Projector<'_> {
                 &[],
             )?;
         }
+
         Ok(())
     }
 
@@ -524,6 +573,7 @@ impl Projector<'_> {
         semantic_ranges.sort_by_key(|semantic| (semantic.range.start, semantic.range.end));
         semantic_ranges
             .dedup_by(|left, right| left.range == right.range && left.role == right.role);
+
         let Some(projected_surface) = semantic_ranges
             .iter()
             .filter(|semantic| semantic.role != SourceComponentRole::Documentation)
@@ -532,6 +582,7 @@ impl Projector<'_> {
         else {
             return Ok(None);
         };
+
         if has_syntax_error_outside_exclusions(
             syntax_node,
             &projected_surface,
@@ -549,12 +600,14 @@ impl Projector<'_> {
             &self.comments,
             ownership_exclusions,
         )?;
+
         if components.is_empty() {
             self.diagnostics.push(ProjectionDiagnostic::new(format!(
                 "omitted Go {kind:?} {name} because it has no projectable source components"
             )));
             return Ok(None);
         }
+
         let projection_text = components
             .iter()
             .map(|component| component.text.as_str())
@@ -595,6 +648,7 @@ impl Projector<'_> {
             children: Vec::new(),
             type_use_sites,
         });
+
         Ok(Some(index))
     }
 
@@ -616,6 +670,7 @@ impl Projector<'_> {
                 })
                 .map(|(index, _)| index)
                 .collect::<Vec<_>>();
+
             let [parent_index] = candidates.as_slice() else {
                 let method = &self.declarations[method_index];
                 let reason = if candidates.is_empty() {
@@ -629,6 +684,7 @@ impl Projector<'_> {
                 )));
                 continue;
             };
+
             let parent_index = *parent_index;
             let parent_id = self.declarations[parent_index].id.clone();
             let method_id = self.declarations[method_index].id.clone();
@@ -641,6 +697,7 @@ impl Projector<'_> {
             .iter()
             .map(|declaration| (declaration.id.clone(), declaration.source_ordinal))
             .collect::<HashMap<_, _>>();
+
         for declaration in &mut self.declarations {
             declaration
                 .children
@@ -679,6 +736,7 @@ fn collect_specs_from_container<'tree>(
     let mut pending_comments = Vec::<Range<usize>>::new();
     let mut previous_item_end_row = Some(container.start_position().row);
     let mut cursor = container.walk();
+
     for child in container.named_children(&mut cursor) {
         if child.kind() == "comment" {
             if previous_item_end_row == Some(child.start_position().row) {
@@ -686,8 +744,10 @@ fn collect_specs_from_container<'tree>(
             } else {
                 pending_comments.push(child.byte_range());
             }
+
             continue;
         }
+
         if spec_kinds.iter().any(|kind| child.kind() == *kind) {
             entries.push(SpecEntry {
                 node: child,
@@ -713,15 +773,18 @@ fn collect_specs_from_container<'tree>(
 fn collect_aggregate_documentation(type_node: Node<'_>, source: &str) -> Vec<Range<usize>> {
     let container = if type_node.kind() == "struct_type" {
         let mut cursor = type_node.walk();
+
         type_node
             .named_children(&mut cursor)
             .find(|child| child.kind() == "field_declaration_list")
     } else {
         Some(type_node)
     };
+
     let Some(container) = container else {
         return Vec::new();
     };
+
     let member_kinds: &[&str] = if type_node.kind() == "struct_type" {
         &["field_declaration"]
     } else {
@@ -731,6 +794,7 @@ fn collect_aggregate_documentation(type_node: Node<'_>, source: &str) -> Vec<Ran
     let mut pending_comments = Vec::<Range<usize>>::new();
     let mut previous_item_end_row = Some(container.start_position().row);
     let mut cursor = container.walk();
+
     for child in container.named_children(&mut cursor) {
         if child.kind() == "comment" {
             if previous_item_end_row == Some(child.start_position().row) {
@@ -738,8 +802,10 @@ fn collect_aggregate_documentation(type_node: Node<'_>, source: &str) -> Vec<Ran
             } else {
                 pending_comments.push(child.byte_range());
             }
+
             continue;
         }
+
         if member_kinds.iter().any(|kind| child.kind() == *kind) {
             documentation.extend(trailing_comment_group(
                 source,
@@ -747,9 +813,11 @@ fn collect_aggregate_documentation(type_node: Node<'_>, source: &str) -> Vec<Ran
                 child.start_byte(),
             ));
         }
+
         pending_comments.clear();
         previous_item_end_row = Some(child.end_position().row);
     }
+
     documentation
 }
 
@@ -761,6 +829,7 @@ fn collect_interface_methods<'tree>(
     let mut pending_comments = Vec::<Range<usize>>::new();
     let mut previous_item_end_row = Some(interface_type.start_position().row);
     let mut cursor = interface_type.walk();
+
     for child in interface_type.named_children(&mut cursor) {
         if child.kind() == "comment" {
             if previous_item_end_row == Some(child.start_position().row) {
@@ -768,8 +837,10 @@ fn collect_interface_methods<'tree>(
             } else {
                 pending_comments.push(child.byte_range());
             }
+
             continue;
         }
+
         if child.kind() == "method_elem" {
             entries.push(SpecEntry {
                 node: child,
@@ -780,9 +851,11 @@ fn collect_interface_methods<'tree>(
                 ),
             });
         }
+
         pending_comments.clear();
         previous_item_end_row = Some(child.end_position().row);
     }
+
     entries
 }
 
@@ -793,13 +866,16 @@ fn trailing_comment_group(
 ) -> Vec<Range<usize>> {
     let mut next_start = declaration_start;
     let mut group = Vec::new();
+
     for comment in comments.iter().rev() {
         if !is_immediately_before(source, comment.end, next_start) {
             break;
         }
+
         group.push(comment.clone());
         next_start = comment.start;
     }
+
     group.reverse();
     group
 }
@@ -808,13 +884,16 @@ fn is_immediately_before(source: &str, previous_end: usize, next_start: usize) -
     let Some(gap) = source.get(previous_end..next_start) else {
         return false;
     };
+
     gap.chars().all(char::is_whitespace) && gap.bytes().filter(|byte| *byte == b'\n').count() <= 1
 }
 
 fn is_grouped_declaration(declaration: Node<'_>) -> bool {
-    // tree-sitter-go puts a `var (...)` group's parenthesis inside `var_spec_list`, but a
-    // `const (...)` group's parenthesis directly in the declaration.
+    // tree-sitter-go puts a `var (...)` group's parenthesis inside
+    // `var_spec_list`, but a `const (...)` group's parenthesis directly in the
+    // declaration.
     let mut cursor = declaration.walk();
+
     declaration
         .children(&mut cursor)
         .any(|child| matches!(child.kind(), "(" | "var_spec_list"))
@@ -829,6 +908,7 @@ fn trim_range_end(source: &str, mut range: Range<usize>) -> Option<Range<usize>>
     {
         range.end -= 1;
     }
+
     (range.end > range.start).then_some(range)
 }
 
@@ -845,6 +925,7 @@ fn build_components(
     else {
         return Ok(Vec::new());
     };
+
     let documentation = semantic_ranges
         .iter()
         .filter(|semantic| semantic.role == SourceComponentRole::Documentation)
@@ -871,20 +952,25 @@ fn build_components(
     excluded.dedup();
 
     let mut boundaries = vec![surface.start, surface.end];
+
     for semantic in semantic_ranges {
         boundaries.push(semantic.range.start);
         boundaries.push(semantic.range.end);
     }
+
     for exclusion in &excluded {
         boundaries.push(exclusion.start);
         boundaries.push(exclusion.end);
     }
+
     boundaries.sort_unstable();
     boundaries.dedup();
 
     let mut components = Vec::new();
+
     for boundary in boundaries.windows(2) {
         let range = boundary[0]..boundary[1];
+
         if range.is_empty()
             || excluded
                 .iter()
@@ -892,6 +978,7 @@ fn build_components(
         {
             continue;
         }
+
         let role = semantic_ranges
             .iter()
             .filter(|semantic| {
@@ -912,6 +999,7 @@ fn build_components(
             .get(range.clone())
             .context("Go declaration component was not on UTF-8 boundaries")?
             .to_owned();
+
         if !text.is_empty() {
             components.push(SourceComponent {
                 role,
@@ -920,6 +1008,7 @@ fn build_components(
             });
         }
     }
+
     Ok(components)
 }
 
@@ -932,7 +1021,9 @@ fn collect_comments(node: Node<'_>, source: &str, comments: &mut Vec<CommentRang
         });
         return;
     }
+
     let mut cursor = node.walk();
+
     for child in node.named_children(&mut cursor) {
         collect_comments(child, source, comments);
     }
@@ -947,6 +1038,7 @@ fn whole_comment_line(source: &str, range: Range<usize>) -> Range<usize> {
         .iter()
         .position(|byte| matches!(*byte, b'\r' | b'\n'))
         .map_or(source.len(), |offset| range.end + offset);
+
     if !source[line_start..range.start].trim().is_empty()
         || !source[range.end..line_content_end].trim().is_empty()
     {
@@ -954,12 +1046,15 @@ fn whole_comment_line(source: &str, range: Range<usize>) -> Range<usize> {
     }
 
     let mut line_end = line_content_end;
+
     if source.as_bytes().get(line_end) == Some(&b'\r') {
         line_end += 1;
     }
+
     if source.as_bytes().get(line_end) == Some(&b'\n') {
         line_end += 1;
     }
+
     line_start..line_end
 }
 
@@ -977,16 +1072,21 @@ fn member_line_exclusion(source: &str, range: Range<usize>) -> Range<usize> {
         .iter()
         .position(|byte| matches!(*byte, b'\r' | b'\n'))
         .map_or(source.len(), |offset| range.end + offset);
+
     if !source[range.end..line_content_end].trim().is_empty() {
         return start..range.end;
     }
+
     let mut end = line_content_end;
+
     if source.as_bytes().get(end) == Some(&b'\r') {
         end += 1;
     }
+
     if source.as_bytes().get(end) == Some(&b'\n') {
         end += 1;
     }
+
     start..end
 }
 
@@ -1004,6 +1104,7 @@ fn syntax_discriminator(
         output: &mut String,
     ) -> Result<()> {
         let range = node.byte_range();
+
         if node.kind() == "comment"
             || range.end <= surface.start
             || range.start >= surface.end
@@ -1013,10 +1114,12 @@ fn syntax_discriminator(
         {
             return Ok(());
         }
+
         if node.child_count() == 0 {
             if range.start < surface.start || range.end > surface.end || range.is_empty() {
                 return Ok(());
             }
+
             let text =
                 node_text(node, source).context("Go identity token was not on UTF-8 boundaries")?;
             write!(
@@ -1029,10 +1132,13 @@ fn syntax_discriminator(
             )?;
             return Ok(());
         }
+
         let mut cursor = node.walk();
+
         for child in node.children(&mut cursor) {
             collect(child, source, surface, exclusions, output)?;
         }
+
         Ok(())
     }
 
@@ -1049,7 +1155,9 @@ fn has_syntax_error_outside_exclusions(
     if !node.has_error() {
         return false;
     }
+
     let node_range = node.byte_range();
+
     if node_range.start >= range.end
         || node_range.end < range.start
         || exclusions
@@ -1058,10 +1166,13 @@ fn has_syntax_error_outside_exclusions(
     {
         return false;
     }
+
     if node.is_error() || node.is_missing() {
         return true;
     }
+
     let mut cursor = node.walk();
+
     node.children(&mut cursor)
         .any(|child| has_syntax_error_outside_exclusions(child, range, exclusions))
 }
@@ -1092,6 +1203,7 @@ fn receiver_base_type_identifier(receiver: Node<'_>) -> Option<Node<'_>> {
     }
 
     let mut cursor = receiver.walk();
+
     receiver
         .named_children(&mut cursor)
         .find(|child| child.kind() == "parameter_declaration")
@@ -1117,10 +1229,13 @@ fn collect_type_identifiers(
         });
         return Ok(());
     }
+
     let mut cursor = node.walk();
+
     for child in node.named_children(&mut cursor) {
         collect_type_identifiers(child, source, role, sites)?;
     }
+
     Ok(())
 }
 
@@ -1130,17 +1245,21 @@ fn collect_struct_type_uses(
     sites: &mut Vec<TypeUseSite>,
 ) -> Result<()> {
     let mut stack = vec![struct_type];
+
     while let Some(node) = stack.pop() {
         if node.kind() == "field_declaration" {
             if let Some(field_type) = node.child_by_field_name("type") {
                 collect_type_identifiers(field_type, source, TypeUseRole::Field, sites)?;
             }
+
             continue;
         }
+
         let mut cursor = node.walk();
         let children = node.named_children(&mut cursor).collect::<Vec<_>>();
         stack.extend(children.into_iter().rev());
     }
+
     Ok(())
 }
 
@@ -1150,11 +1269,13 @@ fn collect_interface_type_uses(
     sites: &mut Vec<TypeUseSite>,
 ) -> Result<()> {
     let mut cursor = interface_type.walk();
+
     for member in interface_type.named_children(&mut cursor) {
         if member.kind() == "type_elem" {
             collect_type_identifiers(member, source, TypeUseRole::Bound, sites)?;
         }
     }
+
     Ok(())
 }
 

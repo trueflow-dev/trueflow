@@ -108,6 +108,7 @@ fn collect_nested_blocks(node: Node<'_>, content: &str, _lang: Language) -> Vec<
 
     let mut spans = Vec::new();
     collect_container_spans(node, content, node.kind() == "package_clause", &mut spans);
+
     spans
         .into_iter()
         .map(|span| NestedBlock::without_complexity(span.start_byte, span.end_byte, span.kind))
@@ -172,6 +173,7 @@ fn collect_container_spans(
 
                 for child in container_children(node) {
                     let kind = child.kind();
+
                     if !child.is_named() && !matches!(kind, "comment" | "block_comment") {
                         continue;
                     }
@@ -180,6 +182,7 @@ fn collect_container_spans(
                         if pending_start.is_none() {
                             pending_start = Some(child.start_byte());
                         }
+
                         pending_end = child.end_byte();
                         continue;
                     }
@@ -208,6 +211,7 @@ fn collect_container_spans(
                         content,
                         functions_are_methods_in_container(node.kind()),
                     );
+
                     if matches!(block_kind, BlockKind::Code | BlockKind::Comment) {
                         pending_start = None;
                         pending_end = 0;
@@ -233,6 +237,7 @@ fn collect_container_spans(
             }
             Frame::Span(pending) => {
                 spans.push(pending.span);
+
                 if let Some(recurse) = pending.nested_recurse {
                     stack.push(Frame::Container {
                         node: pending.node,
@@ -252,8 +257,10 @@ fn collect_enum_case_spans(
 ) {
     let mut pending_start = inherited_pending_start;
     let mut cursor = case_group.walk();
+
     for child in case_group.children(&mut cursor) {
         let kind = child.kind();
+
         if !child.is_named() && !matches!(kind, "comment" | "block_comment") {
             continue;
         }
@@ -262,6 +269,7 @@ fn collect_enum_case_spans(
             if pending_start.is_none() {
                 pending_start = Some(child.start_byte());
             }
+
             continue;
         }
 
@@ -311,9 +319,11 @@ fn is_leading_node(kind: &str) -> bool {
 
 fn semantic_tags(node: Node<'_>, content: &str) -> Vec<String> {
     let mut tags = Vec::new();
+
     if node_is_test(node, content) {
         tags.push("test".to_string());
     }
+
     tags
 }
 
@@ -343,6 +353,7 @@ fn is_test_suite_node(node: Node<'_>, content: &str) -> bool {
 
 fn container_has_obvious_test_members(node: Node<'_>, content: &str) -> bool {
     let mut stack = container_children(node);
+
     while let Some(child) = stack.pop() {
         if is_test_case_call(child, content)
             || matches!(child.kind(), "function_definition" | "function_declaration")
@@ -356,6 +367,7 @@ fn container_has_obvious_test_members(node: Node<'_>, content: &str) -> bool {
             stack.extend(container_children(child));
         }
     }
+
     false
 }
 
@@ -364,6 +376,7 @@ fn header_text<'a>(node: Node<'_>, content: &'a str) -> Option<&'a str> {
         .child_by_field_name("body")
         .map(|body| body.start_byte())
         .unwrap_or_else(|| node.end_byte());
+
     content.get(node.start_byte()..end)
 }
 
@@ -414,6 +427,7 @@ fn call_target_name<'a>(mut node: Node<'a>, content: &'a str) -> Option<&'a str>
 
 fn find_test_case_call<'a>(node: Node<'a>, content: &str) -> Option<Node<'a>> {
     let mut stack = vec![node];
+
     while let Some(current) = stack.pop() {
         if current.kind() == "call_expression"
             && is_test_case_call(current, content)
@@ -437,6 +451,7 @@ fn find_test_case_call<'a>(node: Node<'a>, content: &str) -> Option<Node<'a>> {
 fn collect_test_ranges(tree: &Tree, source: &str) -> Result<Vec<ByteSpan>> {
     let mut ranges = Vec::new();
     let mut stack = vec![tree.root_node()];
+
     while let Some(node) = stack.pop() {
         if is_test_case_node(node, source) {
             ranges.push(ByteSpan::new(node.start_byte(), node.end_byte()));
@@ -447,10 +462,12 @@ fn collect_test_ranges(tree: &Tree, source: &str) -> Result<Vec<ByteSpan>> {
         let children = node.named_children(&mut cursor).collect::<Vec<_>>();
         stack.extend(children.into_iter().rev());
     }
+
     ranges.sort_by_key(|range| (range.start_byte, range.end_byte));
     ranges.dedup_by(|left, right| {
         left.start_byte == right.start_byte && left.end_byte == right.end_byte
     });
+
     Ok(ranges)
 }
 
@@ -483,6 +500,7 @@ fn split_function_like(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
         };
 
         let signature_end = signature_end_for_body(&block.content, body_node.start_byte());
+
         if signature_end == 0 || signature_end > block.content.len() {
             return crate::sub_splitter::split_code_review_units(block);
         }
@@ -494,6 +512,7 @@ fn split_function_like(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
         && let Some(body_node) = test_call.child_by_field_name("arguments")
     {
         let signature_end = signature_end_for_body(&block.content, body_node.start_byte());
+
         if signature_end == 0 || signature_end > block.content.len() {
             return crate::sub_splitter::split_code_review_units(block);
         }
@@ -519,9 +538,11 @@ fn split_review_units_after_signature(
 
     let body = &block.content[signature_end..];
     let mut start = 0;
+
     for gap in paragraph_break_regex().find_iter(body) {
         if start < gap.start() {
             let chunk = &body[start..gap.start()];
+
             if !chunk.is_empty() {
                 blocks.push(create_sub_block(
                     block,
@@ -547,6 +568,7 @@ fn split_review_units_after_signature(
 
     if start < body.len() {
         let chunk = &body[start..];
+
         if !chunk.is_empty() {
             blocks.push(create_sub_block(
                 block,
@@ -568,13 +590,16 @@ fn signature_end_for_body(content: &str, body_start: usize) -> usize {
     }
 
     let bytes = content.as_bytes();
+
     if bytes.get(body_start) == Some(&b'{') {
         let mut end = body_start + 1;
+
         if bytes.get(end) == Some(&b'\r') && bytes.get(end + 1) == Some(&b'\n') {
             end += 2;
         } else if bytes.get(end) == Some(&b'\n') {
             end += 1;
         }
+
         return end.min(content.len());
     }
 
@@ -583,12 +608,15 @@ fn signature_end_for_body(content: &str, body_start: usize) -> usize {
 
 fn classify_review_chunk(chunk: &str) -> BlockKind {
     let trimmed = chunk.trim();
+
     if trimmed.is_empty() {
         return BlockKind::Gap;
     }
+
     if trimmed.chars().all(|ch| matches!(ch, '}' | ';')) {
         return BlockKind::Gap;
     }
+
     if code_comments::chunk_is_comment_only(chunk, CommentSyntax::of(Language::Scala)) {
         BlockKind::Comment
     } else {
@@ -599,12 +627,14 @@ fn classify_review_chunk(chunk: &str) -> BlockKind {
 fn split_type_like(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
     let tree = parse_tree(&block.content).context("Failed to parse Scala type-like block")?;
     let root = tree.root_node();
+
     let Some(container) = find_named_descendant_any(root, TYPE_LIKE_DECLARATIONS) else {
         return crate::sub_splitter::split_code_review_units(block);
     };
 
     let mut spans = Vec::new();
     collect_container_spans(container, &block.content, false, &mut spans);
+
     if spans.is_empty() {
         return crate::sub_splitter::split_code_review_units(block);
     }
@@ -613,6 +643,7 @@ fn split_type_like(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
 
     let mut blocks = Vec::new();
     let mut current = 0usize;
+
     for span in spans {
         if current < span.start_byte {
             push_non_child_chunk(block, current, span.start_byte, &mut blocks)?;
@@ -656,6 +687,7 @@ fn push_non_child_chunk(
         kind,
         Vec::new(),
     )?);
+
     Ok(())
 }
 
@@ -666,6 +698,7 @@ fn parse_tree(source: &str) -> Result<Tree> {
 
 fn find_named_descendant_any<'a>(node: Node<'a>, kinds: &[&str]) -> Option<Node<'a>> {
     let mut stack = vec![node];
+
     while let Some(current) = stack.pop() {
         if kinds.iter().any(|kind| *kind == current.kind()) {
             return Some(current);
@@ -693,10 +726,12 @@ fn create_sub_block(
         block.content, text,
         "Scala sub-split range must name content"
     );
+
     for tag in tags {
         if !block.tags.iter().any(|existing| existing == &tag) {
             block.tags.push(tag);
         }
     }
+
     Ok(block)
 }

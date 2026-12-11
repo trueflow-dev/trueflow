@@ -12,6 +12,7 @@ fn test_all_languages_detection() -> Result<()> {
 
     // Map filename -> detected language
     let mut detected = std::collections::HashMap::new();
+
     for file in files {
         let path = file["path"]
             .as_str()
@@ -54,8 +55,8 @@ fn test_all_languages_detection() -> Result<()> {
         );
     }
 
-    // Keep this as a baseline subset check so adding new languages doesn't require
-    // every future language change to rewrite this shared test file.
+    // Keep this as a baseline subset check so adding new languages doesn't
+    // require every future language change to rewrite this shared test file.
     assert!(
         detected.len() >= expected.len(),
         "Expected at least {} files but found {}",
@@ -120,6 +121,7 @@ fn test_all_languages_test_blocks() -> Result<()> {
     let files = json_array(&output)?;
 
     let mut tags_by_path = std::collections::HashMap::new();
+
     for file in files {
         let path = file["path"]
             .as_str()
@@ -166,6 +168,7 @@ fn test_all_languages_review_block_generation_smoke() -> Result<()> {
 
     let mut blocks_by_path = std::collections::HashMap::new();
     let mut total_blocks = 0usize;
+
     for file in files {
         let path = file["path"]
             .as_str()

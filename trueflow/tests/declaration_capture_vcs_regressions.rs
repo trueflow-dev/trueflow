@@ -84,6 +84,7 @@ fn one_batch(captures: &[CaptureBatch]) -> Result<&CaptureBatch> {
     let [capture] = captures else {
         bail!("expected exactly one capture batch, got {}", captures.len());
     };
+
     Ok(capture)
 }
 
@@ -94,6 +95,7 @@ fn one_pair(capture: &CaptureBatch) -> Result<&SnapshotPair> {
             capture.pairs
         );
     };
+
     Ok(pair)
 }
 
@@ -291,9 +293,11 @@ fn equivalent_revision_and_range_targets_keep_ordered_capture_provenance_identit
             ReviewTarget::RevisionRange(RevisionRangeExpr::new("HEAD^", "HEAD")?),
         ]),
     )?;
+
     let ReviewDiffSelection::Targets(targets) = &query.diff_selection else {
         bail!("expected two immutable declaration targets");
     };
+
     let [
         ReviewDiffTarget::Revision(revision),
         ReviewDiffTarget::RevisionRange(range),
@@ -301,17 +305,20 @@ fn equivalent_revision_and_range_targets_keep_ordered_capture_provenance_identit
     else {
         bail!("query did not retain Revision then RevisionRange target order: {targets:?}");
     };
+
     assert_eq!(revision, &head);
     assert_eq!(range.start, parent);
     assert_eq!(range.end, head);
 
     let captures = capture_declaration_sources(&repo.path, &query)?;
+
     let [revision_capture, range_capture] = captures.as_slice() else {
         bail!(
             "expected two ordered capture batches, got {}",
             captures.len()
         );
     };
+
     assert_eq!(
         revision_capture.provenance, range_capture.provenance,
         "the fixture targets must resolve to semantically equivalent Git endpoints"
@@ -346,12 +353,14 @@ fn equivalent_revision_and_range_targets_keep_ordered_capture_provenance_identit
     // Both batches keep their own provenance above, but the same declaration is
     // reviewed once: the first ordered occurrence wins.
     let launch = prepare_declaration_launch(&repo.path, &query, Vec::new())?;
+
     let [target] = launch.targets() else {
         bail!(
             "expected the equivalent changed declaration once, got {:?}",
             launch.targets()
         );
     };
+
     assert_eq!(target.snapshot_pair_id, revision_pair.id);
     assert_eq!(
         target.snapshot.id,

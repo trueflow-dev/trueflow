@@ -43,8 +43,8 @@ pub struct UnreviewedFile {
     pub blocks: Vec<UnreviewedBlock>,
 }
 
-/// A block that still needs review, and which change of it: its content, or (in a diff
-/// review) its deletion, which `mark --deleted-in` reviews.
+/// A block that still needs review, and which change of it: its content, or (in
+/// a diff review) its deletion, which `mark --deleted-in` reviews.
 #[derive(Serialize, Debug, Clone)]
 pub struct UnreviewedBlock {
     #[serde(flatten)]
@@ -124,8 +124,8 @@ pub enum BlockChangeKind {
 }
 
 impl BlockChangeKind {
-    /// What reviewing a block with this change covers: a deleted block's review covers its
-    /// deletion, never its (former) content.
+    /// What reviewing a block with this change covers: a deleted block's review
+    /// covers its deletion, never its (former) content.
     pub fn reviewed_change(self) -> ReviewedBlockChange {
         match self {
             Self::Added | Self::Changed => ReviewedBlockChange::Content,
@@ -219,6 +219,7 @@ pub(crate) fn review_request_from_cli_targets(
                 "Explicit review targets cannot be combined with --all"
             ));
         }
+
         return Ok(ReviewRequest::AllFiles);
     }
 
@@ -264,6 +265,7 @@ where
     let start = RevisionExpr::new(since)?;
     validate_revision(start.as_str())?;
     validate_revision("HEAD")?;
+
     Ok(ReviewTarget::RevisionRange(RevisionRangeExpr::new(
         start.as_str(),
         "HEAD",
@@ -362,6 +364,7 @@ pub(crate) fn collect_review_with_database_and_overrides(
                     Ok(None) | Err(_) => scanner::scan_directory(".", &query.scan_options)?,
                 },
             };
+
             (
                 scan_result.files,
                 scan_result
@@ -375,6 +378,7 @@ pub(crate) fn collect_review_with_database_and_overrides(
             let Some(repo) = review_repo.as_ref() else {
                 return Err(anyhow!("review repo unavailable for revision target"));
             };
+
             let ignore = DirectScanPathIgnoreMatcher::new(&query.scan_options)?;
             let files = match load_scope {
                 ReviewLoadScope::Paths(paths) => vcs::file_states_for_paths_in_revision(
@@ -394,6 +398,7 @@ pub(crate) fn collect_review_with_database_and_overrides(
                     vcs::file_states_in_revision(repo, revision.as_str(), None, &ignore)?
                 }
             };
+
             (
                 files.files,
                 files
@@ -405,6 +410,7 @@ pub(crate) fn collect_review_with_database_and_overrides(
         }
     };
     info!("scanned {} files", files.len());
+
     if let (Some(repo), Some(diff_targets)) = (review_repo.as_ref(), query.diff_selection.targets())
     {
         let diff_context = DiffReviewContext {
@@ -434,21 +440,26 @@ pub(crate) fn collect_review_with_database_and_overrides(
 
         let language = file.language;
         let mut reviewable_blocks = Vec::with_capacity(file.block_nodes.len());
+
         for node_id in file.block_nodes {
             let Some(block) = tree.node(node_id).block.as_ref() else {
                 continue;
             };
+
             if !query.filters.allows_block(block.kind) {
                 continue;
             }
+
             if should_skip_whitespace_only_by_default(block, &query.filters) {
                 collapsible_approved_block_nodes.insert(node_id);
                 continue;
             }
+
             if should_skip_imports_by_default(file.path.as_str(), block, &query.filters) {
                 collapsible_approved_block_nodes.insert(node_id);
                 continue;
             }
+
             if should_skip_container_by_default(
                 tree.is_container_block(node_id),
                 block,
@@ -457,8 +468,10 @@ pub(crate) fn collect_review_with_database_and_overrides(
                 collapsible_approved_block_nodes.insert(node_id);
                 continue;
             }
+
             reviewable_blocks.push(node_id);
         }
+
         total_blocks += reviewable_blocks.len();
 
         let subblocks = SubblockCoverage {
@@ -470,12 +483,15 @@ pub(crate) fn collect_review_with_database_and_overrides(
             change: ReviewedBlockChange::Content,
         };
         let mut unreviewed_blocks = Vec::new();
+
         for node_id in reviewable_blocks {
             let Some(block) = tree.node(node_id).block.as_ref() else {
                 continue;
             };
+
             let node_coverage = coverage.node(node_id);
             let effective_verdict = node_coverage.effective_latest_verdict_for(&review_check);
+
             if effective_verdict == Some(&Verdict::Approved) {
                 if node_coverage.effective_records().iter().any(|record| {
                     record.check == review_check
@@ -484,6 +500,7 @@ pub(crate) fn collect_review_with_database_and_overrides(
                 }) {
                     collapsible_approved_block_nodes.insert(node_id);
                 }
+
                 continue;
             }
 
@@ -492,9 +509,11 @@ pub(crate) fn collect_review_with_database_and_overrides(
             }
 
             unreviewed_block_nodes.insert(node_id);
+
             if effective_verdict == Some(&Verdict::Comment) {
                 commented_block_nodes.insert(node_id);
             }
+
             unreviewed_blocks.push(UnreviewedBlock::content(block.clone()));
         }
 
@@ -591,20 +610,26 @@ fn collect_diff_review_presentation(
     for file in review_files {
         let mut unreviewed_blocks = Vec::new();
         let residues = DiffContainerResidues::new(&file.blocks);
+
         for (index, review_block) in file.blocks.iter().enumerate() {
             let display_block = review_block.display_block();
+
             if !query.filters.allows_block(display_block.kind) {
                 continue;
             }
+
             if should_skip_whitespace_only_by_default(display_block, &query.filters) {
                 continue;
             }
+
             if should_skip_imports_by_default(file.path.as_str(), display_block, &query.filters) {
                 continue;
             }
+
             let Some(node_id) = tree.find_block_node(&file.path, display_block) else {
                 continue;
             };
+
             if should_skip_container_by_default(
                 tree.is_container_block(node_id)
                     && residues.residue(index) == ContainerResidue::Unchanged,
@@ -613,6 +638,7 @@ fn collect_diff_review_presentation(
             ) {
                 continue;
             }
+
             total_blocks += 1;
             let change = review_block.change_kind.reviewed_change();
             let effective_verdict = if tree.node(node_id).change == change {
@@ -624,6 +650,7 @@ fn collect_diff_review_presentation(
                     .block_showing(&file.path, display_block, change)
                     .effective_latest_verdict_for(review_check)
             };
+
             if effective_verdict == Some(&Verdict::Approved) {
                 continue;
             }
@@ -636,14 +663,17 @@ fn collect_diff_review_presentation(
                 file_path: &file.path,
                 change,
             };
+
             if subblocks.is_covered(display_block, Some(node_id), None) {
                 continue;
             }
 
             unreviewed_block_nodes.insert(node_id);
+
             if effective_verdict == Some(&Verdict::Comment) {
                 commented_block_nodes.insert(node_id);
             }
+
             unreviewed_blocks.push(UnreviewedBlock {
                 block: display_block.clone(),
                 change,
@@ -674,6 +704,7 @@ fn sort_unreviewed_files(files: &mut [UnreviewedFile]) {
     for file in files.iter_mut() {
         file.blocks.sort_by_key(|unreviewed| {
             let block = &unreviewed.block;
+
             (
                 kind_rank(block),
                 block.start_byte,
@@ -683,12 +714,14 @@ fn sort_unreviewed_files(files: &mut [UnreviewedFile]) {
             )
         });
     }
+
     files.sort_by(|a, b| {
         let rank_fn = |file: &UnreviewedFile| {
             file.blocks
                 .first()
                 .map_or(100, |unreviewed| kind_rank(&unreviewed.block))
         };
+
         (rank_fn(a), &a.path).cmp(&(rank_fn(b), &b.path))
     });
 }
@@ -765,6 +798,7 @@ fn collect_target_diff_batches<'a>(
                     )?
                 }
             };
+
             Ok(TargetDiffBatch { target, diffs })
         })
         .collect()
@@ -790,9 +824,11 @@ fn collect_diff_review_files(
     let mut target_batches = collect_target_diff_batches(repo, diff_targets, &selected_paths)?;
 
     let mut review_files = Vec::new();
+
     for display_path in selected_paths {
         let head_file = head_files_by_path.remove(&display_path);
         let mut target_inputs = Vec::with_capacity(target_batches.len());
+
         for target_batch in &mut target_batches {
             let file_diff = target_batch.diffs.take(&display_path);
             let base = match target_batch.target {
@@ -819,6 +855,7 @@ fn collect_diff_review_files(
                             diagnostic.reason,
                         ))
                     }));
+
                     Some(parsed.file_state)
                 }
                 Some(vcs::RevisionBlob::Skipped(diagnostic)) => {
@@ -858,6 +895,7 @@ fn collect_diff_review_files(
             .unwrap_or(Language::Unknown);
         let blocks =
             collect_diff_review_blocks_for_target_inputs(&target_inputs, &head_blocks, language);
+
         if blocks.is_empty() {
             continue;
         }
@@ -944,6 +982,7 @@ fn build_tree_from_diff_review_files(files: &[DiffReviewFile]) -> Result<DiffRev
         for (index, part) in parts.iter().enumerate() {
             let is_file = index == parts.len().saturating_sub(1);
             let next_path = current_path.join(part)?;
+
             if is_file {
                 let file_id = builder.add_file(
                     parent,
@@ -971,6 +1010,7 @@ fn build_tree_from_diff_review_files(files: &[DiffReviewFile]) -> Result<DiffRev
                 let mut insertion_order = (0..file.blocks.len()).collect::<Vec<_>>();
                 insertion_order.sort_by_key(|index| {
                     let block = file.blocks[*index].display_block();
+
                     (
                         depths[*index],
                         block.start_byte,
@@ -980,6 +1020,7 @@ fn build_tree_from_diff_review_files(files: &[DiffReviewFile]) -> Result<DiffRev
                 });
 
                 let mut node_ids = vec![None; file.blocks.len()];
+
                 for entry_index in insertion_order {
                     let review_block = &file.blocks[entry_index];
                     let parent = match parents[entry_index] {
@@ -1047,6 +1088,7 @@ fn diff_parent_map_for_side(
                 DiffCoordinateSide::Base => review_block.sides.base.as_ref(),
                 DiffCoordinateSide::Head => review_block.sides.head.as_ref(),
             }?;
+
             Some((index, block))
         })
         .collect::<Vec<_>>();
@@ -1061,16 +1103,20 @@ fn diff_parent_map_for_side(
     });
 
     let mut containers: Vec<(usize, ByteSpan)> = Vec::new();
+
     for (index, block) in ordered {
         let byte_span = block.byte_span();
+
         while let Some((_, container_span)) = containers.last() {
             if container_span.properly_contains(&byte_span) {
                 break;
             }
+
             containers.pop();
         }
 
         parents[index] = containers.last().map(|(parent, _)| *parent);
+
         if block.kind.can_contain_review_children() {
             containers.push((index, byte_span));
         }
@@ -1099,6 +1145,7 @@ struct DiffContainerResidues<'a> {
 impl<'a> DiffContainerResidues<'a> {
     fn new(blocks: &'a [DiffReviewBlock]) -> Self {
         let (base_parents, head_parents) = diff_parent_maps(blocks);
+
         Self {
             blocks,
             base_parents,
@@ -1106,10 +1153,11 @@ impl<'a> DiffContainerResidues<'a> {
         }
     }
 
-    /// A two-sided container changed when its own lines differ; a container
-    /// on one side only (added or deleted) needs its own review only when it
-    /// has lines its displayed children do not already show, such as an impl
-    /// header. A Markdown section whose own text is its own leaf block has none.
+    /// A two-sided container changed when its own lines differ; a container on
+    /// one side only (added or deleted) needs its own review only when it has
+    /// lines its displayed children do not already show, such as an impl
+    /// header. A Markdown section whose own text is its own leaf block has
+    /// none.
     fn residue(&self, index: usize) -> ContainerResidue {
         match (
             self.residue_text(index, DiffCoordinateSide::Base),
@@ -1147,12 +1195,15 @@ impl<'a> DiffContainerResidues<'a> {
         let offset = container.start_byte;
         let mut residue = String::with_capacity(container.content.len());
         let mut cursor = offset;
+
         for child in children {
             if child.start_byte > cursor {
                 residue.push_str(&container.content[cursor - offset..child.start_byte - offset]);
             }
+
             cursor = cursor.max(child.end_byte);
         }
+
         residue.push_str(&container.content[cursor - offset..]);
         Some(residue)
     }
@@ -1175,17 +1226,20 @@ fn diff_parent_depths(parents: &[Option<usize>]) -> Result<Vec<usize>> {
             let mut depth = 0usize;
             let mut seen = HashSet::new();
             let mut current = parents[index];
+
             while let Some(parent) = current {
                 if !seen.insert(parent) {
                     return Err(anyhow!(
                         "diff block parent relation must be acyclic: entry={index}, parent={parent}"
                     ));
                 }
+
                 depth = depth
                     .checked_add(1)
                     .ok_or_else(|| anyhow!("diff block parent depth overflow"))?;
                 current = parents[parent];
             }
+
             Ok(depth)
         })
         .collect()
@@ -1225,6 +1279,7 @@ pub(crate) fn collect_main_diff_summary_with_overrides(
         filters,
         scan_options,
     )?;
+
     collect_review_summary_with_overrides(&query, store_overrides)
 }
 
@@ -1247,6 +1302,7 @@ pub fn print_review_summary(summary: ReviewSummary, json: bool) -> Result<()> {
     for diagnostic in &summary.diagnostics {
         eprintln!("warning: {}", diagnostic.display_message());
     }
+
     let unreviewed_files = summary.files;
 
     let total_blocks: usize = unreviewed_files.iter().map(|file| file.blocks.len()).sum();
@@ -1256,6 +1312,7 @@ pub fn print_review_summary(summary: ReviewSummary, json: bool) -> Result<()> {
         total_blocks
     );
     let mut out = BufWriter::new(std::io::stdout().lock());
+
     if json {
         serde_json::to_writer_pretty(&mut out, &unreviewed_files)?;
         writeln!(out)?;
@@ -1264,6 +1321,7 @@ pub fn print_review_summary(summary: ReviewSummary, json: bool) -> Result<()> {
     } else {
         for file in unreviewed_files {
             writeln!(out, "File: {}", file.path)?;
+
             for UnreviewedBlock { block, change } in file.blocks {
                 let status = match change {
                     ReviewedBlockChange::Content => "Unreviewed",
@@ -1274,12 +1332,14 @@ pub fn print_review_summary(summary: ReviewSummary, json: bool) -> Result<()> {
                     "  [{status}] L{}-L{} (Hash: {}) Kind: {}",
                     block.start_line, block.end_line, block.hash, block.kind
                 )?;
+
                 if let Some(first_line) = block.content.lines().next() {
                     writeln!(out, "    > {}", first_line.trim())?;
                 }
             }
         }
     }
+
     out.flush()?;
 
     Ok(())
@@ -1303,6 +1363,7 @@ pub fn run(context: &TrueflowContext, request: ReviewRunRequest<'_>) -> Result<(
     let store_overrides = context.store_overrides();
     let targets = resolve_review_command_targets(request.all, request.target, request.since)?;
     let review_request = review_request_from_cli_targets(request.all, &targets)?;
+
     match (request.pass, request.budget) {
         (ReviewPass::Full, Some(_)) => Err(anyhow!(
             "--budget applies to focused passes; add --pass focused"
@@ -1325,7 +1386,8 @@ pub fn run(context: &TrueflowContext, request: ReviewRunRequest<'_>) -> Result<(
     }
 }
 
-/// One explained card of a focused pass, in the block coordinates of `review --json`.
+/// One explained card of a focused pass, in the block coordinates of `review
+/// --json`.
 #[derive(Serialize)]
 struct FocusedPassCardReport<'a> {
     path: &'a RepoPath,
@@ -1363,9 +1425,11 @@ fn run_focused_pass(
     let scan_options = config.resolve_scan_options_for_overrides(store_overrides)?;
     let query = resolve_review_request(request, filters, scan_options)?;
     let review = collect_review_with_overrides(&query, store_overrides)?;
+
     for diagnostic in &review.summary.diagnostics {
         eprintln!("warning: {}", diagnostic.display_message());
     }
+
     let pending = review
         .unreviewed_block_nodes
         .iter()
@@ -1390,6 +1454,7 @@ fn run_focused_pass(
                 PassWhy::Signals(signals) => signals.iter().map(ToString::to_string).collect(),
                 PassWhy::AiPlan { reason, .. } => vec![reason.clone()],
             };
+
             Some(FocusedPassCardReport {
                 path: &node.path,
                 fingerprint: &block.hash,
@@ -1410,10 +1475,12 @@ fn run_focused_pass(
         remainder: plan.remainder(pending.len()),
         cards,
     };
+
     if json {
         println!("{}", serde_json::to_string_pretty(&report)?);
         return Ok(());
     }
+
     match (report.cards.is_empty(), report.remainder) {
         (true, 0) => {
             println!("All clear! No unreviewed blocks found.");
@@ -1432,6 +1499,7 @@ fn run_focused_pass(
         }
         (false, _) => {}
     }
+
     println!(
         "Focused pass: {} of {} pending blocks, ~{} of {} (chosen by {})",
         report.cards.len(),
@@ -1440,6 +1508,7 @@ fn run_focused_pass(
         format_reading_estimate(report.budget_seconds),
         plan.source.label(),
     );
+
     for card in &report.cards {
         println!(
             "  {}:L{}-L{} {} ~{} (Hash: {})",
@@ -1450,16 +1519,19 @@ fn run_focused_pass(
             format_reading_estimate(card.estimated_seconds),
             card.fingerprint
         );
+
         for reason in &card.why {
             println!("    why: {reason}");
         }
     }
+
     if report.remainder > 0 {
         println!(
             "{} pending blocks stay outside this pass; run without --pass focused for all of them.",
             report.remainder
         );
     }
+
     Ok(())
 }
 
@@ -1484,6 +1556,7 @@ fn kind_rank(block: &Block) -> u8 {
     if block.tags.iter().any(|tag| tag == "test") {
         return 10;
     }
+
     block.kind.default_review_priority()
 }
 
@@ -1518,6 +1591,7 @@ impl SubblockCoverage<'_, '_> {
         {
             return true;
         }
+
         let latest = self
             .coverage
             .direct_latest_for_span(
@@ -1528,6 +1602,7 @@ impl SubblockCoverage<'_, '_> {
                 self.review_check,
             )
             .filter(|latest| after.is_none_or(|after| latest.order > after));
+
         match latest {
             Some(LatestVerdict {
                 verdict: Verdict::Approved,
@@ -1552,6 +1627,7 @@ impl SubblockCoverage<'_, '_> {
         {
             return true;
         }
+
         let latest = self
             .coverage
             .direct_latest_for_span(
@@ -1562,6 +1638,7 @@ impl SubblockCoverage<'_, '_> {
                 self.review_check,
             )
             .filter(|latest| after.is_none_or(|after| latest.order > after));
+
         match latest {
             Some(LatestVerdict {
                 verdict: Verdict::Approved,
@@ -1583,6 +1660,7 @@ impl SubblockCoverage<'_, '_> {
                 {
                     return false;
                 }
+
                 span.to_block_from_parent(parent)
                     .is_some_and(|unit| self.are_review_units_covered(&unit, None, after))
             }
@@ -1603,6 +1681,7 @@ impl SubblockCoverage<'_, '_> {
                 (!skip_gaps || unit.kind != BlockKind::Gap) && unit.byte_span() != parent_span
             })
             .peekable();
+
         units.peek().is_some() && units.all(|unit| self.is_span_covered(unit, parent, after))
     }
 
@@ -1632,12 +1711,15 @@ impl SubblockCoverage<'_, '_> {
             {
                 return self.are_unit_spans_covered(units, block, true, after);
             }
+
             let Ok(split) = sub_splitter::child_navigation_split(block, self.language) else {
                 return false;
             };
+
             if split.semantics != sub_splitter::SubSplitSemantics::ReviewUnits {
                 return false;
             }
+
             let mut units = split
                 .blocks
                 .iter()
@@ -1651,6 +1733,7 @@ impl SubblockCoverage<'_, '_> {
         if !sub_splitter::may_split_into_review_units(block, self.language) {
             return false;
         }
+
         // Every ReviewUnits splitter tiles its parent completely and never
         // classifies alphanumeric tokens as Gap. With no excluded kinds and no
         // direct records inside `block`, at least one non-Gap non-blank unit is
@@ -1663,15 +1746,18 @@ impl SubblockCoverage<'_, '_> {
         {
             return false;
         }
+
         if let Some(units) = node_id.and_then(|node_id| {
             self.coverage
                 .review_units_for(node_id, block, self.language)
         }) {
             return self.are_unit_spans_covered(units, block, false, after);
         }
+
         let Some(units) = sub_splitter::review_unit_spans(block, self.language) else {
             return false;
         };
+
         self.are_unit_spans_covered(&units, block, false, after)
     }
 }
@@ -1682,6 +1768,7 @@ fn collect_diff_review_blocks_for_target_inputs(
     language: Language,
 ) -> Vec<DiffReviewBlock> {
     let mut candidates = Vec::new();
+
     for target_input in target_inputs {
         let base_blocks = target_input
             .base
@@ -1695,6 +1782,7 @@ fn collect_diff_review_blocks_for_target_inputs(
             language,
         ));
     }
+
     dedupe_diff_review_blocks(candidates)
 }
 
@@ -1723,7 +1811,8 @@ fn collect_diff_review_blocks_for_file(
         &mut unmatched_head,
         &unchanged_lines,
     ));
-    // Positional anchors may pair only blocks independently changed on both sides.
+    // Positional anchors may pair only blocks independently changed on both
+    // sides.
     matched.extend(reserve_unique_positional_matches(
         base_blocks,
         head_blocks,
@@ -1734,9 +1823,11 @@ fn collect_diff_review_blocks_for_file(
     ));
 
     let mut diff_blocks = Vec::new();
+
     for (base_index, head_index) in matched {
         let base = &base_blocks[base_index];
         let head = &head_blocks[head_index];
+
         if changed_lines.change_kind_for_block(vcs::DiffBlockOwnership::Matched { base, head })
             == vcs::BlockDiffChangeKind::ReviewableChanges
         {
@@ -1768,6 +1859,7 @@ fn collect_diff_review_blocks_for_file(
 
 fn diff_review_block(base: Option<Block>, head: Option<Block>) -> DiffReviewBlock {
     let sides = DiffBlockSides { base, head };
+
     DiffReviewBlock {
         change_kind: classify_block_change_kind(&sides)
             .unwrap_or_else(|| panic!("diff review block must own at least one side")),
@@ -1789,33 +1881,39 @@ fn reserve_unique_semantic_matches(
         let Some(head_indices) = head_by_identifier.get(&identifier) else {
             continue;
         };
+
         if base_indices.len() != 1 || head_indices.len() != 1 {
             continue;
         }
 
         let base_index = base_indices[0];
         let head_index = head_indices[0];
+
         if unmatched_base[base_index] && unmatched_head[head_index] {
             unmatched_base[base_index] = false;
             unmatched_head[head_index] = false;
             matches.push((base_index, head_index));
         }
     }
+
     matches.sort_unstable_by_key(|(base_index, _)| *base_index);
     matches
 }
 
 fn semantic_block_indices(blocks: &[Block]) -> HashMap<(BlockKind, String), Vec<usize>> {
     let mut by_identifier = HashMap::new();
+
     for (index, block) in blocks.iter().enumerate() {
         let Some(identifier) = review_metadata::semantic_block_identifier(block) else {
             continue;
         };
+
         by_identifier
             .entry((block.kind, identifier))
             .or_insert_with(Vec::new)
             .push(index);
     }
+
     by_identifier
 }
 
@@ -1866,18 +1964,22 @@ fn reserve_unique_unchanged_line_matches(
         .collect::<Vec<_>>();
 
     let mut matches = Vec::new();
+
     for (base_index, head_index) in base_choices.into_iter().enumerate() {
         let Some(Some(head_index)) = head_index else {
             continue;
         };
+
         if head_choices[head_index] == Some(Some(base_index)) {
             unmatched_base[base_index] = false;
             unmatched_head[head_index] = false;
             matches.push((base_index, head_index));
         }
     }
+
     matches
 }
+
 fn reserve_unique_positional_matches(
     base_blocks: &[Block],
     head_blocks: &[Block],
@@ -1963,16 +2065,19 @@ fn reserve_unique_positional_matches(
         .collect::<Vec<_>>();
 
     let mut matches = Vec::new();
+
     for (base_index, head_index) in base_choices.into_iter().enumerate() {
         let Some(Some(head_index)) = head_index else {
             continue;
         };
+
         if head_choices[head_index] == Some(Some(base_index)) {
             unmatched_base[base_index] = false;
             unmatched_head[head_index] = false;
             matches.push((base_index, head_index));
         }
     }
+
     matches
 }
 
@@ -1980,6 +2085,7 @@ fn unique_best_overlap(overlaps: impl Iterator<Item = (usize, u32)>) -> Option<u
     let mut best_index = None;
     let mut best_overlap = 0;
     let mut tied = false;
+
     for (index, overlap) in overlaps.filter(|(_, overlap)| *overlap > 0) {
         if overlap > best_overlap {
             best_index = Some(index);
@@ -1989,8 +2095,10 @@ fn unique_best_overlap(overlaps: impl Iterator<Item = (usize, u32)>) -> Option<u
             tied = true;
         }
     }
+
     (!tied).then_some(best_index).flatten()
 }
+
 fn mapped_head_range_for_base_block(
     base_block: &Block,
     sorted_hunks: &[&vcs::DiffHunk],
@@ -2013,6 +2121,7 @@ fn map_base_line_to_head_anchor(old_line: u32, sorted_hunks: &[&vcs::DiffHunk]) 
             if old_line >= old_cursor && old_line < hunk.old_start {
                 return new_cursor.saturating_add(old_line - old_cursor);
             }
+
             let gap = hunk.old_start - old_cursor;
             old_cursor = hunk.old_start;
             new_cursor = new_cursor.saturating_add(gap);
@@ -2024,6 +2133,7 @@ fn map_base_line_to_head_anchor(old_line: u32, sorted_hunks: &[&vcs::DiffHunk]) 
                     if old_line == old_cursor {
                         return new_cursor;
                     }
+
                     old_cursor = old_cursor.saturating_add(1);
                     new_cursor = new_cursor.saturating_add(1);
                 }
@@ -2031,6 +2141,7 @@ fn map_base_line_to_head_anchor(old_line: u32, sorted_hunks: &[&vcs::DiffHunk]) 
                     if old_line == old_cursor {
                         return new_cursor;
                     }
+
                     old_cursor = old_cursor.saturating_add(1);
                 }
                 vcs::DiffLineKind::Added => new_cursor = new_cursor.saturating_add(1),
@@ -2063,6 +2174,7 @@ impl UnchangedLineIndex {
         let mut index = Self::default();
         let mut old_line = 1;
         let mut new_line = 1;
+
         for hunk in sorted_hunks {
             index.push_segment(old_line, hunk.old_start, new_line);
             old_line = hunk.old_start;
@@ -2080,6 +2192,7 @@ impl UnchangedLineIndex {
                 }
             }
         }
+
         index.push_segment(old_line, u32::MAX, new_line);
         index
     }
@@ -2091,12 +2204,15 @@ impl UnchangedLineIndex {
             .segments
             .partition_point(|segment| segment.base_end <= base_range.start);
         let mut total = 0u32;
+
         for segment in &self.segments[first..] {
             if segment.base_start >= base_range.end {
                 break;
             }
+
             let base_overlap_start = base_range.start.max(segment.base_start);
             let base_overlap_end = base_range.end.min(segment.base_end);
+
             if base_overlap_start >= base_overlap_end {
                 continue;
             }
@@ -2110,6 +2226,7 @@ impl UnchangedLineIndex {
                 &head_range,
             ));
         }
+
         total
     }
 
@@ -2117,6 +2234,7 @@ impl UnchangedLineIndex {
         if base_start >= base_end {
             return;
         }
+
         if let Some(last) = self.segments.last_mut()
             && last.base_end == base_start
             && last
@@ -2127,6 +2245,7 @@ impl UnchangedLineIndex {
             last.base_end = base_end;
             return;
         }
+
         self.segments.push(UnchangedLineSegment {
             base_start,
             base_end,
@@ -2142,11 +2261,14 @@ impl UnchangedLineIndex {
 fn dedupe_diff_review_blocks(blocks: Vec<DiffReviewBlock>) -> Vec<DiffReviewBlock> {
     let mut index_by_display: HashMap<_, usize> = HashMap::new();
     let mut deduped: Vec<DiffReviewBlock> = Vec::with_capacity(blocks.len());
+
     for block in blocks {
         let display = block.display_block();
+
         match index_by_display.entry((display.hash.clone(), display.byte_span())) {
             std::collections::hash_map::Entry::Occupied(entry) => {
                 let kept = &mut deduped[*entry.get()];
+
                 if diff_candidate_preference(block.change_kind)
                     < diff_candidate_preference(kept.change_kind)
                 {
@@ -2159,6 +2281,7 @@ fn dedupe_diff_review_blocks(blocks: Vec<DiffReviewBlock>) -> Vec<DiffReviewBloc
             }
         }
     }
+
     sort_diff_review_blocks(&mut deduped);
     deduped
 }
@@ -2175,6 +2298,7 @@ fn sort_diff_review_blocks(blocks: &mut [DiffReviewBlock]) {
     blocks.sort_by(|left, right| {
         let left_display = left.display_block();
         let right_display = right.display_block();
+
         (
             left_display.start_byte,
             Reverse(left_display.end_byte),
@@ -2388,6 +2512,7 @@ mod tests {
         for (approved, expected) in [(approvals.len(), true), (approvals.len() - 1, false)] {
             let database = ReviewDatabase::from_records(approvals[..approved].to_vec());
             let coverage = CoverageIndex::build(&tree, &database).unwrap();
+
             for node in [node_id, None] {
                 assert_eq!(
                     SubblockCoverage {
@@ -2607,6 +2732,7 @@ mod tests {
             );
             let visible_node = tree.find_block_node(file_path.as_str(), &visible_parent);
             assert!(visible_node.is_some());
+
             for node in [visible_node, None] {
                 assert!(
                     !SubblockCoverage {
@@ -2622,6 +2748,7 @@ mod tests {
                      (node {node:?})"
                 );
             }
+
             let presentation = collect_diff_review_presentation(
                 &query,
                 &review_files,
@@ -2796,6 +2923,7 @@ mod tests {
         let end_byte = start_byte
             .checked_add(content.len())
             .unwrap_or_else(|| panic!("diff fixture byte end overflow"));
+
         Block {
             hash: TreeHash::new(hash),
             content: content.to_string(),
@@ -2818,6 +2946,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("missing {kind:?}: {blocks:#?}"))
         };
         let (base_blocks, head_blocks) = (rust_review_blocks(base), rust_review_blocks(head));
+
         [BlockKind::Impl, BlockKind::Method]
             .into_iter()
             .map(|kind| {
@@ -2899,9 +3028,11 @@ mod tests {
     fn diff_review_blocks(blocks: &[DiffReviewBlock]) -> Vec<&DiffBlockSides> {
         blocks.iter().map(|block| &block.sides).collect()
     }
+
     fn rust_review_blocks(content: &str) -> Vec<Block> {
         crate::block_splitter::split(content, Language::Rust).into_review_blocks(content)
     }
+
     fn target_file_diff_input(
         source_path: &str,
         base_content: &str,
@@ -2910,6 +3041,7 @@ mod tests {
     ) -> TargetFileDiffInput {
         let source_location = RepoPath::new(source_path).unwrap();
         let location = RepoPath::new("src/dest.rs").unwrap();
+
         TargetFileDiffInput {
             base: Some(crate::block::FileState::from_text(
                 source_location.clone(),
@@ -3676,6 +3808,7 @@ mod tests {
             sides.head.as_ref().unwrap().content,
             "pub fn value() -> u8 { 2 }"
         );
+
         Ok(())
     }
 
@@ -3685,6 +3818,7 @@ mod tests {
             BlockFilters::default(),
             ScanOptions::default(),
         )?;
+
         collect_review(&query)
     }
 
@@ -3768,6 +3902,7 @@ mod tests {
             Some("pub fn added() -> u8 { 4 }"),
             "the changed pair must win over the branch-wide addition"
         );
+
         Ok(())
     }
 
@@ -3798,6 +3933,7 @@ mod tests {
                 .iter()
                 .any(|file| file.path.as_str() == "notes/today.md")
         );
+
         Ok(())
     }
 
@@ -3806,6 +3942,7 @@ mod tests {
         let repo_root = temp_git_repo("review_target_first_batch");
         let source_dir = repo_root.join("src");
         fs::create_dir_all(&source_dir).unwrap();
+
         for index in 0..128 {
             fs::write(
                 source_dir.join(format!("file_{index:03}.rs")),
@@ -3813,10 +3950,12 @@ mod tests {
             )
             .unwrap();
         }
+
         run_git(&repo_root, &["add", "."]);
         run_git(&repo_root, &["commit", "-m", "base"]);
         run_git(&repo_root, &["branch", "-M", "main"]);
         run_git(&repo_root, &["switch", "-c", "feature"]);
+
         for index in 0..128 {
             fs::write(
                 source_dir.join(format!("file_{index:03}.rs")),
@@ -3824,6 +3963,7 @@ mod tests {
             )
             .unwrap();
         }
+
         run_git(&repo_root, &["add", "."]);
         run_git(&repo_root, &["commit", "-m", "change all files"]);
 

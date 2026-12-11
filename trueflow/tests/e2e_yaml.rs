@@ -222,6 +222,7 @@ fn test_yaml_comments_between_top_level_keys_are_reviewable() {
         .filter(|block| block.kind == BlockKind::Gap && !block.content.trim().is_empty())
         .collect::<Vec<_>>();
     assert!(gaps_with_text.is_empty(), "blocks={blocks:#?}");
+
     for comment in ["# yaml-language-server", "# keep >= 2 for HA"] {
         assert!(
             blocks

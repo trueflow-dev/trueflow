@@ -31,7 +31,8 @@ pub struct LogArgs {
     #[arg(long)]
     pub verdict: Vec<Verdict>,
 
-    /// Filter to records with these review checks (e.g. review, declaration, security)
+    /// Filter to records with these review checks (e.g. review, declaration,
+    /// security)
     #[arg(long)]
     pub check: Vec<ReviewCheck>,
 
@@ -106,6 +107,7 @@ pub fn run(context: &TrueflowContext, args: &LogArgs) -> Result<()> {
 
     let stdout = std::io::stdout();
     let mut writer = BufWriter::new(stdout.lock());
+
     if args.json {
         serde_json::to_writer_pretty(&mut writer, &selection.records)?;
         writer.write_all(b"\n")?;
@@ -113,6 +115,7 @@ pub fn run(context: &TrueflowContext, args: &LogArgs) -> Result<()> {
         let rendered = render_log_text(&selection);
         writer.write_all(rendered.as_bytes())?;
     }
+
     writer.flush()?;
     Ok(())
 }
@@ -120,6 +123,7 @@ pub fn run(context: &TrueflowContext, args: &LogArgs) -> Result<()> {
 fn resolve_filter_path(raw_path: Option<&RepoPath>) -> Option<RepoPath> {
     let raw_path = raw_path?;
     let prefix = workdir_prefix_from_git_root().and_then(|p| RepoPath::new(p).ok());
+
     Some(match prefix {
         Some(prefix) => raw_path.resolve_from_prefix(&prefix),
         None => raw_path.clone(),
@@ -157,14 +161,17 @@ fn record_matches_query(record: &Record, query: &LogQuery) -> bool {
     if !query.verdicts.is_empty() && !query.verdicts.contains(&record.verdict) {
         return false;
     }
+
     if !query.checks.is_empty() && !query.checks.contains(&record.check) {
         return false;
     }
+
     if let Some(filter_path) = query.path.as_ref()
         && !record_matches_path(record, filter_path)
     {
         return false;
     }
+
     true
 }
 
@@ -172,6 +179,7 @@ fn record_matches_path(record: &Record, filter_path: &RepoPath) -> bool {
     if filter_path.is_root() {
         return true;
     }
+
     record_primary_path(record)
         .is_some_and(|candidate| path_equals_or_within(candidate, filter_path))
 }
@@ -197,6 +205,7 @@ pub fn render_log_text(selection: &LogSelection<'_>) -> String {
     }
 
     let mut out = String::new();
+
     for record in &selection.records {
         let timestamp = format_timestamp(record.timestamp);
         let verdict = record.verdict.as_str();
@@ -211,9 +220,11 @@ pub fn render_log_text(selection: &LogSelection<'_>) -> String {
         if let Some(rev) = format_repo_revision(&record.repo_ref) {
             let _ = write!(out, " @ {rev}");
         }
+
         if let Some(deleted_rev) = deleted_in_revision(record) {
             let _ = write!(out, " [deleted in {deleted_rev}]");
         }
+
         if record
             .attestations
             .as_ref()
@@ -221,6 +232,7 @@ pub fn render_log_text(selection: &LogSelection<'_>) -> String {
         {
             out.push_str(" [signed]");
         }
+
         out.push('\n');
 
         if let Some(note) = record.note.as_deref()
@@ -260,6 +272,7 @@ fn format_target_summary(record: &Record) -> String {
     match &record.target {
         ReviewTargetRef::Block { hash } => {
             let short = short_hex(hash.as_str());
+
             match (&record.path_hint, record.line_hint) {
                 (Some(path), Some(line)) => {
                     format!("block {short} ({}:L{})", path, line.saturating_add(1))
@@ -270,6 +283,7 @@ fn format_target_summary(record: &Record) -> String {
         }
         ReviewTargetRef::File { hash } => {
             let short = short_hex(hash.as_str());
+
             match &record.path_hint {
                 Some(path) => format!("file {short} ({path})"),
                 None => format!("file {short}"),
@@ -277,6 +291,7 @@ fn format_target_summary(record: &Record) -> String {
         }
         ReviewTargetRef::Tree { hash } => {
             let short = short_hex(hash.as_str());
+
             match &record.path_hint {
                 Some(path) => format!("tree {short} ({path})"),
                 None => format!("tree {short}"),
@@ -284,6 +299,7 @@ fn format_target_summary(record: &Record) -> String {
         }
         ReviewTargetRef::Declaration { hash } => {
             let short = short_hex(hash.as_str());
+
             match &record.declaration_locator {
                 Some(locator) => format!(
                     "declaration {short} ({} :: {})",

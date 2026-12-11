@@ -23,6 +23,7 @@ fn dirty_query(paths: &[&str]) -> Result<ResolvedReviewQuery> {
         .iter()
         .map(|path| RepoPath::new(*path).map(ChangedPath::identity))
         .collect::<Result<HashSet<_>>>()?;
+
     Ok(ResolvedReviewQuery {
         filters: BlockFilters::default(),
         scan_options: ScanOptions::default(),
@@ -98,6 +99,7 @@ edition = "2024"
     for (path, source) in RUST_FILES {
         repo.write(path, source)?;
     }
+
     repo.write("Cargo.toml", CARGO_TOML)?;
     repo.write("flake.nix", NIX)?;
     repo.write("Justfile", JUST)?;
@@ -105,9 +107,11 @@ edition = "2024"
     let mut changed_paths = RUST_FILES.iter().map(|(path, _)| *path).collect::<Vec<_>>();
     changed_paths.extend(["Cargo.toml", "flake.nix", "Justfile"]);
     let captures = capture_declaration_sources(&repo.path, &dirty_query(&changed_paths)?)?;
+
     let [capture] = captures.as_slice() else {
         anyhow::bail!("expected one dirty capture batch, got {}", captures.len());
     };
+
     assert!(
         capture.diagnostics.is_empty(),
         "workspace capture failed: {:?}",
@@ -125,12 +129,14 @@ edition = "2024"
             )
         })
         .collect::<HashSet<_>>();
+
     for (path, _) in RUST_FILES {
         assert!(
             captured.contains(&(path.to_owned(), Language::Rust)),
             "declaration capture omitted Rust target {path}: {captured:?}"
         );
     }
+
     assert!(captured.contains(&("flake.nix".to_owned(), Language::Nix)));
     assert!(captured.contains(&("Justfile".to_owned(), Language::Just)));
 
@@ -152,6 +158,7 @@ edition = "2024"
         .iter()
         .map(|item| item.display_path.as_str())
         .collect::<BTreeSet<_>>();
+
     for (path, _) in RUST_FILES {
         assert!(
             review_paths.contains(path),
@@ -165,12 +172,14 @@ edition = "2024"
         .iter()
         .map(|item| (item.snapshot.language, item.declaration.name.as_str()))
         .collect::<HashSet<_>>();
+
     for nix_name in ["defaults", "mkWorker", "selected", "worker"] {
         assert!(
             declaration_names.contains(&(Language::Nix, nix_name)),
             "missing Nix declaration {nix_name}: {declaration_names:?}"
         );
     }
+
     for recipe in ["default", "build", "loop", "greet", "process"] {
         assert!(
             declaration_names.contains(&(Language::Just, recipe)),
@@ -210,5 +219,6 @@ edition = "2024"
             .all(|(path, _)| Path::new(path) != Path::new("Cargo.toml")),
         "manifest handling should remain metadata-only rather than loading non-declaration source"
     );
+
     Ok(())
 }

@@ -37,12 +37,15 @@ pub struct ResetPartition {
 
 pub fn run(context: &TrueflowContext, args: &ResetArgs) -> Result<()> {
     let repo_snapshot = vcs::snapshot_from_workdir();
+
     let Some(repo) = repo_snapshot.repo() else {
         bail!("trueflow reset requires a Git repository");
     };
+
     let Some(current_revision) = repo_snapshot.repo_ref_revision.clone() else {
         bail!("trueflow reset requires a resolved HEAD commit (HEAD is unborn or unresolved)");
     };
+
     let git_cfg = vcs::git_config_from_repo(repo);
     let current_identity = Identity::Email {
         email: git_cfg.email,
@@ -52,6 +55,7 @@ pub fn run(context: &TrueflowContext, args: &ResetArgs) -> Result<()> {
     let report = if args.dry_run {
         let records = store.read_history()?;
         let partition = partition_records_for_reset(records, &current_identity, &current_revision);
+
         ResetReport {
             dry_run: true,
             identity: current_identity,
@@ -64,6 +68,7 @@ pub fn run(context: &TrueflowContext, args: &ResetArgs) -> Result<()> {
         let outcome = store.reset_records_with_cursor_reconcile(|record| {
             record_matches_reset_scope(record, &current_identity, &current_revision)
         })?;
+
         ResetReport {
             dry_run: false,
             identity: current_identity,
@@ -76,6 +81,7 @@ pub fn run(context: &TrueflowContext, args: &ResetArgs) -> Result<()> {
 
     let stdout = std::io::stdout();
     let mut writer = BufWriter::new(stdout.lock());
+
     if args.json {
         serde_json::to_writer_pretty(&mut writer, &report)?;
         writer.write_all(b"\n")?;
@@ -83,6 +89,7 @@ pub fn run(context: &TrueflowContext, args: &ResetArgs) -> Result<()> {
         let rendered = render_reset_text(&report);
         writer.write_all(rendered.as_bytes())?;
     }
+
     writer.flush()?;
     Ok(())
 }
@@ -106,6 +113,7 @@ pub fn partition_records_for_reset(
 ) -> ResetPartition {
     let mut surviving = Vec::with_capacity(records.len());
     let mut removed_ids = Vec::new();
+
     for record in records {
         if record_matches_reset_scope(&record, identity, revision) {
             removed_ids.push(record.id);
@@ -113,6 +121,7 @@ pub fn partition_records_for_reset(
             surviving.push(record);
         }
     }
+
     ResetPartition {
         surviving,
         removed_ids,
@@ -122,6 +131,7 @@ pub fn partition_records_for_reset(
 pub fn render_reset_text(report: &ResetReport) -> String {
     let Identity::Email { email } = &report.identity;
     let rev = &report.revision.as_str()[..report.revision.as_str().len().min(8)];
+
     match (report.dry_run, report.removed_count) {
         (true, 0) => format!(
             "Dry run: no review records for {email} at {rev} would be removed ({} historical/other record(s) retained).\n",

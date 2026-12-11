@@ -32,8 +32,10 @@ fn first_scan_block_hash_in_process(repo: &TestRepo) -> Result<String> {
     let block = file.blocks.first().context("Expected block in output")?;
     Ok(block.hash.to_string())
 }
+
 fn feedback_review_ids(entries: &[Value]) -> Result<Vec<String>> {
     let mut ids = Vec::new();
+
     for entry in entries {
         for review in entry["reviews"]
             .as_array()
@@ -47,6 +49,7 @@ fn feedback_review_ids(entries: &[Value]) -> Result<Vec<String>> {
             );
         }
     }
+
     ids.sort();
     Ok(ids)
 }
@@ -92,6 +95,7 @@ fn main_review_uses_committed_coordinates_despite_dirty_line_shifts() -> Result<
     assert_eq!(after, expected);
     Ok(())
 }
+
 #[test]
 fn test_optimizer_source_integrity_preserves_omitted_import_gap() -> Result<()> {
     let source = "use std::fmt;\n\nuse std::io;\n";
@@ -150,6 +154,7 @@ fn test_optimizer_source_integrity_preserves_python_small_file_delimiter() -> Re
         TreeHash::from_child_hashes([&block.hash]),
         "file tree hash must use the exact optimized block hash"
     );
+
     Ok(())
 }
 
@@ -216,10 +221,12 @@ fn test_optimizer_source_integrity_rejects_nested_csharp_overlap() -> Result<()>
         assert!(actual.tags.is_empty());
         assert_eq!(actual.complexity, Some(1));
     }
+
     assert_eq!(
         file.tree_hash,
         TreeHash::from_child_hashes(file.blocks.iter().map(|block| &block.hash))
     );
+
     Ok(())
 }
 
@@ -257,6 +264,7 @@ fn test_optimizer_source_integrity_preserves_long_module_composite_child_provena
             "large optimized module block must refine into multiple children"
         );
         let mut previous_end = module.start_byte;
+
         for child in result.blocks {
             assert!(source.is_char_boundary(child.start_byte));
             assert!(source.is_char_boundary(child.end_byte));
@@ -272,6 +280,7 @@ fn test_optimizer_source_integrity_preserves_long_module_composite_child_provena
             previous_end = child.end_byte;
         }
     }
+
     Ok(())
 }
 
@@ -483,7 +492,8 @@ fn test_feedback_latest_timestamp_wins() -> Result<()> {
             ..Default::default()
         },
     );
-    // Intentionally write the older record last to verify timestamp, not file order, decides.
+    // Intentionally write the older record last to verify timestamp, not file
+    // order, decides.
     write_repo_review_values(&repo.path, &[newer_approved, older_rejected])?;
 
     let output = repo.run(&["feedback", "--format", "json", "--include-approved"])?;
@@ -713,6 +723,7 @@ fn test_feedback_since_last_cursor_keeps_same_second_filtered_id() -> Result<()>
         feedback_review_ids(&json_array(&third_output)?)?,
         Vec::<String>::new()
     );
+
     Ok(())
 }
 
@@ -823,6 +834,7 @@ fn test_feedback_since_last_cursor_drains_alternating_target_gaps() -> Result<()
         feedback_review_ids(&json_array(&final_output)?)?,
         Vec::<String>::new()
     );
+
     Ok(())
 }
 
@@ -862,6 +874,7 @@ fn test_feedback_since_last_cursor_serializes_concurrent_commands() -> Result<()
         let second_output = second.join().map_err(|error| {
             anyhow::anyhow!("second concurrent feedback command panicked: {error:?}")
         })??;
+
         Ok((first_output, second_output))
     })?;
 
@@ -884,6 +897,7 @@ fn test_feedback_since_last_cursor_serializes_concurrent_commands() -> Result<()
         feedback_review_ids(&json_array(&final_output)?)?,
         Vec::<String>::new()
     );
+
     Ok(())
 }
 
@@ -990,6 +1004,7 @@ fn test_review_revision_target_includes_only_changed_blocks() -> Result<()> {
         !blocks.is_empty(),
         "expected changed blocks in revision output"
     );
+
     for block in blocks {
         let content = block["content"].as_str().context("content")?;
         assert!(
@@ -1401,6 +1416,7 @@ fn test_review_deleted_file_from_subdir_does_not_borrow_root_file() -> Result<()
             .all(|content| !content.contains("root_only_marker")),
         "the deleted pkg file borrowed the root file: {contents:?}"
     );
+
     Ok(())
 }
 
@@ -1519,7 +1535,8 @@ fn test_review_historical_revision_range_dir_target_from_subdir_filters_subtree(
 
 #[test]
 fn test_review_historical_deletion_target_and_range_preserve_deleted_base_content() -> Result<()> {
-    // GIVEN: a historical target deletes a file and later HEAD reintroduces that path with different content
+    // GIVEN: a historical target deletes a file and later HEAD reintroduces
+    // that path with different content
     let repo = TestRepo::new("review_historical_deleted_content")?;
     repo.write(
         "src/history.rs",
@@ -1541,7 +1558,8 @@ fn test_review_historical_deletion_target_and_range_preserve_deleted_base_conten
     )?;
     repo.commit_all("Re-add different file")?;
 
-    // WHEN: we review the deletion commit directly and as a revision range endpoint
+    // WHEN: we review the deletion commit directly and as a revision range
+    // endpoint
     let target_output = repo.run(&[
         "review",
         "--json",
@@ -1557,7 +1575,8 @@ fn test_review_historical_deletion_target_and_range_preserve_deleted_base_conten
     let target_files = json_array(&target_output)?;
     let range_files = json_array(&range_output)?;
 
-    // THEN: both historical views show the deleted base content and never leak the later HEAD content
+    // THEN: both historical views show the deleted base content and never leak
+    // the later HEAD content
     for files in [&target_files, &range_files] {
         let file = files
             .iter()
@@ -1835,6 +1854,7 @@ fn newer_file_approval_covers_older_block_comment_or_rejection_in_review() -> Re
                 .collect::<Vec<_>>()
         );
     }
+
     Ok(())
 }
 
@@ -1869,6 +1889,7 @@ fn newer_approvals_of_expanded_children_cover_older_parent_comment_in_review() -
             ..Default::default()
         },
     )];
+
     for (index, child) in children.iter().enumerate() {
         let id = format!("newer-child-approval-{index}");
         records.push(build_review_record(
@@ -1882,6 +1903,7 @@ fn newer_approvals_of_expanded_children_cover_older_parent_comment_in_review() -
             },
         ));
     }
+
     write_repo_review_values(&repo.path, &records)?;
 
     let summary = review_all(&repo)?;
@@ -1894,6 +1916,7 @@ fn newer_approvals_of_expanded_children_cover_older_parent_comment_in_review() -
             .map(|file| file.path.as_str())
             .collect::<Vec<_>>()
     );
+
     Ok(())
 }
 
@@ -1982,6 +2005,7 @@ fn test_approving_every_review_unit_covers_a_long_function() -> Result<()> {
             .map(|file| file.path.as_str())
             .collect::<Vec<_>>()
     );
+
     Ok(())
 }
 
@@ -2014,6 +2038,7 @@ fn test_scan_skips_unreadable_entries() -> Result<()> {
             .iter()
             .any(|file| file.path.as_str().contains("src/main.rs"))
     );
+
     Ok(())
 }
 
@@ -2047,6 +2072,7 @@ fn test_scan_cache_write_permission_error_is_non_fatal() -> Result<()> {
         "expected scan cache write diagnostic, got {:?}",
         scan.diagnostics
     );
+
     Ok(())
 }
 
@@ -2208,6 +2234,7 @@ fn test_scan_ignores_mutants_out_directory() -> Result<()> {
             .iter()
             .any(|file| file.path.as_str().contains("src/main.rs"))
     );
+
     Ok(())
 }
 
@@ -2596,6 +2623,7 @@ fn create_external_symlink(repo: &TestRepo) -> Result<TestRepo> {
         outside.path.join("secret.rs"),
         repo.path.join("src/link.rs"),
     )?;
+
     Ok(outside)
 }
 
@@ -2623,6 +2651,7 @@ fn assert_external_symlink_is_not_reviewed(output: std::process::Output) -> Resu
         stderr.contains("src/link.rs") && stderr.contains("symbolic link"),
         "targeted symlink rejection should name its path and reason: {stderr}"
     );
+
     Ok(())
 }
 
@@ -2667,6 +2696,7 @@ fn review_main_reads_committed_link_blob_without_following_external_symlink() ->
         !stdout.contains(EXTERNAL_SYMLINK_SENTINEL),
         "full review must not expose external sentinel: {stdout}"
     );
+
     Ok(())
 }
 
@@ -2732,6 +2762,7 @@ fn inline_module_outside_lib_rs_is_reviewable() -> Result<()> {
         !contents.iter().any(|content| content.trim() == "mod util;"),
         "body-less module declaration stays import-like: {contents:?}"
     );
+
     Ok(())
 }
 
@@ -2752,6 +2783,7 @@ fn cpp_namespace_is_reviewable() -> Result<()> {
             .any(|content| content.contains("system(\"x\")")),
         "namespace body must be reviewable: {contents:?}"
     );
+
     Ok(())
 }
 
@@ -2768,6 +2800,7 @@ fn sql_alter_role_is_reviewable() -> Result<()> {
         "role DDL must be reviewable: {:?}",
         unreviewed_contents(&summary)
     );
+
     Ok(())
 }
 
@@ -2813,6 +2846,7 @@ fn changed_container_header_is_not_hidden_by_approved_child() -> Result<()> {
             .any(|content| content.contains("impl Foo for B")),
         "changed impl header must stay unreviewed: {contents:?}"
     );
+
     Ok(())
 }
 
@@ -2833,6 +2867,7 @@ fn go_grouped_type_declaration_exposes_every_spec() -> Result<()> {
             .any(|content| content.contains("Hook func()")),
         "every grouped spec must be reviewable: {contents:?}"
     );
+
     Ok(())
 }
 
@@ -2851,12 +2886,14 @@ fn repo_with_ignored_historical_changes(name: &str, edit_source: bool) -> Result
     repo.commit_all("base")?;
     repo.git(&["branch", "-M", "main"])?;
     repo.git(&["switch", "-c", "feature"])?;
+
     if edit_source {
         repo.write(
             "src/main.rs",
             "fn main() {\n    helper();\n}\n\nfn helper() {}\n",
         )?;
     }
+
     repo.write("vendor/lib.rs", "pub fn vendored() {}\n")?;
     repo.write("vendor/kept.rs", "pub fn kept() -> u8 {\n    1\n}\n")?;
     repo.write("node_modules/pkg/index.js", "function bundled() {}\n")?;
@@ -2872,6 +2909,7 @@ fn assert_review_paths(output: &str, expected: &[&str], context: &str) -> Result
         paths, expected,
         "{context} must honor [scan] ignores: {output}"
     );
+
     Ok(())
 }
 
@@ -2890,6 +2928,7 @@ fn historical_targets_honor_scan_ignore_config() -> Result<()> {
         args.extend_from_slice(target_args);
         assert_review_paths(&repo.run(&args)?, expected, &args.join(" "))?;
     }
+
     Ok(())
 }
 
@@ -2904,12 +2943,14 @@ fn check_ignores_changes_under_scan_ignored_paths() -> Result<()> {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+
     Ok(())
 }
 
 #[test]
 fn review_reviews_shallow_clone_boundary_commit_as_root() -> Result<()> {
     let source = TestRepo::new("shallow_clone_source")?;
+
     for body in ["one", "two", "three"] {
         source.write(
             "src/lib.rs",
@@ -2917,6 +2958,7 @@ fn review_reviews_shallow_clone_boundary_commit_as_root() -> Result<()> {
         )?;
         source.commit_all(body)?;
     }
+
     let clone_path = temp_test_dir("shallow_clone").join("clone");
     source.git(&[
         "clone",
@@ -2963,6 +3005,7 @@ fn review_revision_ranges_follow_git_dot_syntax() -> Result<()> {
         ("rev:main..", &["src/feature.rs", "src/main_only.rs"]),
         ("rev:..main", &["src/feature.rs", "src/main_only.rs"]),
     ];
+
     for (target, expected) in cases {
         let output = repo.run_raw(&["review", "--json", "--target", target])?;
         assert!(
@@ -2976,6 +3019,7 @@ fn review_revision_ranges_follow_git_dot_syntax() -> Result<()> {
             "{target}"
         );
     }
+
     Ok(())
 }
 
@@ -3028,6 +3072,7 @@ fn whole_repo_scopes_include_tracked_files_matching_gitignore() -> Result<()> {
         ],
         "trueflow's own ignore rules still apply to tracked files"
     );
+
     Ok(())
 }
 
@@ -3038,6 +3083,7 @@ const KEPT_FUNCTION: &str = "pub fn keep() -> u32 {\n    1\n}\n";
 fn approve_every_block(repo: &TestRepo) -> Result<()> {
     for file in json_array(&repo.run(&["review", "--all", "--json"])?)? {
         let path = file["path"].as_str().context("review file path")?;
+
         for block in file["blocks"].as_array().context("review blocks")? {
             let hash = block["hash"].as_str().context("block hash")?;
             let line = block["start_line"].as_u64().context("block start line")?;
@@ -3053,6 +3099,7 @@ fn approve_every_block(repo: &TestRepo) -> Result<()> {
             ])?;
         }
     }
+
     Ok(())
 }
 
@@ -3081,6 +3128,7 @@ fn delete_access_check(repo: &TestRepo) -> Result<()> {
 /// `needle`, from `review --target main --json`, with its JSON value.
 fn main_review_block(repo: &TestRepo, path: &str, needle: &str) -> Result<Option<Value>> {
     let files = json_array(&repo.run(&["review", "--target", "main", "--json"])?)?;
+
     Ok(files
         .iter()
         .filter(|file| file["path"] == path)
@@ -3140,6 +3188,7 @@ fn deleting_approved_code_needs_a_review_of_the_deletion() -> Result<()> {
         json_array(&repo.run(&["review", "--target", "main", "--json"])?)?.is_empty(),
         "an approved deletion leaves nothing to review"
     );
+
     Ok(())
 }
 
@@ -3265,6 +3314,7 @@ fn main_diff_errors_when_head_and_main_have_no_merge_base() -> Result<()> {
         stderr.contains("no merge base"),
         "expected missing merge base explanation, got: {stderr}"
     );
+
     Ok(())
 }
 
@@ -3300,6 +3350,7 @@ fn review_diff_supports_replacing_file_with_directory_and_reverse() -> Result<()
 
     for file in &files {
         let path = file["path"].as_str().context("file path")?;
+
         for block in file["blocks"].as_array().context("blocks")? {
             if block["change"] == "deleted" {
                 mark_block(&repo, block, path, &["--deleted-in", "HEAD"])?;
@@ -3337,5 +3388,6 @@ fn check_surfaces_scan_diagnostics_on_stderr() -> Result<()> {
         stderr.contains("src/corrupt.rs") && stderr.contains("UTF-8"),
         "check stderr must surface scan diagnostics for skipped invalid UTF-8 files: {stderr}"
     );
+
     Ok(())
 }

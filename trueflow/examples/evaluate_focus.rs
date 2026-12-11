@@ -1,4 +1,5 @@
-//! Opt-in synthetic selection comparison, not a human review productivity benchmark.
+//! Opt-in synthetic selection comparison, not a human review productivity
+//! benchmark.
 use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
@@ -23,7 +24,8 @@ use trueflow_test_support::TestRepo;
     long_about = "Runs a real authenticated CLI provider on synthetic source only, then compares target selection with ordinary ReviewOrder. Fixture concern coverage per estimated minute is NOT proven human-discovered concerns per minute. No live request is made for --help. Authentication remains with your installed provider CLI; no credentials or current project files are copied into the fixture or prompt. Codex uses read-only tools, not an OS-level confidentiality boundary; Claude uses no-tools mode."
 )]
 struct Args {
-    /// Existing trueflow executable; default: sibling of this Cargo-built example
+    /// Existing trueflow executable; default: sibling of this Cargo-built
+    /// example
     #[arg(long, value_name = "EXECUTABLE")]
     trueflow: Option<PathBuf>,
     #[arg(long, value_enum, default_value = "codex_cli")]
@@ -31,7 +33,8 @@ struct Args {
     /// Provider model name, or auto to use the provider's configured default
     #[arg(long, default_value = "auto", value_parser = model_name)]
     model: String,
-    /// Total generation deadline per duration; outer watchdog adds 30s for scanning/exit
+    /// Total generation deadline per duration; outer watchdog adds 30s for
+    /// scanning/exit
     #[arg(long, default_value_t = 120, value_parser = clap::value_parser!(u64).range(1..=600))]
     timeout: u64,
 }
@@ -48,10 +51,12 @@ fn model_name(value: &str) -> std::result::Result<String, String> {
     if value.trim().is_empty() || value.len() > 200 || value.chars().any(char::is_control) {
         return Err("model must be nonempty, at most 200 bytes, with no control characters".into());
     }
+
     Ok(value.to_owned())
 }
 
-// TestRepo does not remove its directory on drop. Keep this example's fixture ephemeral.
+// TestRepo does not remove its directory on drop. Keep this example's fixture
+// ephemeral.
 struct Fixture(TestRepo);
 
 impl Drop for Fixture {
@@ -155,6 +160,7 @@ fn git(repo: &TestRepo, args: &[&str], date: &str) -> Result<String> {
         "fixture Git command failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
+
     Ok(String::from_utf8(output.stdout)?.trim().to_owned())
 }
 
@@ -163,7 +169,8 @@ fn fixture(args: &Args) -> Result<Fixture> {
     let repo = &fixture.0;
     fs::create_dir_all(repo.path.join(".trueflow"))?;
     repo.write(".gitignore", ".trueflow/\ntrueflow.toml\n")?;
-    // Override scanning/filter choices without moving/copying provider authentication.
+    // Override scanning/filter choices without moving/copying provider
+    // authentication.
     repo.write("trueflow.toml", &toml::to_string(&json!({
         "ai": { "mode": "review_plan", "provider": args.provider, "model": args.model, "cache": false },
         "review": { "only": [], "exclude": [] },
@@ -268,6 +275,7 @@ fn fixture(args: &Args) -> Result<Fixture> {
         "PATCH: reject invalid transfers; rename display labels mechanically",
         "2025-01-03T12:00:00Z",
     )?;
+
     Ok(fixture)
 }
 
@@ -277,6 +285,7 @@ fn transfer_source(attempts: usize, validate: bool) -> String {
     } else {
         ""
     };
+
     format!(
         "def transfer(account_id, destination, amount, ledger):\n{validation}    for attempt in range({attempts}):\n        try:\n            ledger.debit(account_id, amount)\n            ledger.credit(destination, amount)\n            return {{\"transferred\": amount}}\n        except TimeoutError:\n            if attempt == {}:\n                raise\n    raise RuntimeError(\"transfer incomplete\")\n",
         attempts - 1
@@ -286,12 +295,14 @@ fn transfer_source(attempts: usize, validate: bool) -> String {
 fn write_controls(repo: &TestRepo, label: &str) -> Result<()> {
     let mut tests = String::new();
     let mut mechanical = String::new();
+
     for index in 0..24 {
         tests.push_str(&format!("def test_label_{index}():\n    {label} = \"item-{index}\"\n    expected = \"item-{index}\"\n    assert {label} == expected\n    assert len({label}) > 0\n    assert {label}.startswith(\"item-\")\n\n"));
         mechanical.push_str(&format!(
             "def label_{index}(value):\n    {label} = str(value)\n    return {label}.strip()\n\n"
         ));
     }
+
     repo.write("tests/test_labels.py", &tests)?;
     repo.write("src/labels.py", &mechanical)
 }
@@ -315,11 +326,14 @@ fn inventory_and_order(repo: &TestRepo) -> Result<(FocusInventory, Vec<usize>)> 
     let review = collect_review(&query)?;
     let inventory = FocusInventory::capture(&review, &FocusScope::Repository)?;
     let mut ordered = Vec::new();
+
     for id in ReviewOrder::from_tree(&review.tree, &review.unreviewed_block_nodes).iter_node_ids() {
         let node = review.tree.node(id);
+
         if review.tree.is_container_block(id) {
             continue;
         }
+
         let block = node
             .block
             .as_ref()
@@ -335,15 +349,18 @@ fn inventory_and_order(repo: &TestRepo) -> Result<(FocusInventory, Vec<usize>)> 
             .context("ordinary leaf target missing from focus inventory")?;
         ordered.push(index);
     }
+
     ensure!(
         ordered.len() == inventory.candidates.len(),
         "baseline and focus candidate sets differ"
     );
+
     Ok((inventory, ordered))
 }
 
 fn reached(candidate: &FocusCandidate, repo: &TestRepo) -> Result<Vec<&'static str>> {
     let mut ids = Vec::new();
+
     for concern in CONCERNS
         .iter()
         .filter(|concern| candidate.target.path.as_str() == concern.path)
@@ -352,12 +369,14 @@ fn reached(candidate: &FocusCandidate, repo: &TestRepo) -> Result<Vec<&'static s
         let start = source
             .find(concern.critical_source)
             .context("fixture concern anchor missing")?;
+
         if candidate.target.start_byte <= start
             && candidate.target.end_byte >= start + concern.critical_source.len()
         {
             ids.push(concern.id);
         }
     }
+
     Ok(ids)
 }
 
@@ -367,6 +386,7 @@ fn metrics(indices: &[usize], inventory: &FocusInventory, repo: &TestRepo) -> Re
     let mut estimated_seconds = 0usize;
     let mut noise_seconds = 0usize;
     let mut noise_count = 0usize;
+
     for &index in indices {
         let candidate = &inventory.candidates[index];
         let ids = reached(candidate, repo)?;
@@ -376,14 +396,18 @@ fn metrics(indices: &[usize], inventory: &FocusInventory, repo: &TestRepo) -> Re
             "tests/test_labels.py" | "src/labels.py"
         );
         estimated_seconds += candidate.estimated_seconds;
+
         if noise {
             noise_seconds += candidate.estimated_seconds;
             noise_count += 1;
         }
+
         selections.push(json!({"target": candidate.target, "estimated_seconds": candidate.estimated_seconds, "planted_concern_ids_reached": ids, "noise_control": noise}));
     }
+
     let per_minute =
         (estimated_seconds > 0).then(|| concerns.len() as f64 * 60.0 / estimated_seconds as f64);
+
     Ok(json!({
         "selected": selections,
         "selected_count": indices.len(),
@@ -397,17 +421,21 @@ fn metrics(indices: &[usize], inventory: &FocusInventory, repo: &TestRepo) -> Re
     }))
 }
 
-// A strict canonical prefix: never skip an expensive card to cherry-pick later cards.
+// A strict canonical prefix: never skip an expensive card to cherry-pick later
+// cards.
 fn baseline(order: &[usize], inventory: &FocusInventory, budget: usize) -> Vec<usize> {
     let mut remaining = budget;
+
     order
         .iter()
         .copied()
         .take_while(|&index| {
             let seconds = inventory.candidates[index].estimated_seconds;
+
             if seconds > remaining {
                 return false;
             }
+
             remaining -= seconds;
             true
         })
@@ -422,7 +450,8 @@ fn run_focus(
     inventory: &FocusInventory,
 ) -> Result<Value> {
     let duration = format!("{}m", seconds / 60);
-    // Regular files avoid pipe deadlocks while the parent enforces its watchdog.
+    // Regular files avoid pipe deadlocks while the parent enforces its
+    // watchdog.
     let stdout_path = repo.path.join(".git/evaluate-focus.stdout");
     let stderr_path = repo.path.join(".git/evaluate-focus.stderr");
     let started = Instant::now();
@@ -446,6 +475,7 @@ fn run_focus(
         if let Some(status) = child.try_wait()? {
             break status;
         }
+
         if started.elapsed() >= Duration::from_secs(args.timeout + 30) {
             timed_out = true;
             child
@@ -453,15 +483,18 @@ fn run_focus(
                 .context("killing focus after watchdog deadline")?;
             break child.wait()?;
         }
+
         thread::sleep(Duration::from_millis(50));
     };
     let stdout = fs::read_to_string(stdout_path)?;
     let stderr = fs::read_to_string(stderr_path)?;
     let mut result = json!({"status": "provider_failure", "exit_code": status.code(), "outer_watchdog_expired": timed_out, "wall_seconds": started.elapsed().as_secs_f64(), "stderr": stderr});
+
     if !status.success() || timed_out {
         result["stdout"] = json!(stdout);
         return Ok(result);
     }
+
     let parsed = (|| -> Result<(Value, Vec<usize>)> {
         FocusSpecification::from_json(&stdout)?;
         let plan: Value = serde_json::from_str(&stdout)?;
@@ -470,6 +503,7 @@ fn run_focus(
             "provider plan duration differs from request"
         );
         let mut selected = Vec::new();
+
         for step in plan["steps"].as_array().context("missing focus steps")? {
             let target: ReviewLocation = serde_json::from_value(step["target"].clone())?;
             let index = inventory
@@ -479,8 +513,10 @@ fn run_focus(
                 .context("selected target not in initial inventory")?;
             selected.push(index);
         }
+
         Ok((plan, selected))
     })();
+
     match parsed {
         Ok((plan, selected)) => {
             result["status"] = json!("success");
@@ -493,6 +529,7 @@ fn run_focus(
             result["stdout"] = json!(stdout);
         }
     }
+
     Ok(result)
 }
 
@@ -505,6 +542,7 @@ fn evaluate(args: &Args) -> Result<Value> {
                 .parent()
                 .and_then(Path::parent)
                 .context("locating example build directory; pass --trueflow")?;
+
             fs::canonicalize(directory.join(format!("trueflow{}", std::env::consts::EXE_SUFFIX)))
                 .context("trueflow executable not built beside example; build --bin trueflow or pass --trueflow")?
         }
@@ -522,6 +560,7 @@ fn evaluate(args: &Args) -> Result<Value> {
         "not all planted concern anchors are available for selection"
     );
     let mut runs = Vec::new();
+
     for seconds in [300, 600] {
         let focused = match run_focus(args, &executable, repo, seconds, &inventory) {
             Ok(result) => result,
@@ -540,7 +579,9 @@ fn evaluate(args: &Args) -> Result<Value> {
             .transpose()?;
         runs.push(json!({"requested_duration_seconds": seconds, "focus": focused, "baseline_same_requested_budget": same_budget, "baseline_matched_focus_estimate": matched_estimate}));
     }
+
     let success = runs.iter().all(|run| run["focus"]["status"] == "success");
+
     Ok(json!({
         "version": 1,
         "status": if success { "success" } else { "failed" },
@@ -575,6 +616,7 @@ fn main() -> ExitCode {
         }
     };
     let success = report["status"] == "success";
+
     match serde_json::to_string_pretty(&report) {
         Ok(output) => println!("{output}"),
         Err(error) => {
@@ -582,6 +624,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     }
+
     if success {
         ExitCode::SUCCESS
     } else {

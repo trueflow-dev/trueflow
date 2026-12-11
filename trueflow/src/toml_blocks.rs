@@ -80,6 +80,7 @@ fn find_document_header_starts(source: &str) -> Vec<usize> {
         }
 
         let end = scan_key_value_block(source, position);
+
         if end <= position {
             position = next_line_start(source, position);
         } else {
@@ -104,12 +105,14 @@ fn scan_scope_entries(scope: &str, base_offset: usize) -> Vec<TomlSpan> {
             let comment_start = position;
             let mut comment_end = next_line_start(scope, position);
             position = comment_end;
+
             while position < scope.len()
                 && (line_is_comment_only(scope, position) || line_is_blank(scope, position))
             {
                 comment_end = next_line_start(scope, position);
                 position = comment_end;
             }
+
             spans.push(TomlSpan::new(
                 base_offset + comment_start,
                 base_offset + comment_end,
@@ -119,6 +122,7 @@ fn scan_scope_entries(scope: &str, base_offset: usize) -> Vec<TomlSpan> {
         }
 
         let end = scan_key_value_block(scope, position);
+
         if end <= position {
             position = next_line_start(scope, position);
             continue;
@@ -174,6 +178,7 @@ fn scan_comma_separated_items(
             if bytes[index] == b'\n' {
                 line_comment = false;
             }
+
             index += 1;
             continue;
         }
@@ -183,6 +188,7 @@ fn scan_comma_separated_items(
                 index = next;
                 continue;
             }
+
             string_mode = None;
             index += closing_quote_len(bytes, index, mode);
             continue;
@@ -239,6 +245,7 @@ fn scan_comma_separated_items(
         source.len(),
         classify,
     );
+
     spans
 }
 
@@ -278,6 +285,7 @@ fn classify_value_chunk(chunk: &str) -> BlockKind {
 fn find_inline_table_value_span(source: &str) -> Option<(usize, usize)> {
     let value_start = find_assignment_value_start(source)?;
     let start = skip_ascii_whitespace(source, value_start);
+
     (source.as_bytes().get(start) == Some(&b'{'))
         .then(|| find_matching_delimiter(source, start, b'{', b'}'))?
 }
@@ -285,6 +293,7 @@ fn find_inline_table_value_span(source: &str) -> Option<(usize, usize)> {
 fn find_array_value_span(source: &str) -> Option<(usize, usize)> {
     let value_start = find_assignment_value_start(source)?;
     let start = skip_ascii_whitespace(source, value_start);
+
     (source.as_bytes().get(start) == Some(&b'['))
         .then(|| find_matching_delimiter(source, start, b'[', b']'))?
 }
@@ -300,6 +309,7 @@ fn find_assignment_value_start(source: &str) -> Option<usize> {
             if bytes[index] == b'\n' {
                 line_comment = false;
             }
+
             index += 1;
             continue;
         }
@@ -309,6 +319,7 @@ fn find_assignment_value_start(source: &str) -> Option<usize> {
                 index = next;
                 continue;
             }
+
             string_mode = None;
             index += closing_quote_len(bytes, index, mode);
             continue;
@@ -349,6 +360,7 @@ fn find_matching_delimiter(
             if bytes[index] == b'\n' {
                 line_comment = false;
             }
+
             index += 1;
             continue;
         }
@@ -358,6 +370,7 @@ fn find_matching_delimiter(
                 index = next;
                 continue;
             }
+
             string_mode = None;
             index += closing_quote_len(bytes, index, mode);
             continue;
@@ -379,6 +392,7 @@ fn find_matching_delimiter(
             b']' => {
                 bracket_depth = bracket_depth.saturating_sub(1);
                 index += 1;
+
                 if open == b'[' && bracket_depth == 0 && brace_depth == 0 {
                     return Some((open_index, index));
                 }
@@ -390,6 +404,7 @@ fn find_matching_delimiter(
             b'}' => {
                 brace_depth = brace_depth.saturating_sub(1);
                 index += 1;
+
                 if open == b'{' && brace_depth == 0 && bracket_depth == 0 {
                     return Some((open_index, index));
                 }
@@ -416,10 +431,12 @@ fn scan_key_value_block(source: &str, start: usize) -> usize {
         if line_comment {
             if bytes[index] == b'\n' {
                 line_comment = false;
+
                 if seen_equals && bracket_depth == 0 && brace_depth == 0 {
                     return index + 1;
                 }
             }
+
             index += 1;
             continue;
         }
@@ -429,6 +446,7 @@ fn scan_key_value_block(source: &str, start: usize) -> usize {
                 index = next;
                 continue;
             }
+
             string_mode = None;
             index += closing_quote_len(bytes, index, mode);
             continue;
@@ -468,6 +486,7 @@ fn scan_key_value_block(source: &str, start: usize) -> usize {
             }
             b'\n' => {
                 index += 1;
+
                 if !seen_equals {
                     return index;
                 }
@@ -509,6 +528,7 @@ fn closing_quote_len(bytes: &[u8], index: usize, mode: StringMode) -> usize {
         StringMode::MultilineBasic => b'"',
         StringMode::MultilineLiteral => b'\'',
     };
+
     bytes[index..]
         .iter()
         .take(MAX_MULTILINE_CLOSING_RUN)
@@ -549,11 +569,13 @@ fn advance_string(bytes: &[u8], index: usize, mode: StringMode) -> Option<usize>
 fn trim_ascii_whitespace_range(source: &str, start: usize, end: usize) -> Option<(usize, usize)> {
     let bytes = source.as_bytes();
     let mut trimmed_start = start;
+
     while trimmed_start < end && bytes[trimmed_start].is_ascii_whitespace() {
         trimmed_start += 1;
     }
 
     let mut trimmed_end = end;
+
     while trimmed_end > trimmed_start && bytes[trimmed_end - 1].is_ascii_whitespace() {
         trimmed_end -= 1;
     }
@@ -564,9 +586,11 @@ fn trim_ascii_whitespace_range(source: &str, start: usize, end: usize) -> Option
 fn skip_ascii_whitespace(source: &str, start: usize) -> usize {
     let bytes = source.as_bytes();
     let mut index = start;
+
     while index < bytes.len() && bytes[index].is_ascii_whitespace() {
         index += 1;
     }
+
     index
 }
 
@@ -582,6 +606,7 @@ fn line_starts_with_header_at(source: &str, line_start: usize) -> bool {
 fn comment_start_outside_strings(line: &str) -> usize {
     let mut quote = None;
     let mut escaped = false;
+
     for (index, byte) in line.bytes().enumerate() {
         match (quote, byte) {
             (Some(b'"'), b'\\') if !escaped => {
@@ -594,8 +619,10 @@ fn comment_start_outside_strings(line: &str) -> usize {
             (None, b'#') => return index,
             (None, _) => {}
         }
+
         escaped = false;
     }
+
     line.len()
 }
 

@@ -40,9 +40,11 @@ pub(crate) fn calculate_from_node(node: Node<'_>, lang: Language, source: &str) 
     if !supports_complexity(lang) {
         return None;
     }
+
     if !has_complexity_rules(lang) {
         return Some(0);
     }
+
     Some(calculate_node(node, 0, lang, source))
 }
 
@@ -81,7 +83,8 @@ fn supports_complexity(lang: Language) -> bool {
 fn calculate_node(node: Node<'_>, nesting: u32, lang: Language, source: &str) -> u32 {
     let mut score = 0u32;
     // Deeply nested generated or DSL-like code can exceed the process stack if
-    // tree-sitter nodes are traversed recursively. Keep traversal state on the heap.
+    // tree-sitter nodes are traversed recursively. Keep traversal state on the
+    // heap.
     let mut stack = vec![(node, nesting)];
 
     while let Some((node, nesting)) = stack.pop() {
@@ -89,7 +92,8 @@ fn calculate_node(node: Node<'_>, nesting: u32, lang: Language, source: &str) ->
         let is_control_flow = is_control_flow_node(node, kind, lang, source);
         let is_logical_op = is_logical_op_node(kind, lang);
 
-        // Check specific logical operators for Python/others if nodes are named "boolean_operator".
+        // Check specific logical operators for Python/others if nodes are named
+        // "boolean_operator".
         if (matches!(lang, Language::Python) && kind == "boolean_operator") || is_logical_op {
             score = score.saturating_add(1);
         }
@@ -285,6 +289,7 @@ fn is_logical_op_node(kind: &str, lang: Language) -> bool {
 
 fn elisp_list_head_symbol<'a>(node: Node<'a>, source: &'a str) -> Option<&'a str> {
     let head = node.named_child(0)?;
+
     (head.kind() == "symbol")
         .then(|| head.utf8_text(source.as_bytes()).ok())
         .flatten()

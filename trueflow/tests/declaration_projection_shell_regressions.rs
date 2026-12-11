@@ -71,6 +71,7 @@ printf '%s\n' "$RELEASE_CHANNEL"
             .iter()
             .all(|declaration| !declaration.projection_text.contains("printf"))
     );
+
     Ok(())
 }
 
@@ -78,6 +79,7 @@ printf '%s\n' "$RELEASE_CHANNEL"
 fn doc_comment_directly_after_code_does_not_absorb_the_previous_newline() -> Result<()> {
     let project = |source: &str| -> Result<Vec<_>> {
         let facts = project_source(Path::new("scripts/deploy.sh"), Language::Shell, source)?;
+
         Ok(facts
             .declarations()
             .iter()
@@ -106,5 +108,6 @@ fn doc_comment_directly_after_code_does_not_absorb_the_previous_newline() -> Res
         adjacent, spaced,
         "a blank line above a doc comment must not change the projection"
     );
+
     Ok(())
 }

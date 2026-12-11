@@ -131,9 +131,11 @@ pub fn start_session(
     let Some(profile) = profile else {
         return SessionState::Unconfigured;
     };
+
     if trust != WorkspaceTrust::TrustedForInvocation {
         return SessionState::Untrusted;
     }
+
     match launcher.spawn(profile, language, workspace_root) {
         Ok(()) => SessionState::Active { profile },
         Err(error) => SessionState::Failed {
@@ -173,9 +175,11 @@ pub fn lsp_position_for_byte_offset(
     if byte_offset > source.len() {
         bail!("byte offset {byte_offset} is past the end of the document");
     }
+
     if !source.is_char_boundary(byte_offset) {
         bail!("byte offset {byte_offset} splits a UTF-8 code point");
     }
+
     if byte_offset < source.len()
         && source.as_bytes()[byte_offset] == b'\n'
         && byte_offset > 0
@@ -208,10 +212,12 @@ pub fn byte_offset_for_lsp_position(
 ) -> Result<usize> {
     let target_line = usize::try_from(position.line).map_err(|_error| anyhow!("invalid line"))?;
     let mut line_start = 0usize;
+
     for _ in 0..target_line {
         let Some(relative_newline) = source[line_start..].find('\n') else {
             bail!("line {} does not exist", position.line);
         };
+
         line_start = line_start
             .checked_add(relative_newline + 1)
             .ok_or_else(|| anyhow!("line offset overflow"))?;
@@ -238,23 +244,30 @@ pub fn byte_offset_for_lsp_position(
                     position.line
                 );
             }
+
             if !line.is_char_boundary(target) {
                 bail!("UTF-8 position splits a code point");
             }
+
             Ok(line_start + target)
         }
         PositionEncoding::Utf16 => {
             let mut units = 0usize;
+
             for (byte, character) in line.char_indices() {
                 if units == target {
                     return Ok(line_start + byte);
                 }
+
                 let width = character.len_utf16();
+
                 if target < units + width {
                     bail!("UTF-16 position splits a surrogate pair");
                 }
+
                 units += width;
             }
+
             if units == target {
                 Ok(line_end)
             } else {
@@ -461,6 +474,7 @@ pub fn plan_uses_types(
         .declaration(source)
         .ok_or_else(|| anyhow!("relationship source declaration is not projected"))?;
     let mut sites = Vec::with_capacity(declaration.type_use_sites.len());
+
     for site in &declaration.type_use_sites {
         let origin = location_for_byte_range(
             &document.uri,
@@ -480,6 +494,7 @@ pub fn plan_uses_types(
             origin,
         });
     }
+
     Ok(RelationshipPlan {
         scope: index.scope,
         encoding,
@@ -499,6 +514,7 @@ pub fn plan_used_by(
         .declaration(source)
         .ok_or_else(|| anyhow!("relationship source declaration is not projected"))?;
     let declaration = declaration_name_location(document, declaration, encoding)?;
+
     Ok(RelationshipPlan {
         scope: index.scope,
         encoding,
@@ -519,10 +535,12 @@ pub fn execute_relationship_plan(
             let definition_supported = backend.supports(RelationshipCapability::Definition);
             let type_definition_supported =
                 backend.supports(RelationshipCapability::TypeDefinition);
+
             if !declaration_supported && !definition_supported && !type_definition_supported {
                 RelationshipExecutionKind::Unsupported(RelationshipCapability::Declaration)
             } else {
                 let mut executed = Vec::with_capacity(sites.len());
+
                 for site in sites {
                     let mut method = if declaration_supported {
                         RelationshipMethod::Declaration
@@ -535,6 +553,7 @@ pub fn execute_relationship_plan(
                         method,
                         params: site.params.clone(),
                     })?;
+
                     if locations.is_empty()
                         && method == RelationshipMethod::Declaration
                         && definition_supported
@@ -545,8 +564,10 @@ pub fn execute_relationship_plan(
                             params: site.params.clone(),
                         })?;
                     }
+
                     executed.push(ExecutedTypeUse { method, locations });
                 }
+
                 RelationshipExecutionKind::UsesTypes(executed)
             }
         }
@@ -568,10 +589,12 @@ pub fn execute_relationship_plan(
                         work_done_progress_params: WorkDoneProgressParams::default(),
                         partial_result_params: PartialResultParams::default(),
                     }))?;
+
                 RelationshipExecutionKind::UsedBy(locations)
             }
         }
     };
+
     Ok(RelationshipExecution { kind })
 }
 
@@ -581,9 +604,11 @@ pub fn reconcile_relationship_execution(
     index: &RelationshipProjectionIndex,
 ) -> Result<RelationshipOutcome> {
     let RelationshipExecution { kind } = execution;
+
     if let RelationshipExecutionKind::Unsupported(capability) = kind {
         return Ok(RelationshipOutcome::Unsupported { capability });
     }
+
     match (&plan.kind, kind) {
         (
             RelationshipPlanKind::UsesTypes { source, sites },
@@ -610,11 +635,14 @@ fn reconcile_uses_types(
     if sites.len() != executed.len() {
         bail!("relationship execution returned the wrong number of type-use results");
     }
+
     let mut edges: Vec<RelationshipEdge> = Vec::with_capacity(sites.len());
+
     for (site, executed) in sites.iter().zip(executed) {
         let method = executed.method;
         let locations = executed.locations;
         let unresolved = locations.is_empty().then_some(None);
+
         for location in locations.into_iter().map(Some).chain(unresolved) {
             let target = match location.as_ref() {
                 Some(location) => reconcile_type_target(index, location, plan.encoding)?
@@ -648,6 +676,7 @@ fn reconcile_uses_types(
                     scope: plan.scope,
                 },
             };
+
             if let Some(edge) = edges.iter_mut().find(|edge| edge.target == target) {
                 if !edge.locations.contains(&relationship_location) {
                     edge.locations.push(relationship_location);
@@ -662,6 +691,7 @@ fn reconcile_uses_types(
             }
         }
     }
+
     Ok(RelationshipOutcome::Complete { edges })
 }
 
@@ -673,10 +703,12 @@ fn reconcile_used_by(
     index: &RelationshipProjectionIndex,
 ) -> Result<RelationshipOutcome> {
     let mut edges: Vec<RelationshipEdge> = Vec::new();
+
     for location in locations {
         let Some((owner, role)) = matching_type_use(index, &location, plan.encoding)? else {
             continue;
         };
+
         let relationship_location = RelationshipLocation {
             origin: declaration.clone(),
             target: Some(location),
@@ -686,6 +718,7 @@ fn reconcile_used_by(
                 scope: plan.scope,
             },
         };
+
         if let Some(edge) = edges
             .iter_mut()
             .find(|edge| matches!(&edge.target, RelationshipTarget::InReview(id) if id == &owner))
@@ -700,6 +733,7 @@ fn reconcile_used_by(
             });
         }
     }
+
     Ok(RelationshipOutcome::Complete { edges })
 }
 
@@ -712,6 +746,7 @@ fn reconcile_type_target(
         if document.uri != location.uri {
             continue;
         }
+
         for declaration in document.facts.declarations() {
             if is_type_declaration(declaration.kind)
                 && declaration_name_location(document, declaration, encoding)? == *location
@@ -720,6 +755,7 @@ fn reconcile_type_target(
             }
         }
     }
+
     Ok(None)
 }
 
@@ -732,6 +768,7 @@ fn matching_type_use(
         if document.uri != location.uri {
             continue;
         }
+
         for declaration in document.facts.declarations() {
             for site in &declaration.type_use_sites {
                 if location_for_byte_range(
@@ -746,6 +783,7 @@ fn matching_type_use(
             }
         }
     }
+
     Ok(None)
 }
 
@@ -755,6 +793,7 @@ fn declaration_name_location(
     encoding: PositionEncoding,
 ) -> Result<Location> {
     let start = declaration_name_start(&document.source, declaration)?;
+
     location_for_byte_range(
         &document.uri,
         &document.source,
@@ -763,8 +802,9 @@ fn declaration_name_location(
     )
 }
 
-/// Byte offset of the declaration's identifier within `source`, searched only in projected
-/// surface components (never documentation or attributes) at identifier word boundaries.
+/// Byte offset of the declaration's identifier within `source`, searched only
+/// in projected surface components (never documentation or attributes) at
+/// identifier word boundaries.
 pub fn declaration_name_start(source: &str, declaration: &DeclarationNode) -> Result<usize> {
     for component in &declaration.components {
         if matches!(
@@ -775,9 +815,11 @@ pub fn declaration_name_start(source: &str, declaration: &DeclarationNode) -> Re
         ) {
             continue;
         }
+
         for (relative, _) in component.text.match_indices(&declaration.name) {
             let start = component.source_range.start + relative;
             let end = start + declaration.name.len();
+
             if is_identifier_boundary(source, start, end)
                 && !declaration
                     .type_use_sites
@@ -788,6 +830,7 @@ pub fn declaration_name_start(source: &str, declaration: &DeclarationNode) -> Re
             }
         }
     }
+
     Err(anyhow!(
         "declaration identifier is absent from its projected source components"
     ))
@@ -814,6 +857,7 @@ fn location_for_byte_range(
     if range.start > range.end {
         bail!("relationship source range is reversed");
     }
+
     Ok(Location {
         uri: uri.clone(),
         range: Range::new(

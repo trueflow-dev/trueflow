@@ -156,9 +156,9 @@ impl SpeedReadController {
         let show_prose_optimization_hint =
             self.config.show_prose_optimization_hint && is_code_heavy_text(&block.content);
 
-        // Enter speed read paused. Playback and tick scheduling only start after
-        // the user explicitly presses Space, which keeps activation predictable
-        // and avoids autoplay for empty phrase lists.
+        // Enter speed read paused. Playback and tick scheduling only start
+        // after the user explicitly presses Space, which keeps activation
+        // predictable and avoids autoplay for empty phrase lists.
         let mut active = SpeedReadUiState {
             node_id: current_node_id,
             model,
@@ -190,6 +190,7 @@ impl SpeedReadController {
         if !self.is_active_for(current_node_id) {
             return false;
         }
+
         if key_event
             .modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER)
@@ -198,17 +199,20 @@ impl SpeedReadController {
         }
 
         let is_press = key_event.kind == KeyEventKind::Press;
+
         match key_event.code {
             KeyCode::Esc => {
                 if is_press {
                     self.active = None;
                 }
+
                 true
             }
             KeyCode::Char(' ') => {
                 if is_press {
                     self.toggle_playback();
                 }
+
                 true
             }
             KeyCode::Char('j' | 'h') | KeyCode::Left => {
@@ -247,6 +251,7 @@ impl SpeedReadController {
                 if is_press {
                     self.reset_to_persisted_defaults();
                 }
+
                 true
             }
             _ => false,
@@ -279,11 +284,14 @@ impl SpeedReadController {
         let mut did_update = false;
         let punctuation_dwell = self.config.punctuation_dwell;
         let punctuation_dwell_multiplier = self.config.punctuation_dwell_multiplier;
+
         if let Some(mode) = self.active.as_mut() {
             let loop_playback = self.config.loop_playback;
+
             if mode.model.playback != PlaybackState::Playing {
                 return false;
             }
+
             if mode.model.phrases.is_empty() {
                 should_exit = true;
             } else if let Some(next_tick_at) = mode.next_tick_at {
@@ -323,6 +331,7 @@ impl SpeedReadController {
         let Some(pending) = self.pending_persist else {
             return Ok(false);
         };
+
         if now < pending.flush_at {
             return Ok(false);
         }
@@ -350,6 +359,7 @@ impl SpeedReadController {
     fn step_prev(&mut self) {
         let punctuation_dwell = self.config.punctuation_dwell;
         let punctuation_dwell_multiplier = self.config.punctuation_dwell_multiplier;
+
         if let Some(mode) = self.active.as_mut() {
             step_prev(&mut mode.model);
             update_next_tick(mode, punctuation_dwell, punctuation_dwell_multiplier);
@@ -360,8 +370,10 @@ impl SpeedReadController {
         let mut should_exit = false;
         let punctuation_dwell = self.config.punctuation_dwell;
         let punctuation_dwell_multiplier = self.config.punctuation_dwell_multiplier;
+
         if let Some(mode) = self.active.as_mut() {
             let loop_playback = self.config.loop_playback;
+
             if mode.model.phrases.is_empty()
                 || (mode.model.cursor + 1 >= mode.model.phrases.len() && !loop_playback)
             {
@@ -372,6 +384,7 @@ impl SpeedReadController {
                 update_next_tick(mode, punctuation_dwell, punctuation_dwell_multiplier);
             }
         }
+
         if should_exit {
             self.active = None;
         }
@@ -380,6 +393,7 @@ impl SpeedReadController {
     fn step_prev_sentence(&mut self) {
         let punctuation_dwell = self.config.punctuation_dwell;
         let punctuation_dwell_multiplier = self.config.punctuation_dwell_multiplier;
+
         if let Some(mode) = self.active.as_mut() {
             step_prev_sentence(&mut mode.model);
             update_next_tick(mode, punctuation_dwell, punctuation_dwell_multiplier);
@@ -390,8 +404,10 @@ impl SpeedReadController {
         let mut should_exit = false;
         let punctuation_dwell = self.config.punctuation_dwell;
         let punctuation_dwell_multiplier = self.config.punctuation_dwell_multiplier;
+
         if let Some(mode) = self.active.as_mut() {
             let loop_playback = self.config.loop_playback;
+
             if !step_next_sentence(&mut mode.model, loop_playback) {
                 mode.model.playback = PlaybackState::Paused;
                 should_exit = true;
@@ -399,6 +415,7 @@ impl SpeedReadController {
                 update_next_tick(mode, punctuation_dwell, punctuation_dwell_multiplier);
             }
         }
+
         if should_exit {
             self.active = None;
         }
@@ -407,6 +424,7 @@ impl SpeedReadController {
     fn toggle_playback(&mut self) {
         let punctuation_dwell = self.config.punctuation_dwell;
         let punctuation_dwell_multiplier = self.config.punctuation_dwell_multiplier;
+
         if let Some(mode) = self.active.as_mut() {
             mode.model.playback = match mode.model.playback {
                 PlaybackState::Paused => PlaybackState::Playing,
@@ -419,6 +437,7 @@ impl SpeedReadController {
     fn adjust_wpm_up(&mut self) {
         let punctuation_dwell = self.config.punctuation_dwell;
         let punctuation_dwell_multiplier = self.config.punctuation_dwell_multiplier;
+
         if let Some(mode) = self.active.as_mut() {
             let previous = mode.model.settings.wpm;
             let updated = next_wpm_step_up(mode.model.settings.wpm, self.config.max_wpm);
@@ -428,9 +447,11 @@ impl SpeedReadController {
                 self.config.min_wpm,
                 self.config.max_wpm,
             );
+
             if mode.model.settings.wpm == previous {
                 return;
             }
+
             update_next_tick(mode, punctuation_dwell, punctuation_dwell_multiplier);
             self.schedule_defaults_persist();
         }
@@ -439,6 +460,7 @@ impl SpeedReadController {
     fn adjust_wpm_down(&mut self) {
         let punctuation_dwell = self.config.punctuation_dwell;
         let punctuation_dwell_multiplier = self.config.punctuation_dwell_multiplier;
+
         if let Some(mode) = self.active.as_mut() {
             let previous = mode.model.settings.wpm;
             let updated = next_wpm_step_down(mode.model.settings.wpm, self.config.min_wpm);
@@ -448,9 +470,11 @@ impl SpeedReadController {
                 self.config.min_wpm,
                 self.config.max_wpm,
             );
+
             if mode.model.settings.wpm == previous {
                 return;
             }
+
             update_next_tick(mode, punctuation_dwell, punctuation_dwell_multiplier);
             self.schedule_defaults_persist();
         }
@@ -459,6 +483,7 @@ impl SpeedReadController {
     fn adjust_chunk_up(&mut self) {
         let punctuation_dwell = self.config.punctuation_dwell;
         let punctuation_dwell_multiplier = self.config.punctuation_dwell_multiplier;
+
         if let Some(mode) = self.active.as_mut() {
             let previous = mode.model.settings.chunk_words;
             let updated = mode
@@ -467,9 +492,11 @@ impl SpeedReadController {
                 .chunk_words
                 .saturating_add(1)
                 .min(self.config.max_chunk_words);
+
             if updated == previous {
                 return;
             }
+
             rechunk_preserving_progress(&mut mode.model, updated);
             update_next_tick(mode, punctuation_dwell, punctuation_dwell_multiplier);
             self.schedule_defaults_persist();
@@ -479,6 +506,7 @@ impl SpeedReadController {
     fn adjust_chunk_down(&mut self) {
         let punctuation_dwell = self.config.punctuation_dwell;
         let punctuation_dwell_multiplier = self.config.punctuation_dwell_multiplier;
+
         if let Some(mode) = self.active.as_mut() {
             let previous = mode.model.settings.chunk_words;
             let updated = mode
@@ -487,9 +515,11 @@ impl SpeedReadController {
                 .chunk_words
                 .saturating_sub(1)
                 .max(self.config.min_chunk_words);
+
             if updated == previous {
                 return;
             }
+
             rechunk_preserving_progress(&mut mode.model, updated);
             update_next_tick(mode, punctuation_dwell, punctuation_dwell_multiplier);
             self.schedule_defaults_persist();
@@ -499,6 +529,7 @@ impl SpeedReadController {
     fn reset_to_persisted_defaults(&mut self) {
         let punctuation_dwell = self.config.punctuation_dwell;
         let punctuation_dwell_multiplier = self.config.punctuation_dwell_multiplier;
+
         if let Some(mode) = self.active.as_mut() {
             let default_wpm = self
                 .persisted_defaults
@@ -572,11 +603,13 @@ fn tick_interval(
         dwell_mode,
         punctuation_dwell_multiplier,
     );
+
     Duration::from_millis(interval_ms)
 }
 
 fn is_code_heavy_text(text: &str) -> bool {
     let total = text.chars().filter(|ch| !ch.is_whitespace()).count();
+
     if total == 0 {
         return false;
     }

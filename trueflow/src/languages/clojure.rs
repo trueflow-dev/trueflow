@@ -95,6 +95,7 @@ fn collect_nested_blocks(node: Node<'_>, content: &str, _lang: Language) -> Vec<
 fn collect_test_ranges(tree: &Tree, source: &str) -> Result<Vec<ByteSpan>> {
     let mut ranges = Vec::new();
     let mut stack = vec![tree.root_node()];
+
     while let Some(node) = stack.pop() {
         if node.kind() == "list_lit"
             && normalized_form_head(node, source).as_deref() == Some("deftest")
@@ -106,12 +107,14 @@ fn collect_test_ranges(tree: &Tree, source: &str) -> Result<Vec<ByteSpan>> {
         let children = node.named_children(&mut cursor).collect::<Vec<_>>();
         stack.extend(children.into_iter().rev());
     }
+
     Ok(ranges)
 }
 
 fn split_function_like_block(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
     let tree = parse(&block.content).context("Failed to parse Clojure function-like block")?;
     let root = tree.root_node();
+
     let Some(form) = primary_form(root) else {
         return sub_splitter::split_code_review_units(block);
     };
@@ -119,6 +122,7 @@ fn split_function_like_block(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
     let Some(signature_end) = function_body_start(form, &block.content) else {
         return sub_splitter::split_code_review_units(block);
     };
+
     if signature_end == 0 || signature_end >= block.content.len() {
         return sub_splitter::split_code_review_units(block);
     }
@@ -136,6 +140,7 @@ fn split_function_like_block(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
 fn split_container_like_block(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
     let tree = parse(&block.content).context("Failed to parse Clojure container block")?;
     let root = tree.root_node();
+
     let Some(form) = primary_form(root) else {
         return sub_splitter::split_code_review_units(block);
     };
@@ -148,6 +153,7 @@ fn split_container_like_block(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
         }
         _ => Vec::new(),
     };
+
     if spans.is_empty() {
         return sub_splitter::split_code_review_units(block);
     }
@@ -166,6 +172,7 @@ fn split_container_like_block(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
         if current < span.start_byte {
             push_non_child_chunk(block, current, span.start_byte, &mut blocks)?;
         }
+
         blocks.push(create_sub_block(
             block,
             span.start_byte,
@@ -189,6 +196,7 @@ fn parse(source: &str) -> Result<Tree> {
 
 fn primary_form(root: Node<'_>) -> Option<Node<'_>> {
     let mut cursor = root.walk();
+
     root.named_children(&mut cursor)
         .find(|child| child.kind() == "list_lit")
 }
@@ -200,12 +208,15 @@ fn function_body_start(form: Node<'_>, source: &str) -> Option<usize> {
     match head.as_str() {
         "defn" | "defn-" | "defmacro" | "defmacro-" => {
             let mut index = skip_optional_doc_and_attr_map(&values, 2);
+
             match values.get(index).map(|node| node.kind()) {
                 Some("vec_lit") => {
                     index += 1;
+
                     if matches!(values.get(index).map(|node| node.kind()), Some("map_lit")) {
                         index += 1;
                     }
+
                     values.get(index).map(|node| node.start_byte())
                 }
                 Some("list_lit") => values.get(index).map(|node| node.start_byte()),
@@ -217,11 +228,14 @@ fn function_body_start(form: Node<'_>, source: &str) -> Option<usize> {
             .map(|node| node.start_byte()),
         "defmethod" => {
             let mut index = skip_optional_doc_and_attr_map(&values, 3);
+
             if matches!(values.get(index).map(|node| node.kind()), Some("vec_lit")) {
                 index += 1;
+
                 if matches!(values.get(index).map(|node| node.kind()), Some("map_lit")) {
                     index += 1;
                 }
+
                 values.get(index).map(|node| node.start_byte())
             } else {
                 None
@@ -238,9 +252,11 @@ fn generic_callable_body_start(values: &[Node<'_>]) -> Option<usize> {
     match values.get(1).map(|node| node.kind()) {
         Some("vec_lit") => {
             let mut index = 2;
+
             if matches!(values.get(index).map(|node| node.kind()), Some("map_lit")) {
                 index += 1;
             }
+
             values.get(index).map(|node| node.start_byte())
         }
         Some("list_lit") => values.get(1).map(|node| node.start_byte()),
@@ -274,6 +290,7 @@ fn collect_ns_clause_spans(form: Node<'_>, source: &str) -> Vec<SemanticSpan> {
 fn ns_clause_kind(form: Node<'_>, source: &str) -> Option<BlockKind> {
     let head = first_form_value(form)?;
     let keyword = keyword_text(head, source)?;
+
     match keyword.as_str() {
         ":require" | ":require-macros" | ":use" | ":import" | ":refer-clojure" => {
             Some(BlockKind::Import)
@@ -327,6 +344,7 @@ fn callable_list_has_parameter_vector(node: Node<'_>) -> bool {
     }
 
     let values = value_children(node);
+
     matches!(values.first().map(|value| value.kind()), Some("sym_lit"))
         && matches!(values.get(1).map(|value| value.kind()), Some("vec_lit"))
 }
@@ -362,6 +380,7 @@ fn split_review_tail(parent: &ParentBlock<'_>, start_offset: usize) -> Result<Ve
                     BlockKind::CodeParagraph,
                 )?);
             }
+
             return Ok(());
         }
 
@@ -375,9 +394,11 @@ fn split_review_tail(parent: &ParentBlock<'_>, start_offset: usize) -> Result<Ve
     };
 
     let mut start = 0;
+
     for mat in re.find_iter(rest) {
         if start < mat.start() {
             let chunk = &rest[start..mat.start()];
+
             if !chunk.is_empty() {
                 push_chunk(chunk, start, mat.start(), false)?;
             }
@@ -390,6 +411,7 @@ fn split_review_tail(parent: &ParentBlock<'_>, start_offset: usize) -> Result<Ve
 
     if start < rest.len() {
         let chunk = &rest[start..];
+
         if !chunk.is_empty() {
             push_chunk(chunk, start, rest.len(), false)?;
         }
@@ -404,10 +426,12 @@ fn leading_semicolon_comment_prefix_len(chunk: &str) -> Option<usize> {
 
     for line in chunk.split_inclusive('\n') {
         let trimmed = line.trim_start();
+
         if trimmed.trim().is_empty() {
             offset += line.len();
             continue;
         }
+
         if trimmed.starts_with(';') {
             saw_comment = true;
             offset += line.len();
@@ -422,6 +446,7 @@ fn leading_semicolon_comment_prefix_len(chunk: &str) -> Option<usize> {
 
 fn chunk_is_clojure_comment_only(chunk: &str) -> bool {
     let trimmed = chunk.trim();
+
     if trimmed.is_empty() {
         return false;
     }
@@ -481,6 +506,7 @@ fn first_form_value(node: Node<'_>) -> Option<Node<'_>> {
 fn normalized_form_head(node: Node<'_>, source: &str) -> Option<String> {
     let head = first_form_value(node)?;
     let symbol = symbol_text(head, source)?;
+
     Some(
         symbol
             .rsplit('/')
@@ -519,12 +545,15 @@ fn keyword_text(node: Node<'_>, source: &str) -> Option<String> {
 
 fn skip_optional_doc_and_attr_map(values: &[Node<'_>], start: usize) -> usize {
     let mut index = start;
+
     if matches!(values.get(index).map(|node| node.kind()), Some("str_lit")) {
         index += 1;
     }
+
     if matches!(values.get(index).map(|node| node.kind()), Some("map_lit")) {
         index += 1;
     }
+
     index
 }
 
@@ -604,6 +633,7 @@ mod tests {
                 .unwrap();
 
         let blocks = split_container_like_block(&ParentBlock::new(&block)).unwrap();
+
         let Some(import) = blocks.iter().find(|block| block.kind == BlockKind::Import) else {
             panic!("expected import block");
         };

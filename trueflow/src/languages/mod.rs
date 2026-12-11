@@ -159,14 +159,17 @@ pub(crate) fn data_interstitial_kind(
 ) -> BlockKind {
     let mut tracker = crate::code_comments::BlockCommentTracker::new();
     let mut saw_comment = false;
+
     for line in chunk.lines().map(str::trim) {
         if line.is_empty() || is_structural_line(line) {
             continue;
         }
+
         if tracker.chunk_is_comment_only(line, syntax) {
             saw_comment = true;
             continue;
         }
+
         return BlockKind::Preamble;
     }
 

@@ -83,8 +83,10 @@ fn collect_nested_blocks_into(node: Node<'_>, content: &str, blocks: &mut Vec<Ne
 
 fn collect_block_children(block_node: Node<'_>, content: &str, blocks: &mut Vec<NestedBlock>) {
     let mut cursor = block_node.walk();
+
     for child in block_node.named_children(&mut cursor) {
         let kind = map_kind(child, content);
+
         if matches!(
             kind,
             BlockKind::Section | BlockKind::Element | BlockKind::Comment
@@ -112,6 +114,7 @@ fn collect_block_children(block_node: Node<'_>, content: &str, blocks: &mut Vec<
 
 fn collect_keyframe_children(list_node: Node<'_>, blocks: &mut Vec<NestedBlock>) {
     let mut cursor = list_node.walk();
+
     for child in list_node.named_children(&mut cursor) {
         if child.kind() != "keyframe_block" {
             continue;
@@ -138,6 +141,7 @@ fn sub_split_registration(kind: BlockKind) -> SubSplitRegistration {
 fn split_section_review_units(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
     let tree = parse_css(&block.content).context("Failed to parse CSS review block")?;
     let root = tree.root_node();
+
     let Some(review_root) = find_primary_review_root(root) else {
         return crate::sub_splitter::split_code_review_units(block);
     };
@@ -202,6 +206,7 @@ fn collect_container_spans(container: Node<'_>, content: &str) -> Vec<SemanticSp
     let mut pending_group: Option<SemanticSpan> = None;
 
     let mut cursor = container.walk();
+
     for child in container.named_children(&mut cursor) {
         match child.kind() {
             "comment" => {
@@ -216,6 +221,7 @@ fn collect_container_spans(container: Node<'_>, content: &str) -> Vec<SemanticSp
                 let should_split_group = pending_group.as_ref().is_some_and(|group| {
                     gap_has_blank_line(&content[group.end_byte..child.start_byte()])
                 });
+
                 if should_split_group {
                     flush_pending_group(&mut spans, &mut pending_group);
                 }
@@ -314,6 +320,7 @@ fn push_fragment_block(
 
 fn classify_fragment(fragment: &str) -> BlockKind {
     let trimmed = fragment.trim();
+
     if trimmed.is_empty()
         || trimmed
             .chars()
@@ -352,6 +359,7 @@ fn parse_css(content: &str) -> Result<tree_sitter::Tree> {
 
 fn find_primary_review_root(root: Node<'_>) -> Option<Node<'_>> {
     let mut cursor = root.walk();
+
     root.named_children(&mut cursor).find(|child| {
         matches!(
             child.kind(),
@@ -367,6 +375,7 @@ fn find_primary_review_root(root: Node<'_>) -> Option<Node<'_>> {
 
 fn first_named_child_of_kind<'a>(node: Node<'a>, kind: &str) -> Option<Node<'a>> {
     let mut cursor = node.walk();
+
     node.named_children(&mut cursor)
         .find(|child| child.kind() == kind)
 }

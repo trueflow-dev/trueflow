@@ -51,11 +51,13 @@ pub(super) fn project(
         diagnostics: Vec::new(),
     };
     projector.collect_module(tree.root_node())?;
+
     if tree.root_node().has_error() {
         projector.diagnostics.push(ProjectionDiagnostic::new(
             "Python source contains syntax errors; malformed projected surfaces were omitted",
         ));
     }
+
     Ok((projector.declarations, projector.diagnostics))
 }
 
@@ -66,6 +68,7 @@ impl Projector<'_> {
 
     fn collect_module_scope(&mut self, scope: Node<'_>) -> Result<()> {
         let mut cursor = scope.walk();
+
         for child in scope.named_children(&mut cursor) {
             if let Some((definition, decorators, outer)) = unpack_definition(child) {
                 match definition.kind() {
@@ -93,6 +96,7 @@ impl Projector<'_> {
                 self.collect_module_scope(child)?;
             }
         }
+
         Ok(())
     }
 
@@ -108,9 +112,11 @@ impl Projector<'_> {
             self.omitted("callable", function.start_byte(), "it has no declared name");
             return Ok(None);
         };
+
         let name = self
             .node_text(name_node, "Python callable name")?
             .to_owned();
+
         let Some(header) = definition_header_range(function) else {
             self.omitted_named("callable", &name, "its terminating colon is missing");
             return Ok(None);
@@ -127,12 +133,14 @@ impl Projector<'_> {
             range: header,
             role: SourceComponentRole::Signature,
         });
+
         if let Some(docstring) = first_docstring(function, self.source) {
             semantic.push(SemanticRange {
                 range: docstring.byte_range(),
                 role: SourceComponentRole::Documentation,
             });
         }
+
         semantic.sort_by_key(|component| component.range.start);
 
         if semantic
@@ -146,6 +154,7 @@ impl Projector<'_> {
             );
             return Ok(None);
         }
+
         let components = build_sparse_components(self.source, &semantic)?;
         let kind = callable_kind(&name, parent_id.is_some(), decorators, self.source);
         let type_use_sites = callable_type_uses(function, self.source)?;
@@ -166,6 +175,7 @@ impl Projector<'_> {
             &key_discriminator,
             type_use_sites,
         );
+
         Ok(Some(id))
     }
 
@@ -181,7 +191,9 @@ impl Projector<'_> {
             self.omitted("class", class.start_byte(), "it has no declared name");
             return Ok(None);
         };
+
         let name = self.node_text(name_node, "Python class name")?.to_owned();
+
         let Some(header) = definition_header_range(class) else {
             self.omitted_named("class", &name, "its terminating colon is missing");
             return Ok(None);
@@ -198,12 +210,14 @@ impl Projector<'_> {
             range: header.clone(),
             role: SourceComponentRole::AggregateShape,
         });
+
         if let Some(docstring) = first_docstring(class, self.source) {
             semantic.push(SemanticRange {
                 range: docstring.byte_range(),
                 role: SourceComponentRole::Documentation,
             });
         }
+
         self.collect_class_shape(class, &name, &mut semantic);
         semantic.sort_by_key(|component| component.range.start);
 
@@ -211,6 +225,7 @@ impl Projector<'_> {
             self.omitted_named("class", &name, "its header contains a syntax error");
             return Ok(None);
         }
+
         semantic.retain(|component| {
             component.range == header || !has_syntax_error_in_range(class, &component.range)
         });
@@ -256,6 +271,7 @@ impl Projector<'_> {
     ) -> Result<Vec<DeclarationId>> {
         let mut children = Vec::new();
         let mut cursor = scope.walk();
+
         for child in scope.named_children(&mut cursor) {
             if let Some((definition, decorators, outer)) = unpack_definition(child) {
                 let child_id = match definition.kind() {
@@ -280,6 +296,7 @@ impl Projector<'_> {
                     )?,
                     _ => None,
                 };
+
                 if let Some(child_id) = child_id {
                     children.push(child_id);
                 }
@@ -304,6 +321,7 @@ impl Projector<'_> {
                 children.extend(self.collect_class_members(child, class_id, class_name)?);
             }
         }
+
         Ok(children)
     }
 
@@ -316,7 +334,9 @@ impl Projector<'_> {
         let Some(body) = class.child_by_field_name("body") else {
             return;
         };
+
         let mut cursor = body.walk();
+
         for statement in body.named_children(&mut cursor) {
             self.collect_class_shape_statement(statement, class_name, semantic);
         }
@@ -332,12 +352,15 @@ impl Projector<'_> {
             if is_docstring_statement(statement, self.source) {
                 return;
             }
+
             let Some(assignment) = statement_assignment(statement) else {
                 return;
             };
+
             if explicit_assignment_kind(assignment, true, self.source).is_some() {
                 return;
             }
+
             match class_attribute_range(assignment) {
                 Some(range) => semantic.push(SemanticRange {
                     range,
@@ -348,6 +371,7 @@ impl Projector<'_> {
                     assignment.start_byte()
                 ))),
             }
+
             return;
         }
 
@@ -357,6 +381,7 @@ impl Projector<'_> {
             {
                 return;
             }
+
             if let Some(range) = definition_header_range(definition) {
                 semantic.extend(decorators.iter().map(|decorator| SemanticRange {
                     range: decorator.byte_range(),
@@ -366,6 +391,7 @@ impl Projector<'_> {
                     range,
                     role: SourceComponentRole::AggregateShape,
                 });
+
                 if let Some(docstring) = first_docstring(definition, self.source) {
                     semantic.push(SemanticRange {
                         range: docstring.byte_range(),
@@ -378,11 +404,13 @@ impl Projector<'_> {
                     definition.start_byte()
                 )));
             }
+
             return;
         }
 
         if is_scope_preserving_compound(statement) {
             let mut cursor = statement.walk();
+
             for child in statement.named_children(&mut cursor) {
                 self.collect_class_shape_statement(child, class_name, semantic);
             }
@@ -403,6 +431,7 @@ impl Projector<'_> {
             );
             return Ok(None);
         };
+
         let Some(name_node) = type_alias_name(left) else {
             self.omitted(
                 "type alias",
@@ -411,13 +440,16 @@ impl Projector<'_> {
             );
             return Ok(None);
         };
+
         let name = self
             .node_text(name_node, "Python type-alias name")?
             .to_owned();
+
         let Some(target) = statement.child_by_field_name("right") else {
             self.omitted_named("type alias", &name, "it has no target type");
             return Ok(None);
         };
+
         if has_syntax_error_in_range(statement, &statement.byte_range()) {
             self.omitted_named("type alias", &name, "its surface contains a syntax error");
             return Ok(None);
@@ -441,6 +473,7 @@ impl Projector<'_> {
         normalize_type_uses(&mut type_use_sites);
         let key_discriminator =
             semantic_key_discriminator(self.source, [left.byte_range(), target.byte_range()])?;
+
         Ok(Some(self.push_declaration(
             statement,
             name,
@@ -465,6 +498,7 @@ impl Projector<'_> {
         else {
             return Ok(None);
         };
+
         let Some(name_node) = assignment
             .child_by_field_name("left")
             .filter(|left| left.kind() == "identifier")
@@ -476,23 +510,28 @@ impl Projector<'_> {
             );
             return Ok(None);
         };
+
         let name = self
             .node_text(name_node, "Python typed-assignment name")?
             .to_owned();
+
         let Some(annotation) = assignment.child_by_field_name("type") else {
             self.omitted_named("typed assignment", &name, "its annotation is missing");
             return Ok(None);
         };
+
         let value = assignment.child_by_field_name("right");
         let alias_target = if assignment_kind == AssignmentDeclarationKind::TypeAlias {
             let Some(value) = value else {
                 self.omitted_named("type alias", &name, "its target type is missing");
                 return Ok(None);
             };
+
             Some(value)
         } else {
             None
         };
+
         if has_syntax_error_in_range(statement, &statement.byte_range()) {
             self.omitted_named(
                 "typed assignment",
@@ -517,6 +556,7 @@ impl Projector<'_> {
         push_component(self.source, &mut components, role, statement.byte_range())?;
 
         let mut type_use_sites = Vec::new();
+
         if let Some(value) = alias_target {
             collect_type_names(
                 value,
@@ -533,6 +573,7 @@ impl Projector<'_> {
             )?;
             type_use_sites.retain(|site| site.source_range != marker.byte_range());
         }
+
         normalize_type_uses(&mut type_use_sites);
 
         let key_ranges = if let Some(value) = value
@@ -543,6 +584,7 @@ impl Projector<'_> {
             vec![annotation.byte_range()]
         };
         let key_discriminator = semantic_key_discriminator(self.source, key_ranges)?;
+
         Ok(Some(self.push_declaration(
             statement,
             name,
@@ -613,6 +655,7 @@ impl Projector<'_> {
             children: Vec::new(),
             type_use_sites,
         });
+
         id
     }
 
@@ -637,15 +680,18 @@ fn unpack_definition(node: Node<'_>) -> Option<(Node<'_>, Vec<Node<'_>>, Node<'_
     if matches!(node.kind(), "function_definition" | "class_definition") {
         return Some((node, Vec::new(), node));
     }
+
     if node.kind() != "decorated_definition" {
         return None;
     }
+
     let definition = node.child_by_field_name("definition")?;
     let mut cursor = node.walk();
     let decorators = node
         .named_children(&mut cursor)
         .filter(|child| child.kind() == "decorator")
         .collect();
+
     Some((definition, decorators, node))
 }
 
@@ -678,6 +724,7 @@ fn explicit_assignment_marker<'tree>(
         "TypeAlias" => AssignmentDeclarationKind::TypeAlias,
         _ => return None,
     };
+
     Some((kind, marker))
 }
 
@@ -685,9 +732,11 @@ fn annotation_marker(mut annotation: Node<'_>) -> Option<Node<'_>> {
     while annotation.kind() == "type" && annotation.named_child_count() == 1 {
         annotation = annotation.named_child(0)?;
     }
+
     if annotation.kind() == "generic_type" {
         annotation = annotation.named_child(0)?;
     }
+
     match annotation.kind() {
         "identifier" => Some(annotation),
         "attribute" | "member_type" | "dotted_name" => terminal_identifier(annotation),
@@ -699,12 +748,15 @@ fn type_alias_name(mut left: Node<'_>) -> Option<Node<'_>> {
     while left.kind() == "type" && left.named_child_count() == 1 {
         left = left.named_child(0)?;
     }
+
     if left.kind() == "generic_type" {
         left = left.named_child(0)?;
+
         while left.kind() == "type" && left.named_child_count() == 1 {
             left = left.named_child(0)?;
         }
     }
+
     (left.kind() == "identifier").then_some(left)
 }
 
@@ -713,6 +765,7 @@ fn semantic_key_discriminator(
     ranges: impl IntoIterator<Item = Range<usize>>,
 ) -> Result<String> {
     let mut discriminator = String::new();
+
     for range in ranges {
         let text = source
             .get(range)
@@ -722,6 +775,7 @@ fn semantic_key_discriminator(
         discriminator.push(':');
         discriminator.push_str(&canonical);
     }
+
     Ok(discriminator)
 }
 
@@ -735,8 +789,10 @@ fn canonicalize_python_surface(text: &str) -> Result<String> {
 
     while index < bytes.len() {
         let byte = bytes[index];
+
         if let Some(delimiter) = quote {
             canonical.push(byte);
+
             if triple_quoted {
                 if byte == delimiter
                     && bytes.get(index + 1) == Some(&delimiter)
@@ -755,30 +811,38 @@ fn canonicalize_python_surface(text: &str) -> Result<String> {
             } else if byte == delimiter {
                 quote = None;
             }
+
             index += 1;
             continue;
         }
 
         if byte == b'#' {
             index += 1;
+
             while index < bytes.len() && !matches!(bytes[index], b'\r' | b'\n') {
                 index += 1;
             }
+
             continue;
         }
+
         if byte.is_ascii_whitespace() {
             index += 1;
             continue;
         }
+
         canonical.push(byte);
+
         if matches!(byte, b'\'' | b'"') {
             quote = Some(byte);
+
             if bytes.get(index + 1) == Some(&byte) && bytes.get(index + 2) == Some(&byte) {
                 canonical.extend_from_slice(&bytes[index + 1..=index + 2]);
                 index += 2;
                 triple_quoted = true;
             }
         }
+
         index += 1;
     }
 
@@ -789,12 +853,15 @@ fn canonicalize_python_surface(text: &str) -> Result<String> {
 fn definition_header_range(definition: Node<'_>) -> Option<Range<usize>> {
     let body = definition.child_by_field_name("body")?;
     let mut colon = None;
+
     for index in 0..definition.child_count() {
         let child = definition.child(u32::try_from(index).ok()?)?;
+
         if child.kind() == ":" && child.end_byte() <= body.start_byte() {
             colon = Some(child);
         }
     }
+
     colon.map(|colon| definition.start_byte()..colon.end_byte())
 }
 
@@ -804,6 +871,7 @@ fn first_docstring<'tree>(definition: Node<'tree>, source: &str) -> Option<Node<
     let first_statement = body
         .named_children(&mut cursor)
         .find(|child| child.kind() != "comment")?;
+
     is_docstring_statement(first_statement, source).then_some(first_statement)
 }
 
@@ -829,6 +897,7 @@ fn is_docstring_statement(statement: Node<'_>, source: &str) -> bool {
     if statement.kind() != "expression_statement" || statement.named_child_count() != 1 {
         return false;
     }
+
     statement
         .named_child(0)
         .is_some_and(|expression| is_unicode_string_expression(expression, source))
@@ -840,6 +909,7 @@ fn is_unicode_string_expression(expression: Node<'_>, source: &str) -> bool {
             .named_child(0)
             .is_some_and(|inner| is_unicode_string_expression(inner, source));
     }
+
     if expression.kind() == "concatenated_string" {
         let mut cursor = expression.walk();
         let strings = expression.named_children(&mut cursor).collect::<Vec<_>>();
@@ -848,13 +918,17 @@ fn is_unicode_string_expression(expression: Node<'_>, source: &str) -> bool {
                 .into_iter()
                 .all(|string| is_unicode_string_expression(string, source));
     }
+
     if expression.kind() != "string" {
         return false;
     }
+
     let Some(text) = source.get(expression.byte_range()) else {
         return false;
     };
+
     let prefix_end = text.find(['\'', '"']).unwrap_or(text.len());
+
     !text[..prefix_end]
         .bytes()
         .any(|byte| matches!(byte.to_ascii_lowercase(), b'b' | b'f'))
@@ -862,26 +936,32 @@ fn is_unicode_string_expression(expression: Node<'_>, source: &str) -> bool {
 
 fn class_attribute_range(assignment: Node<'_>) -> Option<Range<usize>> {
     let left = assignment.child_by_field_name("left")?;
+
     if !is_attribute_target(left) {
         return None;
     }
+
     if let Some(annotation) = assignment.child_by_field_name("type") {
         return Some(assignment.start_byte()..annotation.end_byte());
     }
 
     let mut end = left.end_byte();
     let mut current = assignment;
+
     while let Some(right) = current
         .child_by_field_name("right")
         .filter(|right| right.kind() == "assignment")
     {
         let chained_left = right.child_by_field_name("left")?;
+
         if !is_attribute_target(chained_left) {
             return None;
         }
+
         end = chained_left.end_byte();
         current = right;
     }
+
     Some(assignment.start_byte()..end)
 }
 
@@ -889,12 +969,14 @@ fn is_attribute_target(node: Node<'_>) -> bool {
     if node.kind() == "identifier" {
         return true;
     }
+
     if !matches!(
         node.kind(),
         "pattern_list" | "tuple_pattern" | "list_pattern"
     ) {
         return false;
     }
+
     let mut cursor = node.walk();
     let children = node.named_children(&mut cursor).collect::<Vec<_>>();
     !children.is_empty() && children.into_iter().all(is_attribute_target)
@@ -904,9 +986,11 @@ fn is_signature_only_property(function: Node<'_>, decorators: &[Node<'_>], sourc
     let property = decorators.iter().any(|decorator| {
         decorator_name(*decorator, source).is_some_and(is_property_decorator_name)
     });
+
     if !property {
         return false;
     }
+
     let explicitly_abstract = decorators.iter().any(|decorator| {
         decorator_name(*decorator, source).is_some_and(|name| {
             matches!(
@@ -915,6 +999,7 @@ fn is_signature_only_property(function: Node<'_>, decorators: &[Node<'_>], sourc
             )
         })
     });
+
     explicitly_abstract || signature_only_body(function, source)
 }
 
@@ -925,6 +1010,7 @@ fn decorator_name<'a>(decorator: Node<'_>, source: &'a str) -> Option<&'a str> {
     } else {
         expression
     };
+
     source.get(expression.byte_range()).map(str::trim)
 }
 
@@ -932,22 +1018,27 @@ fn signature_only_body(function: Node<'_>, source: &str) -> bool {
     let Some(body) = function.child_by_field_name("body") else {
         return false;
     };
+
     let docstring = first_docstring(function, source);
     let mut cursor = body.walk();
     let statements = body
         .named_children(&mut cursor)
         .filter(|child| child.kind() != "comment" && Some(*child) != docstring)
         .collect::<Vec<_>>();
+
     if statements.len() != 1 {
         return false;
     }
+
     let statement = statements[0];
+
     statement.kind() == "pass_statement"
         || statement.kind() == "expression_statement"
             && source
                 .get(statement.byte_range())
                 .is_some_and(|text| text.trim() == "...")
 }
+
 fn callable_kind(
     name: &str,
     member: bool,
@@ -957,12 +1048,14 @@ fn callable_kind(
     if !member {
         return DeclarationKind::Function;
     }
+
     if decorators
         .iter()
         .any(|decorator| decorator_name(*decorator, source).is_some_and(is_property_decorator_name))
     {
         return DeclarationKind::Property;
     }
+
     match name {
         "__init__" | "__new__" => DeclarationKind::Constructor,
         "__del__" => DeclarationKind::Destructor,
@@ -993,6 +1086,7 @@ fn build_sparse_components(
 ) -> Result<Vec<SourceComponent>> {
     let mut components = Vec::new();
     let mut previous_end = None;
+
     for semantic in semantic_ranges {
         if let Some(end) = previous_end
             && end < semantic.range.start
@@ -1000,6 +1094,7 @@ fn build_sparse_components(
         {
             push_component(source, &mut components, SourceComponentRole::Layout, layout)?;
         }
+
         push_component(
             source,
             &mut components,
@@ -1008,10 +1103,13 @@ fn build_sparse_components(
         )?;
         previous_end = Some(semantic.range.end);
     }
+
     Ok(components)
 }
+
 fn sparse_layout_range(source: &str, gap: Range<usize>) -> Option<Range<usize>> {
     let text = source.get(gap.clone())?;
+
     if text.chars().all(char::is_whitespace) {
         return Some(gap);
     }
@@ -1022,6 +1120,7 @@ fn sparse_layout_range(source: &str, gap: Range<usize>) -> Option<Range<usize>> 
         .rposition(|byte| matches!(*byte, b'\n' | b';'))?;
     let separator = gap.start + separator_offset;
     let after_separator = separator + 1;
+
     if !source
         .get(after_separator..gap.end)?
         .chars()
@@ -1036,6 +1135,7 @@ fn sparse_layout_range(source: &str, gap: Range<usize>) -> Option<Range<usize>> 
         } else {
             separator
         };
+
     Some(start..gap.end)
 }
 
@@ -1048,6 +1148,7 @@ fn push_component(
     let text = source
         .get(source_range.clone())
         .context("Python declaration component was not on UTF-8 boundaries")?;
+
     if !text.is_empty() {
         components.push(SourceComponent {
             role,
@@ -1055,20 +1156,25 @@ fn push_component(
             text: text.to_owned(),
         });
     }
+
     Ok(())
 }
 
 fn callable_type_uses(function: Node<'_>, source: &str) -> Result<Vec<TypeUseSite>> {
     let mut sites = Vec::new();
+
     if let Some(parameters) = function.child_by_field_name("parameters") {
         collect_parameter_types(parameters, source, &mut sites)?;
     }
+
     if let Some(return_type) = function.child_by_field_name("return_type") {
         collect_type_names(return_type, source, TypeUseRole::Return, &mut sites)?;
     }
+
     if let Some(type_parameters) = function.child_by_field_name("type_parameters") {
         collect_type_parameter_bounds(type_parameters, source, &mut sites)?;
     }
+
     normalize_type_uses(&mut sites);
     Ok(sites)
 }
@@ -1079,9 +1185,11 @@ fn class_type_uses(
     semantic: &[SemanticRange],
 ) -> Result<Vec<TypeUseSite>> {
     let mut sites = Vec::new();
+
     if let Some(superclasses) = class.child_by_field_name("superclasses") {
         collect_type_names(superclasses, source, TypeUseRole::Bound, &mut sites)?;
     }
+
     if let Some(type_parameters) = class.child_by_field_name("type_parameters") {
         collect_type_parameter_bounds(type_parameters, source, &mut sites)?;
     }
@@ -1089,6 +1197,7 @@ fn class_type_uses(
     if let Some(body) = class.child_by_field_name("body") {
         collect_class_owned_types(body, source, semantic, &mut sites)?;
     }
+
     normalize_type_uses(&mut sites);
     Ok(sites)
 }
@@ -1105,8 +1214,10 @@ fn collect_class_owned_types(
         {
             collect_type_names(annotation, source, TypeUseRole::Field, sites)?;
         }
+
         return Ok(());
     }
+
     if node.kind() == "function_definition" {
         if definition_header_range(node).is_some_and(|range| {
             semantic.iter().any(|component| {
@@ -1118,23 +1229,29 @@ fn collect_class_owned_types(
             if let Some(parameters) = node.child_by_field_name("parameters") {
                 collect_parameter_types_with_role(parameters, source, TypeUseRole::Field, sites)?;
             }
+
             if let Some(return_type) = node.child_by_field_name("return_type") {
                 collect_type_names(return_type, source, TypeUseRole::Field, sites)?;
             }
+
             if let Some(type_parameters) = node.child_by_field_name("type_parameters") {
                 collect_type_parameter_bounds(type_parameters, source, sites)?;
             }
         }
+
         return Ok(());
     }
+
     if node.kind() == "class_definition" {
         return Ok(());
     }
 
     let mut cursor = node.walk();
+
     for child in node.named_children(&mut cursor) {
         collect_class_owned_types(child, source, semantic, sites)?;
     }
+
     Ok(())
 }
 
@@ -1164,12 +1281,16 @@ fn collect_parameter_types_with_role(
         if let Some(annotation) = node.child_by_field_name("type") {
             collect_type_names(annotation, source, role, sites)?;
         }
+
         return Ok(());
     }
+
     let mut cursor = node.walk();
+
     for child in node.named_children(&mut cursor) {
         collect_parameter_types_with_role(child, source, role, sites)?;
     }
+
     Ok(())
 }
 
@@ -1180,15 +1301,20 @@ fn collect_type_parameter_bounds(
 ) -> Result<()> {
     if matches!(node.kind(), "constrained_type" | "assignment") {
         let mut cursor = node.walk();
+
         for bound in node.named_children(&mut cursor).skip(1) {
             collect_type_names(bound, source, TypeUseRole::Bound, sites)?;
         }
+
         return Ok(());
     }
+
     let mut cursor = node.walk();
+
     for child in node.named_children(&mut cursor) {
         collect_type_parameter_bounds(child, source, sites)?;
     }
+
     Ok(())
 }
 
@@ -1222,10 +1348,13 @@ fn collect_type_names(
         }
         _ => {}
     }
+
     let mut cursor = node.walk();
+
     for child in node.named_children(&mut cursor) {
         collect_type_names(child, source, role, sites)?;
     }
+
     Ok(())
 }
 
@@ -1239,19 +1368,23 @@ fn terminal_identifier(node: Node<'_>) -> Option<Node<'_>> {
     if let Some(attribute) = node.child_by_field_name("attribute") {
         return Some(attribute);
     }
+
     let mut cursor = node.walk();
 
     node.named_children(&mut cursor)
         .filter(|child| child.kind() == "identifier")
         .last()
 }
+
 fn has_syntax_error_in_range(node: Node<'_>, range: &Range<usize>) -> bool {
     if !node.has_error() || node.start_byte() >= range.end || node.end_byte() < range.start {
         return false;
     }
+
     if node.is_error() || node.is_missing() {
         return true;
     }
+
     let mut cursor = node.walk();
 
     node.children(&mut cursor)

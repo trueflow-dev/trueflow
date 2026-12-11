@@ -61,6 +61,7 @@ impl FeedbackScenario {
 
     pub fn feedback_json_in_process(&self, extra_args: &[&str]) -> Result<Vec<serde_json::Value>> {
         let request = parse_feedback_json_request(extra_args)?;
+
         crate::with_current_dir(&self.repo.path, || {
             collect_feedback_json_values(FeedbackCollectionParams {
                 since: request.since.as_ref(),
@@ -144,12 +145,15 @@ impl FeedbackScenario {
             &start_line,
             "--quiet",
         ];
+
         if let Some(check) = overrides.check {
             args.extend(["--check", check]);
         }
+
         if let Some(note) = overrides.note {
             args.extend(["--note", note]);
         }
+
         self.repo.run(&args)?;
 
         let mut records = self.reviews()?;
@@ -171,6 +175,7 @@ impl FeedbackScenario {
             .iter()
             .find(|file| file.path.as_str().trim_start_matches("./") == path)
             .with_context(|| format!("missing review output for {path}"))?;
+
         file.blocks
             .first()
             .map(|unreviewed| unreviewed.block.clone())
@@ -197,6 +202,7 @@ impl FeedbackScenario {
             .context("start_line should be integer")?;
         let start_line = u32::try_from(start_line)
             .with_context(|| format!("start_line {start_line} should fit into u32 for mark CLI"))?;
+
         Ok(ReviewBlockInfo { hash, start_line })
     }
 }
@@ -217,6 +223,7 @@ fn parse_feedback_json_request(extra_args: &[&str]) -> Result<FeedbackJsonReques
     let mut targets = Vec::new();
     let mut include_approved = false;
     let mut iter = extra_args.iter().copied();
+
     while let Some(arg) = iter.next() {
         match arg {
             "--since" => {
@@ -252,42 +259,53 @@ fn apply_review_record_overrides(
     if let Some(id) = overrides.id {
         record.id = id.to_string();
     }
+
     if let Some(check) = overrides.check {
         record.check = ReviewCheck::new(check)?;
     }
+
     if let Some(verdict) = overrides.verdict {
         record.verdict = parse_verdict(verdict)?;
     }
+
     if let Some(email) = overrides.email {
         record.identity = Identity::Email {
             email: email.to_string(),
         };
     }
+
     if let Some(timestamp) = overrides.timestamp {
         record.timestamp = timestamp;
     }
+
     if let Some(repo_revision) = overrides.repo_revision {
         record.repo_ref = RepoRef::Vcs {
             system: VcsSystem::Git,
             revision: CommitId::new(repo_revision)?,
         };
     }
+
     if let Some(block_state) = overrides.block_state {
         record.block_state = parse_block_state(block_state)?;
     }
+
     if let Some(target_kind) = overrides.target_kind {
         let lookup_key = record.target.lookup_key().to_string();
         record.target = parse_target_kind(target_kind)?.parse_target(&lookup_key)?;
     }
+
     if let Some(path_hint) = overrides.path_hint {
         record.path_hint = Some(RepoPath::new(path_hint)?);
     }
+
     if let Some(line_hint) = overrides.line_hint {
         record.line_hint = Some(line_hint);
     }
+
     if let Some(note) = overrides.note {
         record.note = Some(note.to_string());
     }
+
     if let Some(attestations) = &overrides.attestations {
         record.attestations = if attestations.is_null() {
             None
@@ -295,6 +313,7 @@ fn apply_review_record_overrides(
             Some(serde_json::from_value(attestations.clone())?)
         };
     }
+
     Ok(())
 }
 

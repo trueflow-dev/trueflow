@@ -10,6 +10,7 @@ pub fn workdir_prefix_for_repo_root(repo_root: &Path, cwd: &Path) -> Option<Stri
     let cwd = canonicalize_or_original(cwd);
     let relative = cwd.strip_prefix(&repo_root).ok()?;
     let relative = normalize_path_str(relative.to_string_lossy().as_ref());
+
     if relative.is_empty() || relative == "." {
         None
     } else {
@@ -24,6 +25,7 @@ pub fn current_workdir_prefix_for_repo_root(repo_root: &Path) -> Option<String> 
 
 pub fn repo_relative_path_for_diff(path: &str, workdir_prefix: Option<&str>) -> String {
     let normalized_path = normalize_path_str(path);
+
     let Some(prefix) = workdir_prefix
         .map(normalize_path_str)
         .filter(|value| !value.is_empty())
@@ -46,11 +48,13 @@ pub fn tree_path_candidates_for_repo_path(
     workdir_prefix: Option<&str>,
 ) -> Vec<String> {
     let normalized_path = normalize_path_str(repo_relative_path);
+
     if normalized_path.is_empty() {
         return Vec::new();
     }
 
     let mut candidates = vec![normalized_path.clone()];
+
     let Some(prefix) = workdir_prefix
         .map(normalize_path_str)
         .filter(|value| !value.is_empty())
@@ -59,8 +63,10 @@ pub fn tree_path_candidates_for_repo_path(
     };
 
     let prefixed_root = format!("{prefix}/");
+
     if let Some(stripped) = normalized_path.strip_prefix(&prefixed_root) {
         let stripped = normalize_path_str(stripped);
+
         if !stripped.is_empty() && !candidates.contains(&stripped) {
             candidates.push(stripped);
         }
@@ -75,11 +81,13 @@ pub fn repo_path_candidates(
     repo_workdir: Option<&Path>,
 ) -> Vec<String> {
     let normalized = normalize_path_str(path_hint);
+
     if normalized.is_empty() {
         return Vec::new();
     }
 
     let mut candidates = vec![normalized.clone()];
+
     if let Some(prefix) = workdir_prefix
         .map(normalize_path_str)
         .filter(|value| !value.is_empty())
@@ -91,11 +99,14 @@ pub fn repo_path_candidates(
 
     if let Some(workdir) = repo_workdir {
         let hinted_path = Path::new(path_hint);
+
         if hinted_path.is_absolute() {
             let canonical_workdir = canonicalize_or_original(workdir);
             let canonical_hint = canonicalize_or_original(hinted_path);
+
             if let Ok(relative) = canonical_hint.strip_prefix(&canonical_workdir) {
                 let relative = normalize_path_str(relative.to_string_lossy().as_ref());
+
                 if !relative.is_empty() && !candidates.contains(&relative) {
                     candidates.push(relative);
                 }
@@ -110,9 +121,11 @@ pub fn path_matches_workdir_prefix(path: &str, prefix: &str) -> bool {
     let Ok(path) = RepoPath::new(path) else {
         return false;
     };
+
     let Ok(prefix) = RepoPath::new(prefix) else {
         return false;
     };
+
     path.is_under(&prefix)
 }
 

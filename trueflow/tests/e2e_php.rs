@@ -52,6 +52,7 @@ fn test_php_fixture_scan_detects_language_and_structural_blocks() -> Result<()> 
             "expected {expected_kind} block in php fixture (kinds={kinds:?})"
         );
     }
+
     assert!(
         kinds.contains(&"import") || kinds.contains(&"Imports"),
         "expected import-like php block in fixture (kinds={kinds:?})"

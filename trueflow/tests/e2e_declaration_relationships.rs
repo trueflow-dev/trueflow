@@ -94,6 +94,7 @@ fn common_five_profiles_pin_executable_argv_and_language_id() -> Result<()> {
         None,
         "languages outside the fixed profiles must not fall back to an arbitrary server"
     );
+
     Ok(())
 }
 
@@ -277,6 +278,7 @@ fn relationship_keys_change_with_source_generation_and_document_content() -> Res
         original, edited_document,
         "exact document content hash must participate in request identity"
     );
+
     Ok(())
 }
 
@@ -422,6 +424,7 @@ fn call_hierarchy_followups_preserve_the_prepared_item_including_opaque_data() -
         prepared,
         "outgoingCalls must receive the exact item returned by prepareCallHierarchy"
     );
+
     Ok(())
 }
 
@@ -463,6 +466,7 @@ impl RelationshipBackend for FakeRelationshipBackend {
         request: RelationshipRequest,
     ) -> std::result::Result<Vec<Location>, ProviderError> {
         self.requests.push(request);
+
         self.replies.pop_front().unwrap_or_else(|| {
             Err(ProviderError::Protocol(
                 "relationship planner issued an unscripted request".to_owned(),
@@ -488,6 +492,7 @@ fn nth_byte_range(source: &str, needle: &str, occurrence: usize) -> Range<usize>
         .nth(occurrence)
         .map(|(start, _)| start)
         .unwrap_or_else(|| panic!("missing occurrence {occurrence} of {needle:?}"));
+
     start..start + needle.len()
 }
 
@@ -595,6 +600,7 @@ fn type_definition_only_server_resolves_projected_type_use() -> Result<()> {
         },
         "TypeDefinition is a complete UsesTypes resolution path, not an unsupported fallback"
     );
+
     Ok(())
 }
 
@@ -621,11 +627,13 @@ fn documented_type_declaration_reconciles_its_identifier_not_its_doc_comment() -
     );
     let execution = execute_relationship_plan(&uses_types, &mut backend)?;
     backend.assert_exhausted();
+
     let RelationshipOutcome::Complete { edges } =
         reconcile_relationship_execution(&uses_types, execution, &index)?
     else {
         panic!("documented type use did not complete");
     };
+
     assert_eq!(
         edges
             .iter()
@@ -643,6 +651,7 @@ fn documented_type_declaration_reconciles_its_identifier_not_its_doc_comment() -
         vec![references_request(&uri, 1, 17, false)],
         "UsedBy must query the declaration identifier, not the word inside its doc comment"
     );
+
     Ok(())
 }
 
@@ -720,6 +729,7 @@ fn uses_types_preserves_every_location_from_one_resolution_response_in_order() -
         },
         "every legal location in one type-use response must survive reconciliation in response order"
     );
+
     Ok(())
 }
 
@@ -886,6 +896,7 @@ fn uses_types_queries_only_projected_type_tokens_and_reconciles_exact_targets_wi
         },
         "same-spelled values must not reconcile as type declarations, while external and unresolved targets retain exact provenance"
     );
+
     Ok(())
 }
 
@@ -964,6 +975,7 @@ fn used_by_keeps_only_declaration_surface_type_references_and_labels_subset_scop
         },
         "references in value positions, the declaration itself, and executable bodies must be filtered even when the server returns them"
     );
+
     Ok(())
 }
 
@@ -1006,5 +1018,6 @@ fn absent_references_capability_is_unsupported_but_supported_empty_is_complete()
         RelationshipOutcome::Complete { edges: Vec::new() },
         "a supported references request with no locations is a successful empty relationship result"
     );
+
     Ok(())
 }

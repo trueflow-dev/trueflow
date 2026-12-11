@@ -17,6 +17,7 @@ impl ReviewStore for MemoryStore {
 
         self.persist_attempts
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+
         Ok(())
     }
 }

@@ -14,6 +14,7 @@ fn main() -> Result<()> {
     info!("logging mode: {:?}", context.invocation.logging_mode);
     info!("args: {:?}", std::env::args().collect::<Vec<_>>());
     info!("command parsed");
+
     if let Ok(dir) = context.trueflow_dir() {
         info!("trueflow dir: {}", dir.display());
     }

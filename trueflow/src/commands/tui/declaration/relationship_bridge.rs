@@ -157,12 +157,15 @@ impl<P: DeclarationRelationshipProvider> RelationshipBridge<P> {
         })?;
         let mut projected = BTreeMap::new();
         let mut documents = Vec::new();
+
         for target in prepared.targets() {
             let path = target.display_path.as_str();
             let key = (path.to_owned(), target.snapshot.id.as_str().to_owned());
+
             if projected.contains_key(&key) {
                 continue;
             }
+
             let absolute = uri_root.join(path);
             let uri = Url::from_file_path(&absolute)
                 .map_err(|()| anyhow!("cannot create an LSP URI for {}", absolute.display()))?;
@@ -182,12 +185,14 @@ impl<P: DeclarationRelationshipProvider> RelationshipBridge<P> {
                 exact_source: source,
             });
         }
+
         let projection = RelationshipProjectionIndex::new(
             RelationshipScope::ProjectedSubset,
             projected.into_values(),
         );
 
         let mut catalog = HashMap::with_capacity(prepared.targets().len());
+
         for target in prepared.targets() {
             let absolute = uri_root.join(target.display_path.as_str());
             let uri = Url::from_file_path(&absolute)
@@ -201,6 +206,7 @@ impl<P: DeclarationRelationshipProvider> RelationshipBridge<P> {
             let synchronization = exact_synchronization(&absolute, &uri, &exact_source, &documents);
             let name_start = declaration_name_start(&exact_source, &target.declaration)?;
             let mut selection_ranges = Vec::with_capacity(2);
+
             for encoding in [PositionEncoding::Utf8, PositionEncoding::Utf16] {
                 let range = Range::new(
                     lsp_position_for_byte_offset(&exact_source, name_start, encoding)?,
@@ -210,10 +216,12 @@ impl<P: DeclarationRelationshipProvider> RelationshipBridge<P> {
                         encoding,
                     )?,
                 );
+
                 if !selection_ranges.contains(&range) {
                     selection_ranges.push(range);
                 }
             }
+
             catalog.insert(
                 target.declaration.id.clone(),
                 CatalogEntry {
@@ -272,23 +280,27 @@ impl<P: DeclarationRelationshipProvider> RelationshipBridge<P> {
             source_generation: generation,
             state: RelationshipState::Unavailable { reason },
         };
+
         if self.trust != WorkspaceTrust::TrustedForInvocation {
             return Ok(unavailable(
                 "workspace is not trusted; pass --trust-lsp-workspace for semantic relationships"
                     .to_owned(),
             ));
         }
+
         let Some(profile) = self.configured_profile else {
             return Ok(unavailable(
                 "a fixed LSP server profile is not configured for this language".to_owned(),
             ));
         };
+
         if LspServerProfile::for_language(entry.language) != Some(profile) {
             return Ok(unavailable(format!(
                 "the configured LSP profile does not support {:?}",
                 entry.language
             )));
         }
+
         if let ExactSynchronization::Unavailable(reason) = &entry.synchronization {
             return Ok(unavailable(reason.clone()));
         }
@@ -312,13 +324,16 @@ impl<P: DeclarationRelationshipProvider> RelationshipBridge<P> {
             session_generation: session_generation_for(&entry, &self.documents),
             projection: self.projection.clone(),
         };
+
         if let Err(error) = self.provider.request(request) {
             return Ok(unavailable(error.to_string()));
         }
+
         self.current.insert(declaration_id.clone(), key.clone());
         self.current_snapshots
             .insert(declaration_id.clone(), entry.target.snapshot.id.clone());
         self.issued.insert(key, entry.target.snapshot.id.clone());
+
         Ok(RelationshipUpdate {
             declaration_id: entry.target.declaration.id,
             declaration_key: entry.target.declaration.key,
@@ -332,29 +347,38 @@ impl<P: DeclarationRelationshipProvider> RelationshipBridge<P> {
         if self.closed {
             return None;
         }
+
         while let Some(results) = self.provider.poll() {
             let received = result_key(&results.call_hierarchy).clone();
+
             if results.uses_types.key != received || results.used_by.key != received {
                 return None;
             }
+
             let issued_snapshot = self.issued.get(&received)?;
+
             if issued_snapshot != &results.snapshot_id {
                 return None;
             }
+
             let is_current = self.current.get(&received.declaration_id) == Some(&received)
                 && self.current_snapshots.get(&received.declaration_id)
                     == Some(&results.snapshot_id);
+
             if !is_current {
                 self.issued.remove(&received);
                 continue;
             }
+
             let entry = self.catalog.get(&received.declaration_id)?;
+
             if entry.target.declaration.key != received.declaration_key
                 || entry.generation.snapshot_id != results.snapshot_id
                 || entry.generation.document_hash != received.document_hash
             {
                 return None;
             }
+
             let state = normalize_results(&results, &self.catalog, &received);
             self.issued.remove(&received);
             self.current.remove(&received.declaration_id);
@@ -367,6 +391,7 @@ impl<P: DeclarationRelationshipProvider> RelationshipBridge<P> {
                 state,
             });
         }
+
         None
     }
 
@@ -378,18 +403,22 @@ impl<P: DeclarationRelationshipProvider> RelationshipBridge<P> {
         if self.closed || runtime.controller().is_none() {
             return Ok(false);
         }
+
         let Some(latest_generation) = self.latest_generations.get(&update.declaration_id) else {
             return Ok(false);
         };
+
         let Some(entry) = self.catalog.get(&update.declaration_id) else {
             return Ok(false);
         };
+
         if *latest_generation != update.source_generation
             || entry.target.declaration.key != update.declaration_key
             || entry.target.snapshot.id != update.snapshot_id
         {
             return Ok(false);
         }
+
         runtime.apply_relationship_state(update.declaration_id.as_str(), update.state)?;
         Ok(true)
     }
@@ -398,6 +427,7 @@ impl<P: DeclarationRelationshipProvider> RelationshipBridge<P> {
         if self.closed {
             return Ok(());
         }
+
         self.closed = true;
         self.current.clear();
         self.current_snapshots.clear();
@@ -419,13 +449,17 @@ impl ProductionRelationshipCoordinator {
         trust: WorkspaceTrust,
     ) -> Result<Self> {
         let mut profiles = Vec::new();
+
         for target in prepared.targets() {
             let profile = LspServerProfile::for_language(target.snapshot.language);
+
             if !profiles.contains(&profile) {
                 profiles.push(profile);
             }
         }
+
         let mut bridges = Vec::with_capacity(profiles.len());
+
         for profile in &profiles {
             bridges.push(RelationshipBridge::new(
                 prepared,
@@ -435,6 +469,7 @@ impl ProductionRelationshipCoordinator {
                 BackgroundRelationshipProvider::new()?,
             )?);
         }
+
         let declaration_bridges = prepared
             .targets()
             .iter()
@@ -448,9 +483,11 @@ impl ProductionRelationshipCoordinator {
                             "no relationship bridge was prepared for server profile {profile:?}"
                         )
                     })?;
+
                 Ok((target.declaration.id.clone(), index))
             })
             .collect::<Result<_>>()?;
+
         Ok(Self {
             bridges,
             declaration_bridges,
@@ -462,6 +499,7 @@ impl ProductionRelationshipCoordinator {
             .declaration_bridges
             .get(declaration_id)
             .with_context(|| format!("unknown prepared declaration {}", declaration_id.as_str()))?;
+
         self.bridges[index].request(declaration_id)
     }
 
@@ -481,8 +519,10 @@ impl ProductionRelationshipCoordinator {
         else {
             return Ok(false);
         };
+
         self.bridges[index].apply(runtime, update)
     }
+
     pub(crate) fn shutdown(&mut self) {
         for bridge in &mut self.bridges {
             if let Err(error) = bridge.shutdown() {
@@ -513,10 +553,13 @@ fn exact_synchronization(
             ));
         }
     };
+
     if live_bytes == exact_source.as_bytes() {
         return ExactSynchronization::Supported;
     }
+
     let live_hash = DocumentHash::from_bytes(&live_bytes);
+
     if documents
         .iter()
         .any(|document| document.uri == *uri && document.document_hash == live_hash)
@@ -530,9 +573,10 @@ fn exact_synchronization(
     }
 }
 
-/// Which language-server session may serve a request. One session holds every URI at a
-/// single byte generation, so a target whose URI was captured with conflicting bytes needs a
-/// session bound to its own generation; every other target shares one session.
+/// Which language-server session may serve a request. One session holds every
+/// URI at a single byte generation, so a target whose URI was captured with
+/// conflicting bytes needs a session bound to its own generation; every other
+/// target shares one session.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum SessionGeneration {
     Shared,
@@ -547,6 +591,7 @@ fn session_generation_for(
         document.uri == entry.document.uri
             && document.document_hash != entry.generation.document_hash
     });
+
     if conflicting {
         SessionGeneration::Exact(entry.generation.document_hash.clone())
     } else {
@@ -554,13 +599,15 @@ fn session_generation_for(
     }
 }
 
-/// Captured documents of other URIs that a session can hold alongside the target. A URI
-/// captured with conflicting bytes is left to the server's own view.
+/// Captured documents of other URIs that a session can hold alongside the
+/// target. A URI captured with conflicting bytes is left to the server's own
+/// view.
 fn companion_documents_for(
     entry: &CatalogEntry,
     documents: &[PreparedProviderDocument],
 ) -> Vec<PreparedProviderDocument> {
     let mut selected: Vec<PreparedProviderDocument> = Vec::new();
+
     for document in documents {
         if document.uri == entry.document.uri
             || selected
@@ -569,13 +616,16 @@ fn companion_documents_for(
         {
             continue;
         }
+
         let conflicting = documents.iter().any(|candidate| {
             candidate.uri == document.uri && candidate.document_hash != document.document_hash
         });
+
         if !conflicting {
             selected.push(document.clone());
         }
     }
+
     selected
 }
 
@@ -620,6 +670,7 @@ fn normalize_results(
             };
         }
     }
+
     collect_outcome(
         &results.uses_types.outcome,
         RelationshipKind::UsesType,
@@ -642,11 +693,13 @@ fn normalize_results(
     );
 
     let groups = build_groups(grouped);
+
     if !failures.is_empty() {
         return RelationshipState::Unavailable {
             reason: failures.join("; "),
         };
     }
+
     if groups.is_empty() && diagnostics.is_empty() && !unsupported.is_empty() {
         return RelationshipState::Unavailable {
             reason: format!(
@@ -655,6 +708,7 @@ fn normalize_results(
             ),
         };
     }
+
     if !diagnostics.is_empty() || !unsupported.is_empty() {
         diagnostics.extend(
             unsupported
@@ -666,6 +720,7 @@ fn normalize_results(
             groups,
         };
     }
+
     if groups.is_empty() {
         RelationshipState::NoRelationships
     } else {
@@ -688,6 +743,7 @@ fn collect_calls(
             expected,
         ));
     }
+
     for call in &bundle.outgoing {
         grouped.entry(1).or_default().push(call_relationship(
             RelationshipKind::Calls,
@@ -707,9 +763,11 @@ fn call_relationship(
     expected: &RelationshipRequestKey,
 ) -> Relationship {
     let mut details = vec![format!("selection {}", display_range(item.selection_range))];
+
     if item.range != item.selection_range {
         details.push(format!("symbol {}", display_range(item.range)));
     }
+
     if !call_ranges.is_empty() {
         details.push(format!(
             "call sites {}",
@@ -720,6 +778,7 @@ fn call_relationship(
                 .join(", ")
         ));
     }
+
     let detail = details.join(" · ");
     let destination = exact_call_target(item, catalog, expected)
         .map(|id| RelationshipDestination::InReview {
@@ -728,6 +787,7 @@ fn call_relationship(
         .unwrap_or_else(|| RelationshipDestination::External {
             context: format!("{} · {detail}", item.uri),
         });
+
     Relationship {
         id: format!(
             "{}:{}:{}:{}:{}",
@@ -753,11 +813,13 @@ fn exact_call_target<'a>(
             entry.document.uri == item.uri && entry.selection_ranges.contains(&item.selection_range)
         })
         .collect::<Vec<_>>();
+
     if let Some((id, _)) = matches.iter().find(|(id, entry)| {
         **id == expected.declaration_id && entry.generation.document_hash == expected.document_hash
     }) {
         return Some(id);
     }
+
     match matches.as_slice() {
         [(id, _)] => Some(id),
         _ => None,
@@ -793,6 +855,7 @@ fn collect_outcome(
             return;
         }
     };
+
     for edge in edges {
         if edge.kind != expected_kind {
             diagnostics.push(format!(
@@ -801,6 +864,7 @@ fn collect_outcome(
             ));
             continue;
         }
+
         if edge.source != expected.declaration_id {
             diagnostics.push(format!(
                 "provider returned an edge for a different declaration generation {}",
@@ -808,6 +872,7 @@ fn collect_outcome(
             ));
             continue;
         }
+
         grouped
             .entry(group_order(edge.kind))
             .or_default()
@@ -832,6 +897,7 @@ fn edge_relationship(
                 .get(id)
                 .map(|entry| entry.target.declaration.name.clone())
                 .unwrap_or_else(|| id.as_str().to_owned());
+
             if catalog_target_is_exact(id, catalog, expected) {
                 (
                     label,
@@ -866,6 +932,7 @@ fn edge_relationship(
     } else {
         format!("{target_label} — {location_details}")
     };
+
     Relationship {
         id: format!("{}:{identity}:{location_details}", kind_key(edge.kind)),
         label,
@@ -881,9 +948,11 @@ fn catalog_target_is_exact(
     let Some(entry) = catalog.get(id) else {
         return false;
     };
+
     if id == &expected.declaration_id {
         return entry.generation.document_hash == expected.document_hash;
     }
+
     !catalog.values().any(|candidate| {
         candidate.generation != entry.generation
             && candidate.document.uri == entry.document.uri
@@ -899,6 +968,7 @@ fn relationship_location_text(location: &RelationshipLocation) -> String {
         || "unresolved".to_owned(),
         |target| format!("{} {}", target.uri, display_range(target.range)),
     );
+
     format!(
         "{} {} -> {target} · {}",
         location.origin.uri,
@@ -932,6 +1002,7 @@ fn external_context(uri: &Url, range: Range, details: &str) -> String {
 
 fn build_groups(mut grouped: BTreeMap<u8, Vec<Relationship>>) -> Vec<RelationshipGroup> {
     let mut groups = Vec::new();
+
     for (order, label) in [
         (0, "Called by"),
         (1, "Calls"),
@@ -941,6 +1012,7 @@ fn build_groups(mut grouped: BTreeMap<u8, Vec<Relationship>>) -> Vec<Relationshi
         let Some(mut relationships) = grouped.remove(&order) else {
             continue;
         };
+
         relationships.sort_by(|left, right| {
             left.label
                 .cmp(&right.label)
@@ -952,6 +1024,7 @@ fn build_groups(mut grouped: BTreeMap<u8, Vec<Relationship>>) -> Vec<Relationshi
             relationships,
         });
     }
+
     groups
 }
 
@@ -1022,6 +1095,7 @@ pub struct BackgroundRelationshipProvider {
 impl BackgroundRelationshipProvider {
     pub fn new() -> std::result::Result<Self, ProviderError> {
         let kill_switch = ProviderKillSwitch::default();
+
         Self::with_launcher(
             LspSessionLauncher {
                 kill_switch: kill_switch.clone(),
@@ -1030,7 +1104,8 @@ impl BackgroundRelationshipProvider {
         )
     }
 
-    /// `kill_switch` must be the switch every session `launcher` starts is bound to.
+    /// `kill_switch` must be the switch every session `launcher` starts is
+    /// bound to.
     fn with_launcher<L: SessionLauncher + Send + 'static>(
         launcher: L,
         kill_switch: ProviderKillSwitch,
@@ -1045,6 +1120,7 @@ impl BackgroundRelationshipProvider {
                     "cannot start relationship coordinator worker: {error}"
                 ))
             })?;
+
         Ok(Self {
             work_tx: Some(work_tx),
             result_rx,
@@ -1063,6 +1139,7 @@ impl DeclarationRelationshipProvider for BackgroundRelationshipProvider {
         if self.closed {
             return Err(ProviderError::SessionClosed);
         }
+
         match self
             .work_tx
             .as_ref()
@@ -1081,6 +1158,7 @@ impl DeclarationRelationshipProvider for BackgroundRelationshipProvider {
         if self.closed {
             return None;
         }
+
         self.result_rx.try_recv().ok()
     }
 
@@ -1088,21 +1166,27 @@ impl DeclarationRelationshipProvider for BackgroundRelationshipProvider {
         self.closed = true;
         self.work_tx.take();
         while self.result_rx.try_recv().is_ok() {}
+
         let Some(worker) = self.worker.as_ref() else {
             return Ok(());
         };
+
         if !wait_until_finished(worker, BACKGROUND_SHUTDOWN_TIMEOUT) {
-            // A language server that does not stop in time must not outlive the review.
+            // A language server that does not stop in time must not outlive the
+            // review.
             self.kill_switch.kill();
+
             if !wait_until_finished(worker, BACKGROUND_SHUTDOWN_TIMEOUT) {
                 return Err(ProviderError::Timeout);
             }
         }
+
         let Some(worker) = self.worker.take() else {
             return Err(ProviderError::Protocol(
                 "relationship coordinator worker disappeared during shutdown".to_owned(),
             ));
         };
+
         worker.join().map_err(|panic_payload| {
             ProviderError::Protocol(format!(
                 "relationship coordinator worker panicked: {panic_payload:?}"
@@ -1121,14 +1205,17 @@ impl Drop for BackgroundRelationshipProvider {
 
 fn wait_until_finished(worker: &JoinHandle<()>, timeout: Duration) -> bool {
     let deadline = Instant::now() + timeout;
+
     while !worker.is_finished() && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(10));
     }
+
     worker.is_finished()
 }
 
-/// Language-server operations the background worker drives. `RelationshipProvider` is the
-/// production session; the trait keeps the worker's session policy testable.
+/// Language-server operations the background worker drives.
+/// `RelationshipProvider` is the production session; the trait keeps the
+/// worker's session policy testable.
 trait ProviderSession: RelationshipBackend {
     fn language(&self) -> Language;
     fn position_encoding(&self) -> PositionEncoding;
@@ -1223,8 +1310,10 @@ fn provider_worker<L: SessionLauncher>(
     mut launcher: L,
 ) {
     let mut sessions = HashMap::new();
+
     while let Ok(request) = work_rx.recv() {
         let result = execute_provider_request(&request, &mut sessions, &mut launcher);
+
         match result_tx.try_send(result) {
             Ok(()) | Err(TrySendError::Full(_)) => {}
             Err(TrySendError::Disconnected(_)) => break,
@@ -1251,6 +1340,7 @@ fn execute_provider_request<L: SessionLauncher>(
         language: request.target.snapshot.language,
         generation: request.session_generation.clone(),
     };
+
     if !sessions.contains_key(&session_key) {
         let provider = match launcher.launch(
             request.key.server_profile,
@@ -1262,12 +1352,14 @@ fn execute_provider_request<L: SessionLauncher>(
         };
         sessions.insert(session_key.clone(), OpenSession::new(provider));
     }
+
     let Some(session) = sessions.get_mut(&session_key) else {
         return failed_results(
             request,
             "relationship provider disappeared after launch".to_owned(),
         );
     };
+
     let result = match session.synchronize(request) {
         Ok(()) => execute_with_provider(request, &mut session.session),
         Err(error) => failed_results(request, error.to_string()),
@@ -1275,18 +1367,21 @@ fn execute_provider_request<L: SessionLauncher>(
     let replace = sessions
         .get(&session_key)
         .is_some_and(|session| !session.session.session_available());
+
     if replace
         && let Some(mut session) = sessions.remove(&session_key)
         && let Err(error) = session.session.shutdown()
     {
         eprintln!("failed to retire an unhealthy relationship session: {error}");
     }
+
     result
 }
 
-/// A language-server session plus the documents the worker opened in it, least recently used
-/// first. Sessions hold a bounded number of documents, so the request target is always opened
-/// (evicting older documents when full) while companions only fill the remaining room.
+/// A language-server session plus the documents the worker opened in it, least
+/// recently used first. Sessions hold a bounded number of documents, so the
+/// request target is always opened (evicting older documents when full) while
+/// companions only fill the remaining room.
 struct OpenSession<S> {
     session: S,
     documents: Vec<Url>,
@@ -1313,10 +1408,12 @@ impl<S: ProviderSession> OpenSession<S> {
             &request.document.exact_source,
         )?;
         self.open_target(&target)?;
+
         for companion in &request.companions {
             if companion.language != language {
                 continue;
             }
+
             let snapshot = exact_snapshot(
                 &companion.uri,
                 companion.version,
@@ -1324,12 +1421,15 @@ impl<S: ProviderSession> OpenSession<S> {
                 &companion.document_hash,
                 &companion.exact_source,
             )?;
+
             match self.open(snapshot) {
-                // A full session leaves the remaining companions to the server's own view.
+                // A full session leaves the remaining companions to the
+                // server's own view.
                 Ok(()) | Err(ProviderError::ResourceLimit(_)) => {}
                 Err(error) => return Err(error),
             }
         }
+
         Ok(())
     }
 
@@ -1341,6 +1441,7 @@ impl<S: ProviderSession> OpenSession<S> {
                     else {
                         return Err(ProviderError::ResourceLimit(reason));
                     };
+
                     let evicted = self.documents.remove(index);
                     self.session.close_document(evicted)?;
                 }
@@ -1370,6 +1471,7 @@ fn exact_snapshot(
             "prepared relationship document hash does not match its exact bytes".to_owned(),
         ));
     }
+
     Ok(DocumentSnapshot::new(
         uri.clone(),
         version,
@@ -1400,6 +1502,7 @@ fn execute_with_provider<S: ProviderSession>(
     let call_hierarchy = provider.call_hierarchy(request.key.clone(), position);
     let uses_types = run_relationship_plan(request, provider, true);
     let used_by = run_relationship_plan(request, provider, false);
+
     DeclarationRelationshipResults {
         snapshot_id: request.snapshot_id.clone(),
         call_hierarchy,
@@ -1448,6 +1551,7 @@ fn run_relationship_plan<S: ProviderSession>(
             };
         }
     };
+
     reconcile_relationship_execution(&plan, execution, &request.projection).unwrap_or_else(
         |error| RelationshipOutcome::Failed {
             message: error.to_string(),
@@ -1521,8 +1625,9 @@ mod tests {
         }
     }
 
-    /// Mirrors the LSP client's open-document bookkeeping and its 32-document session limit.
-    /// With `hang_until_killed` it models a server that never answers until it is killed.
+    /// Mirrors the LSP client's open-document bookkeeping and its 32-document
+    /// session limit. With `hang_until_killed` it models a server that never
+    /// answers until it is killed.
     struct FakeSession {
         open: HashMap<Url, DocumentHash>,
         hang_until_killed: Option<ProviderKillSwitch>,
@@ -1555,16 +1660,19 @@ mod tests {
             document: DocumentSnapshot,
         ) -> std::result::Result<(), ProviderError> {
             let hash = document.hash();
+
             match self.open.get(&document.uri) {
                 Some(open) if *open == hash => return Ok(()),
                 Some(_) => return Err(ProviderError::SessionReplacementRequired),
                 None => {}
             }
+
             if self.open.len() >= 32 {
                 return Err(ProviderError::ResourceLimit(
                     "session already has the maximum 32 open documents".to_owned(),
                 ));
             }
+
             self.open.insert(document.uri, hash);
             Ok(())
         }
@@ -1584,11 +1692,13 @@ mod tests {
                 while !kill_switch.is_killed() {
                     std::thread::sleep(Duration::from_millis(10));
                 }
+
                 return ProviderCallHierarchyState::Failed {
                     key,
                     message: "language server was killed".to_owned(),
                 };
             }
+
             if self.open.contains_key(&key.document_uri) {
                 ProviderCallHierarchyState::Ready(CallHierarchyBundle {
                     key,
@@ -1629,6 +1739,7 @@ mod tests {
             _workspace_root: &Path,
         ) -> std::result::Result<FakeSession, ProviderError> {
             self.launches += 1;
+
             Ok(FakeSession {
                 open: HashMap::new(),
                 hang_until_killed: self.hang_until_killed.clone(),
@@ -1640,8 +1751,9 @@ mod tests {
         format!("pub fn {name}(value: {ty}) -> {ty} {{\n    value\n}}\n")
     }
 
-    /// Commits one function per file, widens each in the working tree, and captures the
-    /// relationship request the bridge issues for every changed declaration.
+    /// Commits one function per file, widens each in the working tree, and
+    /// captures the relationship request the bridge issues for every changed
+    /// declaration.
     fn dirty_requests(
         name: &str,
         files: usize,
@@ -1650,13 +1762,17 @@ mod tests {
         let paths = (0..files)
             .map(|index| format!("src/file_{index:02}.rs"))
             .collect::<Vec<_>>();
+
         for (index, path) in paths.iter().enumerate() {
             repo.write(path, &rust_function(&format!("function_{index:02}"), "u8"))?;
         }
+
         repo.commit_all("base functions")?;
+
         for (index, path) in paths.iter().enumerate() {
             repo.write(path, &rust_function(&format!("function_{index:02}"), "u16"))?;
         }
+
         let changed = paths
             .iter()
             .map(|path| RepoPath::new(path).map(ChangedPath::identity))
@@ -1685,6 +1801,7 @@ mod tests {
             Some(LspServerProfile::RustAnalyzer),
             RecordingProvider::default(),
         )?;
+
         for target in prepared.targets() {
             let update = bridge.request(&target.declaration.id)?;
             ensure!(
@@ -1693,6 +1810,7 @@ mod tests {
                 update.state
             );
         }
+
         Ok(std::mem::take(&mut bridge.provider.requests))
     }
 
@@ -1713,6 +1831,7 @@ mod tests {
         let (_repo, requests) = dirty_requests("relationship_worker_shared_session", 2)?;
         let mut sessions = HashMap::new();
         let mut launcher = FakeLauncher::default();
+
         for request in &requests {
             assert_synchronized(&execute_provider_request(
                 request,
@@ -1720,10 +1839,12 @@ mod tests {
                 &mut launcher,
             ));
         }
+
         assert_eq!(
             launcher.launches, 1,
             "every reviewed file of one language must share one language server"
         );
+
         Ok(())
     }
 
@@ -1760,6 +1881,7 @@ mod tests {
 
         let mut sessions = HashMap::new();
         let mut launcher = FakeLauncher::default();
+
         for request in &requests {
             assert_synchronized(&execute_provider_request(
                 request,
@@ -1767,10 +1889,12 @@ mod tests {
                 &mut launcher,
             ));
         }
+
         assert_eq!(
             launcher.launches, 2,
             "one URI with two captured byte generations needs one session per generation"
         );
+
         Ok(())
     }
 
@@ -1779,6 +1903,7 @@ mod tests {
         let (_repo, requests) = dirty_requests("relationship_worker_document_limit", 33)?;
         let mut sessions = HashMap::new();
         let mut launcher = FakeLauncher::default();
+
         for request in &requests {
             assert_synchronized(&execute_provider_request(
                 request,
@@ -1786,6 +1911,7 @@ mod tests {
                 &mut launcher,
             ));
         }
+
         assert_eq!(launcher.launches, 1);
         Ok(())
     }
@@ -1812,6 +1938,7 @@ mod tests {
             shutdown.is_ok(),
             "the relationship worker must stop once its servers are killed: {shutdown:?}"
         );
+
         Ok(())
     }
 }

@@ -91,12 +91,15 @@ impl MarkActionRunner for CliMarkActionRunner {
         if let Some(note) = &action.note {
             command.arg("--note").arg(note);
         }
+
         if let Some(path) = &action.path {
             command.arg("--path").arg(path);
         }
+
         if let Some(line) = action.line {
             command.arg("--line").arg(line.to_string());
         }
+
         if let Some(scope) = &action.comment_scope {
             command
                 .arg("--comment-scope-start")
@@ -104,19 +107,23 @@ impl MarkActionRunner for CliMarkActionRunner {
                 .arg("--comment-scope-end")
                 .arg(scope.end_line.to_string());
         }
+
         if let Some(context) = &action.comment_context {
             command.arg("--comment-context").arg(context);
         }
+
         if let Some(anchor) = &action.comment_anchor {
             command
                 .arg("--comment-anchor-json")
                 .arg(serde_json::to_string(anchor)?);
         }
+
         if let Some(revision) = &action.deleted_in {
             command.arg("--deleted-in").arg(revision);
         }
 
         let output = command.output()?;
+
         if !output.status.success() {
             bail!(
                 "trueflow mark failed: {}{}",
@@ -124,6 +131,7 @@ impl MarkActionRunner for CliMarkActionRunner {
                 String::from_utf8_lossy(&output.stderr)
             );
         }
+
         Ok(())
     }
 }
@@ -175,6 +183,7 @@ where
     {
         let terminal = Terminal::new(backend)?;
         let state = build_root_state(file_names)?;
+
         Ok(Self {
             terminal,
             state,
@@ -200,6 +209,7 @@ where
             block_start_line,
             block_end_line,
         )?;
+
         Ok(Self {
             terminal,
             state,
@@ -403,15 +413,18 @@ impl AppEventHost for ScriptedAppEventHost<'_> {
                 missing_runner = true;
                 bail!("approve requires an installed MarkActionRunner in ScriptedTui")
             };
+
             execute_action_with(state, action, |batch| {
                 batch
                     .into_iter()
                     .try_for_each(|params| runner.run_mark(&ScriptedMarkAction::from(params)))
             })
         });
+
         if missing_runner {
             return result;
         }
+
         record_action_result(state, result);
         Ok(())
     }
@@ -424,15 +437,18 @@ impl AppEventHost for ScriptedAppEventHost<'_> {
                 missing_runner = true;
                 bail!("submit requires an installed MarkActionRunner in ScriptedTui")
             };
+
             execute_action_with(state, action, |batch| {
                 batch
                     .into_iter()
                     .try_for_each(|params| runner.run_mark(&ScriptedMarkAction::from(params)))
             })
         });
+
         if missing_runner {
             return result;
         }
+
         record_action_result(state, result);
         Ok(())
     }
@@ -445,15 +461,18 @@ impl AppEventHost for ScriptedAppEventHost<'_> {
                 missing_runner = true;
                 bail!("confirm batch submit requires an installed MarkActionRunner in ScriptedTui")
             };
+
             execute_action_with(state, action, |batch| {
                 batch
                     .into_iter()
                     .try_for_each(|params| runner.run_mark(&ScriptedMarkAction::from(params)))
             })
         });
+
         if missing_runner {
             return result;
         }
+
         record_action_result(state, result);
         Ok(())
     }
@@ -470,13 +489,17 @@ impl AppEventHost for ScriptedAppEventHost<'_> {
 
 fn current_or_ancestor_file_id(state: &AppState, start: TreeNodeId) -> Option<TreeNodeId> {
     let mut current = Some(start);
+
     while let Some(node_id) = current {
         let node = state.navigator.tree.node(node_id);
+
         if matches!(node.kind, TreeNodeKind::File) {
             return Some(node_id);
         }
+
         current = node.parent;
     }
+
     None
 }
 
@@ -489,6 +512,7 @@ fn synthetic_block(
     let end_byte = start_byte
         .checked_add(content.len())
         .unwrap_or_else(|| panic!("synthetic test block byte end overflow"));
+
     Block::new(
         content,
         kind,
@@ -513,6 +537,7 @@ fn file_range_for_lines(source: &str, start_line: usize, end_line: usize) -> Byt
     let end_byte = *line_offsets
         .get(end_line.saturating_sub(1))
         .unwrap_or_else(|| panic!("test block end line must be in source"));
+
     ByteSpan::new(start_byte, end_byte)
 }
 
@@ -532,20 +557,25 @@ where
         let mut parent = root;
         let mut prefix = String::new();
         let parts: Vec<&str> = full_path.split('/').collect();
+
         for dir_part in &parts[..parts.len().saturating_sub(1)] {
             if !prefix.is_empty() {
                 prefix.push('/');
             }
+
             prefix.push_str(dir_part);
             let dir_id = *dirs.entry(prefix.clone()).or_insert_with(|| {
                 let id = builder.add_dir(parent, (*dir_part).to_string(), prefix.clone());
+
                 if parent == root {
                     root_cursor.get_or_insert(id);
                 }
+
                 id
             });
             parent = dir_id;
         }
+
         let leaf_name = (*parts.last().unwrap_or(&full_path.as_str())).to_string();
         let file = builder.add_file(
             parent,
@@ -554,9 +584,11 @@ where
             format!("{full_path}-hash"),
             Language::Rust,
         );
+
         if parent == root {
             root_cursor.get_or_insert(file);
         }
+
         let block_id = builder.add_block(
             file,
             format!("{}-block", leaf_name.trim_end_matches(".rs")),

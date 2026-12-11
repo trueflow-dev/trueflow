@@ -58,6 +58,7 @@ fn test_scala_fixture_detects_language_and_structural_blocks() -> Result<()> {
             "expected Scala {expected} block in fixture (kinds={workflow_kinds:?})"
         );
     }
+
     assert!(
         !workflow_kinds.contains(&"code"),
         "did not expect generic code blocks in Scala fixture (kinds={workflow_kinds:?})"

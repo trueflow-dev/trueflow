@@ -23,6 +23,7 @@ fn press_text(app: &mut ScriptedTui<VT100Backend>, text: &str) -> Result<()> {
     for ch in text.chars() {
         app.send_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE))?;
     }
+
     Ok(())
 }
 
@@ -45,6 +46,7 @@ impl MarkActionRunner for RecordingMarkActionRunner {
             .lock()
             .map_err(|error| anyhow!("recorded mark action lock poisoned: {error}"))?
             .push(action.clone());
+
         Ok(())
     }
 }
@@ -54,6 +56,7 @@ fn recording_mark_action_runner() -> (
     Arc<Mutex<Vec<ScriptedMarkAction>>>,
 ) {
     let actions = Arc::new(Mutex::new(Vec::new()));
+
     (
         RecordingMarkActionRunner {
             actions: Arc::clone(&actions),
@@ -73,8 +76,10 @@ fn only_recorded_mark_action(
         1,
         "expected exactly one submitted mark action"
     );
+
     Ok(actions[0].clone())
 }
+
 fn full_block_fingerprint(content: &str) -> String {
     hash_str(content)
 }
@@ -122,9 +127,11 @@ fn root_selection_stays_visible_when_scrolling_past_viewport_height() -> Result<
     let mut app = ScriptedTui::with_root_files(VT100Backend::new(80, 12), file_names)?;
 
     app.render()?;
+
     for _ in 0..9 {
         app.send_key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE))?;
     }
+
     app.render()?;
 
     assert_eq!(app.root_cursor_label().as_deref(), Some("file-10.rs"));
@@ -148,6 +155,7 @@ fn root_selection_stays_visible_when_scrolling_past_viewport_height() -> Result<
 fn diff_view_initial_render_scrolls_to_changed_rows_for_long_block() -> Result<()> {
     let mut file_content = String::new();
     let mut diff_lines = Vec::new();
+
     for line_number in 1..=24 {
         if line_number == 22 {
             file_content.push_str("line22 changed\n");
@@ -323,9 +331,11 @@ fn scrollbar_boundary_source_note_persists_matching_scope_context_and_anchor() -
     app.install_mark_action_runner(runner);
 
     app.render()?;
+
     for _ in 0..7 {
         app.send_key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE))?;
     }
+
     app.render()?;
 
     let screen = app.backend().screen_contents();
@@ -367,6 +377,7 @@ fn scrollbar_boundary_source_note_persists_matching_scope_context_and_anchor() -
     let Some(CommentAnchor::Source(anchor)) = action.comment_anchor else {
         panic!("expected a source comment anchor");
     };
+
     assert_eq!(anchor.revision.as_str(), REVISION);
     assert_eq!(anchor.path, RepoPath::new("src/lib.rs")?);
     assert_eq!(anchor.start_line, 6);
@@ -422,9 +433,11 @@ fn scrollbar_boundary_diff_note_persists_matching_scope_context_and_anchor_rows(
     app.install_mark_action_runner(runner);
 
     app.render()?;
+
     for _ in 0..2 {
         app.send_key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE))?;
     }
+
     app.render()?;
 
     let screen = app.backend().screen_contents();
@@ -477,6 +490,7 @@ fn scrollbar_boundary_diff_note_persists_matching_scope_context_and_anchor_rows(
     let Some(CommentAnchor::Diff(anchor)) = action.comment_anchor else {
         panic!("expected a diff comment anchor");
     };
+
     assert_eq!(anchor.revision.as_str(), REVISION);
     assert_eq!(anchor.path, RepoPath::new("src/lib.rs")?);
     assert_eq!(
@@ -574,6 +588,7 @@ fn no_scroll_source_note_anchors_full_rendered_target() -> Result<()> {
     let Some(CommentAnchor::Source(anchor)) = action.comment_anchor else {
         panic!("expected a full source comment anchor");
     };
+
     assert_eq!(anchor.revision.as_str(), REVISION);
     assert_eq!(anchor.path, RepoPath::new("src/lib.rs")?);
     assert_eq!(anchor.start_line, 0);
@@ -649,6 +664,7 @@ fn no_scroll_diff_note_anchors_all_rendered_rows() -> Result<()> {
     let Some(CommentAnchor::Diff(anchor)) = action.comment_anchor else {
         panic!("expected a full diff comment anchor");
     };
+
     assert_eq!(anchor.revision.as_str(), REVISION);
     assert_eq!(anchor.path, RepoPath::new("src/lib.rs")?);
     let expected_rows = std::iter::once(DiffCommentAnchorRow {
@@ -941,12 +957,15 @@ fn long_note_keeps_typed_line_and_submit_hint_visible() -> Result<()> {
     )?;
 
     app.open_note_overlay()?;
+
     for index in 1..=14 {
         if index > 1 {
             app.send_key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL))?;
         }
+
         press_text(&mut app, &format!("line-{index:02}"))?;
     }
+
     app.render()?;
 
     let screen = app.backend().screen_contents();
@@ -1030,9 +1049,11 @@ fn paged_note_submit_preserves_scroll_position() -> Result<()> {
     );
 
     app.render()?;
+
     for _ in 0..3 {
         app.send_key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE))?;
     }
+
     app.render()?;
 
     let scroll_before_submit = app.scroll_offset();
@@ -1086,9 +1107,11 @@ fn paged_note_submit_persists_comment_scope_and_scoped_feedback_context() -> Res
     );
 
     app.render()?;
+
     for _ in 0..3 {
         app.send_key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE))?;
     }
+
     app.render()?;
 
     app.open_note_overlay()?;
@@ -1365,8 +1388,9 @@ fn speed_read_repeat_keys_step_phrases_without_leaking_to_normal_navigation() ->
     assert!(app.is_speed_read_active());
     assert_eq!(app.speed_read_cursor(), Some(0));
 
-    // Holding `l` sends Repeat events: it must step within speed-read rather than
-    // falling through to Normal mode `KeybindAction::Next` and jumping to b.rs!
+    // Holding `l` sends Repeat events: it must step within speed-read rather
+    // than falling through to Normal mode `KeybindAction::Next` and jumping to
+    // b.rs!
     app.send_key(KeyEvent::new_with_kind(
         KeyCode::Char('l'),
         KeyModifiers::NONE,
@@ -1405,7 +1429,8 @@ fn speed_read_pauses_when_opening_comment_overlay_and_jumps_sentences() -> Resul
     app.send_key(KeyEvent::new(KeyCode::Char('J'), KeyModifiers::SHIFT))?;
     assert_eq!(app.speed_read_cursor(), Some(0));
 
-    // Start autoplay (`Space`), then open comment overlay (`c`): playback must pause.
+    // Start autoplay (`Space`), then open comment overlay (`c`): playback must
+    // pause.
     app.send_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE))?;
     assert_eq!(app.speed_read_playback(), Some(PlaybackState::Playing));
     app.send_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE))?;
@@ -1415,6 +1440,7 @@ fn speed_read_pauses_when_opening_comment_overlay_and_jumps_sentences() -> Resul
         Some(PlaybackState::Paused),
         "opening comment overlay must pause active speed-read playback"
     );
+
     Ok(())
 }
 
@@ -1458,7 +1484,8 @@ fn root_and_directory_actions_target_highlighted_entry() -> Result<()> {
     app.install_mark_action_runner(runner);
     app.render()?;
 
-    // Root lists `src/` then `top.rs`; move down (`j`) to highlight `top.rs` and press `a`.
+    // Root lists `src/` then `top.rs`; move down (`j`) to highlight `top.rs`
+    // and press `a`.
     app.send_key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE))?;
     assert_eq!(app.root_cursor_label().as_deref(), Some("top.rs"));
     app.send_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE))?;
@@ -1476,7 +1503,8 @@ fn root_and_directory_actions_target_highlighted_entry() -> Result<()> {
     }
     assert_eq!(app.remaining_blocks(), 2);
 
-    // Return to root (`g`), enter `src/` (`Enter`), move down (`j`) to `b.rs`, and press `Enter`.
+    // Return to root (`g`), enter `src/` (`Enter`), move down (`j`) to `b.rs`,
+    // and press `Enter`.
     app.send_key(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE))?;
     app.send_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))?;
     assert_eq!(app.current_node_path(), "src");
@@ -1487,6 +1515,7 @@ fn root_and_directory_actions_target_highlighted_entry() -> Result<()> {
         "src/b.rs",
         "directory view j + Enter must enter the highlighted second file"
     );
+
     Ok(())
 }
 
@@ -1503,8 +1532,9 @@ fn container_block_approval_triggers_named_batch_confirmation() -> Result<()> {
     )?;
     app.set_confirm_batch(trueflow::config::BatchConfirmPolicy::Threshold(2));
 
-    // Expand children (`C`) so `big()` becomes a container block with multiple visible children,
-    // then ascend (`P`) back to the container block itself and press `a`.
+    // Expand children (`C`) so `big()` becomes a container block with multiple
+    // visible children, then ascend (`P`) back to the container block itself
+    // and press `a`.
     app.send_key(KeyEvent::new(KeyCode::Char('C'), KeyModifiers::NONE))?;
     app.send_key(KeyEvent::new(KeyCode::Char('P'), KeyModifiers::SHIFT))?;
     app.send_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE))?;
@@ -1517,6 +1547,7 @@ fn container_block_approval_triggers_named_batch_confirmation() -> Result<()> {
             && screen.contains("(src/lib.rs)"),
         "container block approval must prompt named Batch Action confirmation:\n{screen}"
     );
+
     Ok(())
 }
 
@@ -1537,14 +1568,17 @@ fn combining_marks_stay_attached_on_wrap_and_narrow_action_bar_is_unclipped() ->
         "narrow focus layout must size action bar height dynamically so [q]uit is never clipped:\n{narrow_screen}"
     );
 
-    // Open note overlay (`c`) on a narrow width and fill the first editor row up to the exact
-    // cell width ending with `'e'` + combining acute `'\u{0301}'`, followed by `'Z'`.
+    // Open note overlay (`c`) on a narrow width and fill the first editor row
+    // up to the exact cell width ending with `'e'` + combining acute
+    // `'\u{0301}'`, followed by `'Z'`.
     app.send_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE))?;
     app.render()?;
-    // Find inner wrap width of overlay (`input_overlay_width(42) - 2` = `38 - 2` = `36`, wait:
-    // let's check with exact fill of 35 `'a'`s + `"e\u{0301}Z"` when inner width is 36!).
-    // Even simpler: test any inner width W by filling 100 chars? Better: check that `"e\u{0301}"`
-    // appears intact on screen and `\u{0301}` never leads a wrapped line!
+
+    // Find inner wrap width of overlay (`input_overlay_width(42) - 2` = `38 -
+    // 2` = `36`, wait: let's check with exact fill of 35 `'a'`s +
+    // `"e\u{0301}Z"` when inner width is 36!). Even simpler: test any inner
+    // width W by filling 100 chars? Better: check that `"e\u{0301}"` appears
+    // intact on screen and `\u{0301}` never leads a wrapped line!
     for width_probe in 30..42 {
         let mut probe_app = ScriptedTui::with_single_rust_block_file(
             VT100Backend::new(width_probe, 22),
@@ -1564,5 +1598,6 @@ fn combining_marks_stay_attached_on_wrap_and_narrow_action_bar_is_unclipped() ->
             "combining accent must stay attached to base char `e` at width {width_probe}:\n{screen}"
         );
     }
+
     Ok(())
 }

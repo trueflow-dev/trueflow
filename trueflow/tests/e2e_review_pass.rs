@@ -34,7 +34,8 @@ fn changed_repo(name: &str) -> Result<(TestRepo, String)> {
 fn review_focused_pass_reports_a_budgeted_explained_subset() -> Result<()> {
     let (repo, target) = changed_repo("review_focused_pass_json")?;
 
-    // run_git costs 16s and each one-line helper change 18s: 40s holds two cards.
+    // run_git costs 16s and each one-line helper change 18s: 40s holds two
+    // cards.
     let output = repo.run(&[
         "review", "--target", &target, "--pass", "focused", "--budget", "40s", "--json",
     ])?;
@@ -68,6 +69,7 @@ fn review_focused_pass_reports_a_budgeted_explained_subset() -> Result<()> {
             .all(|card| card["fingerprint"].as_str().is_some()),
         "cards must name their review fingerprint: {pass}"
     );
+
     Ok(())
 }
 
@@ -105,6 +107,7 @@ fn review_focused_pass_skips_blocks_the_reviewer_already_commented() -> Result<(
         pass["remainder"], 5,
         "the commented block stays pending for a full review: {pass}"
     );
+
     Ok(())
 }
 
@@ -120,6 +123,7 @@ fn review_focused_pass_with_only_commented_blocks_says_nothing_is_new() -> Resul
         .collect::<Option<Vec<_>>>()
         .context("block hashes")?;
     assert_eq!(fingerprints.len(), 7);
+
     for fingerprint in &fingerprints {
         repo.run(&[
             "mark",
@@ -143,6 +147,7 @@ fn review_focused_pass_with_only_commented_blocks_says_nothing_is_new() -> Resul
         output.contains("All 7 pending blocks have unresolved comments"),
         "{output}"
     );
+
     Ok(())
 }
 

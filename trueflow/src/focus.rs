@@ -1,4 +1,5 @@
-//! Evidence-grounded, time-budgeted discovery. Models propose; local source and evidence decide.
+//! Evidence-grounded, time-budgeted discovery. Models propose; local source and
+//! evidence decide.
 use std::collections::{HashMap, HashSet};
 use std::str::FromStr;
 
@@ -23,6 +24,7 @@ impl ReviewDuration {
             (1..=3600).contains(&seconds),
             "review duration must be between 1s and 60m"
         );
+
         Ok(Self(seconds))
     }
 
@@ -32,6 +34,7 @@ impl ReviewDuration {
             minutes >= 1 && minutes <= 60,
             "review duration must be between 1m and 60m"
         );
+
         Self(minutes * 60)
     }
 
@@ -60,6 +63,7 @@ impl FromStr for ReviewDuration {
             .parse::<usize>()?
             .checked_mul(multiplier)
             .context("duration overflow")?;
+
         Self::from_seconds(seconds)
     }
 }
@@ -106,6 +110,7 @@ impl FocusSpecification {
         );
         let mut targets = HashSet::new();
         let mut seconds = 0usize;
+
         for step in &wire.steps {
             check_text(&step.reason, "reason", 400)?;
             check_text(&step.uncertainty, "uncertainty", 400)?;
@@ -118,21 +123,26 @@ impl FocusSpecification {
                 "each focus card needs 1..=4 inspection questions"
             );
             let mut references = HashSet::new();
+
             for id in &step.evidence {
                 check_text(id, "evidence reference", 128)?;
                 ensure!(references.insert(id), "duplicate focus evidence reference");
             }
+
             for check in &step.checks {
                 check_text(check, "inspection question", 240)?;
             }
+
             ensure!(targets.insert(&step.target), "duplicate focus target");
             seconds = seconds.saturating_add(step.target.estimated_seconds());
         }
+
         ensure!(
             seconds <= wire.duration_seconds,
             "focus reading budget exceeded: estimated {seconds}s; duration {}s",
             wire.duration_seconds
         );
+
         Ok(Self(wire))
     }
 
@@ -179,6 +189,7 @@ impl FocusSpecification {
             .iter()
             .map(|candidate| (&candidate.target, *candidate))
             .collect();
+
         self.0
             .steps
             .iter()
@@ -192,7 +203,8 @@ impl FocusSpecification {
             .collect()
     }
 
-    /// All target resolution and evidence checks complete before entering the shared review UI.
+    /// All target resolution and evidence checks complete before entering the
+    /// shared review UI.
     pub fn prepare(
         &self,
         review: CollectedReview,
@@ -229,6 +241,7 @@ impl FocusSpecification {
             .map(|c| (&c.target, c))
             .collect();
         let steps: HashMap<_, _> = self.0.steps.iter().map(|s| (&s.target, s)).collect();
+
         for card in &mut prepared.cards {
             let node = prepared.review.tree.node(card.node_id);
             let block = node.block.as_ref().context("focus target is not a block")?;
@@ -247,10 +260,13 @@ impl FocusSpecification {
                 step.reason,
                 step.uncertainty
             );
+
             for check in &step.checks {
                 details.push_str(&format!("- {check}\n"));
             }
+
             details.push_str("\nGrounded evidence (heuristics are not findings)\n");
+
             for id in &step.evidence {
                 let evidence = candidate
                     .evidence
@@ -262,14 +278,17 @@ impl FocusSpecification {
                     evidence.id, evidence.detail, evidence.provenance
                 ));
             }
+
             if !inventory.diagnostics.is_empty() {
                 details.push_str(&format!(
                     "\nEvidence limitations: {}\n",
                     LimitationSummary::of(&inventory.diagnostics)
                 ));
             }
+
             card.details = Some(details);
         }
+
         Ok(prepared)
     }
 }
@@ -283,6 +302,7 @@ fn check_text(text: &str, label: &str, max_chars: usize) -> Result<()> {
         !text.chars().any(|c| c.is_control() && c != '\n'),
         "focus {label} contains control characters"
     );
+
     Ok(())
 }
 
@@ -293,11 +313,12 @@ fn validate_evidence(step: &FocusStep, candidate: &FocusCandidate) -> Result<()>
             "stale or invented focus evidence reference {id}; regenerate the plan"
         );
     }
+
     Ok(())
 }
 
-/// Candidates that fit the requested reading budget. Fails for an empty scope or
-/// budget before any LLM is needed.
+/// Candidates that fit the requested reading budget. Fails for an empty scope
+/// or budget before any LLM is needed.
 pub fn eligible_candidates(
     inventory: &FocusInventory,
     duration: ReviewDuration,
@@ -315,11 +336,13 @@ pub fn eligible_candidates(
         !candidates.is_empty(),
         "no unreviewed complete blocks fit the requested reading budget; choose a longer duration or another scope"
     );
+
     Ok(candidates)
 }
 
-/// Bounded multi-pass selection covers every eligible candidate before reducing shortlists.
-/// No heuristic chooses the final queue, and no canonical prefix silently limits discovery.
+/// Bounded multi-pass selection covers every eligible candidate before reducing
+/// shortlists. No heuristic chooses the final queue, and no canonical prefix
+/// silently limits discovery.
 pub fn generate(
     inventory: &FocusInventory,
     duration: ReviewDuration,
@@ -327,6 +350,7 @@ pub fn generate(
 ) -> Result<FocusSpecification> {
     let mut candidates = eligible_candidates(inventory, duration)?;
     let mut calls = 0;
+
     loop {
         let batches = prompt_batches(
             &candidates,
@@ -339,6 +363,7 @@ pub fn generate(
         );
         let final_pass = batches.len() == 1;
         let mut selected = Vec::new();
+
         for (batch, prompt) in batches {
             calls += 1;
             let specification = FocusSpecification::from_json(&ask(&prompt)?)?;
@@ -351,6 +376,7 @@ pub fn generate(
                 "focus selection pass exceeds eight cards"
             );
             let resolved = specification.validate_candidates(&batch)?;
+
             if final_pass {
                 ensure!(
                     !specification.is_empty(),
@@ -358,8 +384,10 @@ pub fn generate(
                 );
                 return Ok(specification);
             }
+
             selected.extend(resolved);
         }
+
         ensure!(
             !selected.is_empty(),
             "model found no sufficiently valuable targets within this budget; no plan generated"
@@ -400,28 +428,34 @@ Candidates:
     let mut batches = Vec::new();
     let mut batch = Vec::new();
     let mut prompt = header.clone();
+
     for &candidate in candidates {
         let text = serde_json::to_string(candidate)?;
         ensure!(
             header.len() + text.len() < MAX_PROMPT_BYTES,
             "one focus candidate exceeds the bounded evidence prompt size"
         );
+
         if prompt.len() + text.len() + 1 > MAX_PROMPT_BYTES {
             batches.push((
                 std::mem::take(&mut batch),
                 std::mem::replace(&mut prompt, header.clone()),
             ));
         }
+
         prompt.push_str(&text);
         prompt.push('\n');
         batch.push(candidate);
     }
+
     if !batch.is_empty() {
         batches.push((batch, prompt));
     }
+
     if batches.is_empty() {
         bail!("no focus candidates");
     }
+
     Ok(batches)
 }
 

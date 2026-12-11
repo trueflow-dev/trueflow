@@ -60,6 +60,7 @@ fn split_top_level(root: Node<'_>, content: &SourceText<'_>, lang: Language) -> 
             if pending_start.is_none() {
                 pending_start = Some(child.start_byte());
             }
+
             pending_end = child.end_byte();
             index += 1;
             continue;
@@ -129,6 +130,7 @@ fn split_top_level(root: Node<'_>, content: &SourceText<'_>, lang: Language) -> 
             | "external_getter_declaration"
             | "external_setter_declaration" => {
                 let start = pending_start.unwrap_or(child.start_byte());
+
                 Some(SemanticSpan {
                     start_byte: start,
                     end_byte: child.end_byte(),
@@ -139,6 +141,7 @@ fn split_top_level(root: Node<'_>, content: &SourceText<'_>, lang: Language) -> 
             "function_signature" | "getter_signature" | "setter_signature" => {
                 let start = pending_start
                     .unwrap_or_else(|| declaration_start(content, last_end, child.start_byte()));
+
                 Some(SemanticSpan {
                     start_byte: start,
                     end_byte: extend_to_semicolon(content, child.end_byte()),
@@ -149,6 +152,7 @@ fn split_top_level(root: Node<'_>, content: &SourceText<'_>, lang: Language) -> 
             "top_level_variable_declaration" | "external_variable_declaration" => {
                 let start = pending_start.unwrap_or(child.start_byte());
                 let end = child.end_byte();
+
                 Some(SemanticSpan {
                     start_byte: start,
                     end_byte: end,
@@ -161,6 +165,7 @@ fn split_top_level(root: Node<'_>, content: &SourceText<'_>, lang: Language) -> 
                     .unwrap_or_else(|| declaration_start(content, last_end, child.start_byte()));
                 let end = extend_to_semicolon(content, child.end_byte());
                 let text = &content[start..end.min(content.len())];
+
                 Some(SemanticSpan {
                     start_byte: start,
                     end_byte: end,
@@ -220,6 +225,7 @@ fn split_top_level(root: Node<'_>, content: &SourceText<'_>, lang: Language) -> 
 
     if let Some(start) = pending_start {
         let end = pending_end.max(start);
+
         if end > start {
             push_non_empty_gap(&mut blocks, content, last_end, start, lang)?;
             blocks.push(create_file_block(
@@ -273,6 +279,7 @@ fn collect_type_member_spans(type_node: Node<'_>, content: &str) -> Vec<Semantic
 
     for child in body.children(&mut cursor) {
         let kind = child.kind();
+
         if matches!(kind, "{" | "}" | "," | ";") {
             continue;
         }
@@ -281,6 +288,7 @@ fn collect_type_member_spans(type_node: Node<'_>, content: &str) -> Vec<Semantic
             if pending_start.is_none() {
                 pending_start = Some(child.start_byte());
             }
+
             pending_end = child.end_byte();
             continue;
         }
@@ -301,6 +309,7 @@ fn collect_type_member_spans(type_node: Node<'_>, content: &str) -> Vec<Semantic
 
     if let Some(start) = pending_start {
         let end = pending_end.max(start);
+
         if end > start {
             spans.push(SemanticSpan {
                 start_byte: start,
@@ -321,6 +330,7 @@ fn collect_test_invocation_blocks(
 ) -> Result<Vec<Block>> {
     let mut spans = Vec::new();
     collect_test_invocation_spans(function_body, content, &mut spans);
+
     spans
         .into_iter()
         .map(|span| {
@@ -339,6 +349,7 @@ fn collect_test_invocation_blocks(
 
 fn collect_test_invocation_spans(node: Node<'_>, content: &str, spans: &mut Vec<SemanticSpan>) {
     let mut pending = vec![node];
+
     while let Some(current) = pending.pop() {
         if current.kind() == "expression_statement"
             && let Some(name) = leading_invocation_name(current, content)
@@ -452,6 +463,7 @@ fn push_non_empty_gap(
     }
 
     let gap = &content[start..end];
+
     if gap.trim().is_empty() {
         return Ok(());
     }
@@ -465,6 +477,7 @@ fn push_non_empty_gap(
         end,
         lang,
     )?);
+
     Ok(())
 }
 
@@ -489,6 +502,7 @@ fn map_type_member_kind(node: Node<'_>, content: &str) -> Option<BlockKind> {
 
 fn classify_class_member_kind(node: Node<'_>, content: &str) -> Option<BlockKind> {
     let mut cursor = node.walk();
+
     for child in node.named_children(&mut cursor) {
         match child.kind() {
             "annotation" => continue,
@@ -548,6 +562,7 @@ fn classify_member_declaration_kind(
 
 fn contains_named_descendant_any(node: Node<'_>, kinds: &[&str]) -> bool {
     let mut stack = vec![node];
+
     while let Some(current) = stack.pop() {
         if kinds.iter().any(|kind| *kind == current.kind()) {
             return true;
@@ -557,11 +572,13 @@ fn contains_named_descendant_any(node: Node<'_>, kinds: &[&str]) -> bool {
         let children = current.named_children(&mut cursor).collect::<Vec<_>>();
         stack.extend(children.into_iter().rev());
     }
+
     false
 }
 
 fn classify_variable_kind(text: &str) -> BlockKind {
     let lowered = text.to_ascii_lowercase();
+
     if lowered.contains("const ") || lowered.contains("final ") {
         BlockKind::Const
     } else {
@@ -585,6 +602,7 @@ fn member_tags(node: Node<'_>, content: &str) -> Vec<String> {
 
 fn declaration_name<'a>(node: Node<'a>, content: &'a str) -> Option<String> {
     let mut stack = vec![node];
+
     while let Some(current) = stack.pop() {
         if let Some(name) = current
             .child_by_field_name("name")
@@ -633,11 +651,13 @@ fn split_function_like_review_units(block: &ParentBlock<'_>) -> Result<Vec<Block
     )
     .context("Failed to parse dart function-like block")?;
     let root = tree.root_node();
+
     let Some(body_node) = find_named_descendant(root, "function_body") else {
         return crate::sub_splitter::split_code_review_units(block);
     };
 
     let signature_end = signature_end_for_function_body(&block.content, body_node.start_byte());
+
     if signature_end == 0 || signature_end > block.content.len() {
         return crate::sub_splitter::split_code_review_units(block);
     }
@@ -653,9 +673,11 @@ fn split_function_like_review_units(block: &ParentBlock<'_>) -> Result<Vec<Block
 
     let body = &block.content[signature_end..];
     let mut start = 0usize;
+
     for gap in paragraph_break_regex().find_iter(body) {
         if start < gap.start() {
             let chunk = &body[start..gap.start()];
+
             if !chunk.is_empty() {
                 blocks.push(create_sub_block(
                     block,
@@ -682,6 +704,7 @@ fn split_function_like_review_units(block: &ParentBlock<'_>) -> Result<Vec<Block
 
     if start < body.len() {
         let chunk = &body[start..];
+
         if !chunk.is_empty() {
             blocks.push(create_sub_block(
                 block,
@@ -719,33 +742,41 @@ fn signature_end_for_function_body(content: &str, body_start: usize) -> usize {
 fn advance_past_brace(content: &str, brace_index: usize) -> usize {
     let mut end = brace_index.saturating_add(1);
     let bytes = content.as_bytes();
+
     if bytes.get(end) == Some(&b'\r') && bytes.get(end + 1) == Some(&b'\n') {
         end += 2;
     } else if bytes.get(end) == Some(&b'\n') {
         end += 1;
     }
+
     end.min(content.len())
 }
 
 fn advance_past_trivia(content: &str, mut index: usize) -> usize {
     let bytes = content.as_bytes();
+
     while let Some(byte) = bytes.get(index) {
         if !byte.is_ascii_whitespace() {
             break;
         }
+
         index += 1;
     }
+
     index.min(content.len())
 }
 
 fn classify_review_chunk(chunk: &str) -> BlockKind {
     let trimmed = chunk.trim();
+
     if trimmed.is_empty() {
         return BlockKind::Gap;
     }
+
     if trimmed.chars().all(|ch| matches!(ch, '}' | ';')) {
         return BlockKind::Gap;
     }
+
     if code_comments::chunk_is_comment_only(chunk, CommentSyntax::of(Language::Dart)) {
         BlockKind::Comment
     } else {
@@ -779,6 +810,7 @@ fn split_type_like_review_units(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
     };
 
     let spans = collect_type_member_spans(type_node, &block.content);
+
     if spans.is_empty() {
         return crate::sub_splitter::split_code_review_units(block);
     }
@@ -806,6 +838,7 @@ fn review_unit_blocks_from_spans(
                 Vec::new(),
             )?);
         }
+
         blocks.push(create_sub_block(
             block,
             &block.content[span.start_byte..span.end_byte],
@@ -838,6 +871,7 @@ fn find_named_descendant<'a>(node: Node<'a>, kind: &str) -> Option<Node<'a>> {
 
 fn find_named_descendant_any<'a>(node: Node<'a>, kinds: &[&str]) -> Option<Node<'a>> {
     let mut stack = vec![node];
+
     while let Some(current) = stack.pop() {
         if kinds.iter().any(|kind| *kind == current.kind()) {
             return Some(current);
@@ -888,11 +922,13 @@ fn create_sub_block(
         block.content, text,
         "Dart sub-split range must name content"
     );
+
     for tag in tags {
         if !block.tags.iter().any(|existing| existing == &tag) {
             block.tags.push(tag);
         }
     }
+
     Ok(block)
 }
 
@@ -916,6 +952,7 @@ mod tests {
 
         assert_eq!(rebuilt, source);
     }
+
     #[test]
     fn split_top_level_handles_declaration_wrappers() -> Result<()> {
         let source = "\
@@ -959,6 +996,7 @@ set topLevelName(String value) {}\n";
             blocks.iter().any(|block| block.kind == BlockKind::Function
                 && block.content.contains("set topLevelName"))
         );
+
         Ok(())
     }
 }

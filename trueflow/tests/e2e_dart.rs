@@ -55,6 +55,7 @@ fn test_dart_fixture_scan_detects_language_and_structural_blocks() -> Result<()>
     ] {
         assert!(kinds.contains(&expected_kind), "kinds={kinds:?}");
     }
+
     assert!(
         kinds.contains(&"import") || kinds.contains(&"Imports"),
         "kinds={kinds:?}"

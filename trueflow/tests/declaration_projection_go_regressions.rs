@@ -11,6 +11,7 @@ fn exact_range(source: &str, text: &str) -> Result<Range<usize>> {
     let start = source
         .find(text)
         .with_context(|| format!("fixture does not contain {text:?}"))?;
+
     Ok(start..start + text.len())
 }
 
@@ -26,18 +27,23 @@ fn is_fully_owned(range: &Range<usize>, components: &[SourceComponent]) -> bool 
     owned_ranges.sort_by_key(|owned| (owned.start, owned.end));
 
     let mut next_unowned_byte = range.start;
+
     for owned in owned_ranges {
         if owned.end <= next_unowned_byte {
             continue;
         }
+
         if owned.start > next_unowned_byte {
             return false;
         }
+
         next_unowned_byte = owned.end.min(range.end);
+
         if next_unowned_byte == range.end {
             return true;
         }
     }
+
     false
 }
 

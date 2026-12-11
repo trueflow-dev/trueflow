@@ -209,6 +209,7 @@ fn test_ocaml_function_and_module_sub_blocks_are_reviewable() -> Result<()> {
         .filter(|block| block.kind != BlockKind::Gap)
         .map(|block| block.kind)
         .collect::<Vec<_>>();
+
     for expected in [
         BlockKind::Struct,
         BlockKind::Enum,
@@ -221,6 +222,7 @@ fn test_ocaml_function_and_module_sub_blocks_are_reviewable() -> Result<()> {
             "module_kinds={module_kinds:?}"
         );
     }
+
     assert!(
         !module_kinds.contains(&BlockKind::Paragraph),
         "module_kinds={module_kinds:?}"

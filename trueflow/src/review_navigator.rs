@@ -16,6 +16,7 @@ impl ReviewNavigator {
     pub fn new(tree: Tree, unreviewed_blocks: HashSet<TreeNodeId>) -> Result<Self> {
         let root = tree.root();
         let visible = VisibleState::from_blocks(&tree, unreviewed_blocks);
+
         Ok(Self {
             visible_nodes: visible.nodes,
             visible_block_nodes: visible.block_nodes,
@@ -134,18 +135,24 @@ impl ReviewNavigator {
             let Some(count) = self.visible_block_descendant_counts.get_mut(&ancestor) else {
                 continue;
             };
+
             *count = count.saturating_sub(1);
+
             if *count == 0 {
                 self.visible_block_descendant_counts.remove(&ancestor);
+
                 if ancestor != self.tree.root() {
                     self.visible_nodes.remove(&ancestor);
                 }
             }
         }
+
         self.visible_nodes.insert(self.tree.root());
+
         if !self.is_visible(self.current) {
             self.jump_root();
         }
+
         true
     }
 
@@ -162,6 +169,7 @@ impl ReviewNavigator {
                 block_id,
             );
         }
+
         self.visible_nodes.insert(self.tree.root());
     }
 
@@ -179,36 +187,46 @@ impl ReviewNavigator {
     pub fn visible_descendant_block_ids(&self, root: TreeNodeId) -> Vec<TreeNodeId> {
         let mut blocks = Vec::with_capacity(self.count_visible_descendant_blocks(root));
         let mut stack = vec![root];
+
         while let Some(node_id) = stack.pop() {
             if !self.is_visible(node_id) {
                 continue;
             }
+
             let node = self.tree.node(node_id);
+
             if self.visible_block_nodes.contains(&node_id) {
                 blocks.push(node_id);
             }
+
             for child in node.children.iter().rev() {
                 stack.push(*child);
             }
         }
+
         blocks
     }
 
     pub fn visible_descendant_block_id_set(&self, root: TreeNodeId) -> HashSet<TreeNodeId> {
         let mut blocks = HashSet::with_capacity(self.count_visible_descendant_blocks(root));
         let mut stack = vec![root];
+
         while let Some(node_id) = stack.pop() {
             if !self.is_visible(node_id) {
                 continue;
             }
+
             let node = self.tree.node(node_id);
+
             if self.visible_block_nodes.contains(&node_id) {
                 blocks.insert(node_id);
             }
+
             for child in node.children.iter().rev() {
                 stack.push(*child);
             }
         }
+
         blocks
     }
 
@@ -224,28 +242,35 @@ impl ReviewNavigator {
         let siblings = &self.tree.node(parent).children;
         let mut visible_index = 0usize;
         let mut current_index = None;
+
         for &child in siblings {
             if !self.is_visible(child) {
                 continue;
             }
+
             if child == node_id {
                 current_index = Some(visible_index);
                 break;
             }
+
             visible_index += 1;
         }
 
         let target_index = current_index?.checked_add_signed(offset)?;
         let mut visible_index = 0usize;
+
         for &child in siblings {
             if !self.is_visible(child) {
                 continue;
             }
+
             if visible_index == target_index {
                 return Some(child);
             }
+
             visible_index += 1;
         }
+
         None
     }
 }
@@ -263,6 +288,7 @@ impl VisibleState {
             block_nodes: HashSet::new(),
             block_descendant_counts: HashMap::new(),
         };
+
         for block_id in block_ids {
             add_visible_block_path(
                 tree,
@@ -272,6 +298,7 @@ impl VisibleState {
                 block_id,
             );
         }
+
         state.nodes.insert(tree.root());
         state
     }

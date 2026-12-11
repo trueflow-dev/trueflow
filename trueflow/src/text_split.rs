@@ -23,8 +23,10 @@ where
 
     for mat in re.find_iter(content) {
         let end_offset = mat.start();
+
         if start_offset < end_offset {
             let chunk = &content[start_offset..end_offset];
+
             if !chunk.is_empty() {
                 blocks.push(make_block(chunk, start_offset, end_offset, false));
             }
@@ -38,6 +40,7 @@ where
 
     if start_offset < content.len() {
         let chunk = &content[start_offset..];
+
         if !chunk.is_empty() {
             blocks.push(make_block(chunk, start_offset, content.len(), false));
         }

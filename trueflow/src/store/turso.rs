@@ -205,8 +205,9 @@ impl TursoStoreBackend {
         &self.db_path
     }
 
-    /// Executes a read-only database operation if the database file already exists.
-    /// Returns `Ok(None)` without creating any files or directories when absent.
+    /// Executes a read-only database operation if the database file already
+    /// exists. Returns `Ok(None)` without creating any files or directories
+    /// when absent.
     pub(crate) fn with_existing_read<F, Fut, T>(&self, operation: F) -> Result<Option<T>>
     where
         F: FnOnce(Connection) -> Fut,
@@ -215,10 +216,12 @@ impl TursoStoreBackend {
         if !self.db_path.exists() {
             return Ok(None);
         }
+
         with_db_lock(&self.db_path, LockMode::Shared, || {
             if !self.db_path.exists() {
                 return Ok(None);
             }
+
             let path_str = db_path_str(&self.db_path)?;
             let value = block_on_turso(async move {
                 let db = open_local_database(path_str, OpenAccessMode::ReadOnly).await?;
@@ -230,11 +233,13 @@ impl TursoStoreBackend {
                 drop(db);
                 Ok::<T, anyhow::Error>(result)
             })?;
+
             Ok(Some(value))
         })
     }
 
-    /// Executes a read-write database operation, initializing the database and schema if needed.
+    /// Executes a read-write database operation, initializing the database and
+    /// schema if needed.
     pub(crate) fn with_write<F, Fut, T>(&self, operation: F) -> Result<T>
     where
         F: FnOnce(Connection) -> Fut,
@@ -250,8 +255,10 @@ impl TursoStoreBackend {
                 )
             })?;
         }
+
         with_db_lock(&self.db_path, LockMode::Exclusive, || {
             let path_str = db_path_str(&self.db_path)?;
+
             block_on_turso(async move {
                 let db = open_local_database(path_str, OpenAccessMode::ReadWrite).await?;
                 let mut conn = db
@@ -269,6 +276,7 @@ impl TursoStoreBackend {
         let Some(records) = self.with_existing_read(read_all_records_conn)? else {
             return Ok(Vec::new());
         };
+
         Ok(records)
     }
 
@@ -280,6 +288,7 @@ impl TursoStoreBackend {
         if records.is_empty() {
             return Ok(());
         }
+
         let encoded_rows = records
             .iter()
             .map(record_to_params)
@@ -294,17 +303,20 @@ impl TursoStoreBackend {
                 .prepare(INSERT_REVIEW_RECORD_SQL)
                 .await
                 .context("failed to prepare TursoDB review record insert statement")?;
+
             for params in encoded_rows {
                 insert_stmt
                     .execute(params)
                     .await
                     .context("failed to insert review record into TursoDB")?;
             }
+
             drop(insert_stmt);
             increment_review_generation(&tx).await?;
             tx.commit()
                 .await
                 .context("failed to commit TursoDB append transaction")?;
+
             Ok(())
         })
     }
@@ -315,11 +327,13 @@ impl TursoStoreBackend {
     {
         if !self.db_path.exists() {
             let (replacement, out) = transform(Vec::new())?;
+
             if let Some(records) = replacement
                 && !records.is_empty()
             {
                 self.append_batch(&records)?;
             }
+
             return Ok(out);
         }
 
@@ -330,6 +344,7 @@ impl TursoStoreBackend {
                 .context("failed to start TursoDB rewrite transaction")?;
             let current_records = read_all_records_on(&tx).await?;
             let (replacement, out) = transform(current_records)?;
+
             if let Some(records) = replacement {
                 let encoded_rows = records
                     .iter()
@@ -338,11 +353,13 @@ impl TursoStoreBackend {
                 tx.execute("DELETE FROM review_records", ())
                     .await
                     .context("failed to clear review_records during rewrite")?;
+
                 if !encoded_rows.is_empty() {
                     let mut insert_stmt = tx
                         .prepare(INSERT_REVIEW_RECORD_SQL)
                         .await
                         .context("failed to prepare TursoDB review record rewrite statement")?;
+
                     for params in encoded_rows {
                         insert_stmt
                             .execute(params)
@@ -350,6 +367,7 @@ impl TursoStoreBackend {
                             .context("failed to insert rewritten review record into TursoDB")?;
                     }
                 }
+
                 increment_review_generation(&tx).await?;
                 tx.commit()
                     .await
@@ -359,6 +377,7 @@ impl TursoStoreBackend {
                     .await
                     .context("failed to roll back no-op TursoDB rewrite transaction")?;
             }
+
             Ok(out)
         })
     }
@@ -373,6 +392,7 @@ impl TursoStoreBackend {
                 )
                 .await
                 .context("failed to query review_records fingerprint")?;
+
             let Some(row) = rows
                 .next()
                 .await
@@ -380,10 +400,12 @@ impl TursoStoreBackend {
             else {
                 bail!("review_records fingerprint query returned no rows");
             };
+
             let count_i64 = get_required_i64(&row, 0, "record_count")?;
             let record_count = u64::try_from(count_i64)
                 .with_context(|| format!("negative review_records count {count_i64}"))?;
             let max_seq = get_required_i64(&row, 1, "max_seq")?;
+
             Ok(StoreFingerprint::Turso {
                 generation,
                 record_count,
@@ -397,6 +419,7 @@ impl TursoStoreBackend {
                 max_seq: 0,
             });
         };
+
         Ok(fingerprint)
     }
 
@@ -408,6 +431,7 @@ impl TursoStoreBackend {
         limit: Option<usize>,
     ) -> Result<(Vec<Record>, usize)> {
         let (where_clause, filter_params) = build_log_where_clause(verdicts, checks, path_filter);
+
         let Some(result) = self.with_existing_read(|conn| async move {
             let count_sql = format!("SELECT COUNT(*) FROM review_records{where_clause}");
             let mut count_rows = conn
@@ -431,6 +455,7 @@ impl TursoStoreBackend {
                 "{SELECT_REVIEW_RECORDS_COLUMNS}{where_clause} ORDER BY timestamp DESC, seq DESC"
             );
             let mut select_params = filter_params;
+
             if let Some(max_items) = limit {
                 let limit_i64 = i64::try_from(max_items).with_context(|| {
                     format!("log limit {max_items} exceeds SQLite integer range")
@@ -445,6 +470,7 @@ impl TursoStoreBackend {
                 .await
                 .context("failed to query log records from TursoDB")?;
             let mut records = Vec::new();
+
             while let Some(row) = rows
                 .next()
                 .await
@@ -452,11 +478,13 @@ impl TursoStoreBackend {
             {
                 records.push(row_to_record(&row)?);
             }
+
             Ok((records, total_matching))
         })?
         else {
             return Ok((Vec::new(), 0));
         };
+
         Ok(result)
     }
 
@@ -464,12 +492,14 @@ impl TursoStoreBackend {
         let Some(cursor) = self.with_existing_read(read_feedback_cursor_conn)? else {
             return Ok(None);
         };
+
         Ok(cursor)
     }
 
     pub(crate) fn write_feedback_cursor(&self, cursor: &FeedbackCursor) -> Result<()> {
         validate_feedback_cursor_shape(cursor)?;
         let params = feedback_cursor_to_params(cursor)?;
+
         self.with_write(move |mut conn| async move {
             let tx = conn
                 .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -479,6 +509,7 @@ impl TursoStoreBackend {
             tx.commit()
                 .await
                 .context("failed to commit TursoDB feedback cursor transaction")?;
+
             Ok(())
         })
     }
@@ -529,6 +560,7 @@ impl TursoStoreBackend {
                         &current_records,
                         &removed_set,
                     )?;
+
                     Some(feedback_cursor_to_params(&reconciled)?)
                 }
                 None => None,
@@ -538,21 +570,26 @@ impl TursoStoreBackend {
                 .prepare("DELETE FROM review_records WHERE id = ?1")
                 .await
                 .context("failed to prepare TursoDB reset delete statement")?;
+
             for id in &removed_ids {
                 delete_stmt.execute([id.as_str()]).await.with_context(|| {
                     format!("failed to delete review record {id:?} during TursoDB reset")
                 })?;
             }
+
             drop(delete_stmt);
+
             if let Some(cursor_params) = prepared_cursor {
                 write_feedback_cursor_on(&tx, cursor_params).await?;
             }
+
             increment_review_generation(&tx).await?;
             tx.commit()
                 .await
                 .context("failed to commit TursoDB reset transaction")?;
 
             let remaining_count = current_records.len().saturating_sub(removed_ids.len());
+
             Ok(ResetStoreOutcome {
                 removed_ids,
                 remaining_count,
@@ -569,6 +606,7 @@ impl TursoStoreBackend {
                 )
                 .await
                 .context("failed to query github_delivery_ledger from TursoDB")?;
+
             let Some(row) = rows
                 .next()
                 .await
@@ -576,14 +614,17 @@ impl TursoStoreBackend {
             else {
                 return Ok(None);
             };
+
             let version_i64 = get_required_i64(&row, 0, "version")?;
             let version = u32::try_from(version_i64)
                 .with_context(|| format!("invalid GitHub delivery ledger version {version_i64}"))?;
+
             if version != GITHUB_DELIVERY_LEDGER_VERSION {
                 bail!(
                     "GitHub delivery ledger version {version} is unsupported; expected version {GITHUB_DELIVERY_LEDGER_VERSION}; delivery cannot continue safely until remote state is resolved"
                 );
             }
+
             let payload_json = get_required_text(&row, 1, "payload_json")?;
             let ledger = parse_and_validate_ledger_json(&payload_json, "TursoDB github_delivery_ledger")?;
             Ok(Some(ledger))
@@ -591,6 +632,7 @@ impl TursoStoreBackend {
         else {
             return Ok(None);
         };
+
         Ok(ledger)
     }
 
@@ -600,6 +642,7 @@ impl TursoStoreBackend {
             serde_json::to_string(ledger).context("failed to serialize GitHub delivery ledger")?;
         let updated_unix_ms = current_unix_ms_i64();
         let version = i64::from(GITHUB_DELIVERY_LEDGER_VERSION);
+
         self.with_write(move |mut conn| async move {
             let tx = conn
                 .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -620,6 +663,7 @@ impl TursoStoreBackend {
             tx.commit()
                 .await
                 .context("failed to commit TursoDB GitHub delivery ledger transaction")?;
+
             Ok(())
         })
     }
@@ -635,6 +679,7 @@ impl TursoStoreBackend {
                 .await
                 .context("failed to query review_coverage_status_cache from TursoDB")?;
             let mut entries = Vec::new();
+
             while let Some(row) = rows
                 .next()
                 .await
@@ -652,11 +697,13 @@ impl TursoStoreBackend {
                     updated_unix_ms,
                 });
             }
+
             Ok(entries)
         })?
         else {
             return Ok(Vec::new());
         };
+
         Ok(entries)
     }
 
@@ -668,6 +715,7 @@ impl TursoStoreBackend {
             .iter()
             .map(|entry| {
                 let updated = i64::try_from(entry.updated_unix_ms).unwrap_or(i64::MAX);
+
                 vec![
                     Value::Text(entry.cache_key.clone()),
                     Value::Text(entry.review_db_fingerprint.clone()),
@@ -685,6 +733,7 @@ impl TursoStoreBackend {
             tx.execute("DELETE FROM review_coverage_status_cache", ())
                 .await
                 .context("failed to clear review_coverage_status_cache in TursoDB")?;
+
             if !rows.is_empty() {
                 let mut insert_stmt = tx
                     .prepare(
@@ -697,6 +746,7 @@ impl TursoStoreBackend {
                     )
                     .await
                     .context("failed to prepare review_coverage_status_cache insert statement")?;
+
                 for params in rows {
                     insert_stmt
                         .execute(params)
@@ -704,9 +754,11 @@ impl TursoStoreBackend {
                         .context("failed to insert review_coverage_status_cache row in TursoDB")?;
                 }
             }
+
             tx.commit()
                 .await
                 .context("failed to commit TursoDB coverage status cache transaction")?;
+
             Ok(())
         })
     }
@@ -721,6 +773,7 @@ impl TursoStoreBackend {
         let snapshot_key = snapshot_key.to_string();
         let expected_root_hash = expected_root_hash.to_string();
         let expected_options_fingerprint = expected_options_fingerprint.to_string();
+
         let Some(snapshot) = self.with_existing_read(move |conn| async move {
             let mut rows = conn
                 .query(
@@ -730,6 +783,7 @@ impl TursoStoreBackend {
                 )
                 .await
                 .context("failed to query scan_cache_snapshots from TursoDB")?;
+
             let Some(row) = rows
                 .next()
                 .await
@@ -737,6 +791,7 @@ impl TursoStoreBackend {
             else {
                 return Ok(None);
             };
+
             drop(rows);
 
             let format_version_i64 = get_required_i64(&row, 0, "format_version")?;
@@ -764,6 +819,7 @@ impl TursoStoreBackend {
                 .await
                 .context("failed to query scan_cache_files from TursoDB")?;
             let mut files = Vec::new();
+
             while let Some(file_row) = file_rows
                 .next()
                 .await
@@ -801,12 +857,14 @@ impl TursoStoreBackend {
         else {
             return Ok(None);
         };
+
         Ok(snapshot)
     }
 
     pub(crate) fn write_scan_cache_snapshot(&self, write: TursoScanCacheWrite) -> Result<()> {
         let mut total_payload_bytes = 0_u64;
         let mut encoded_files = Vec::with_capacity(write.files.len());
+
         for file in write.files {
             let path_bytes = u64::try_from(file.path.len()).unwrap_or(u64::MAX);
             let outcome_bytes = u64::try_from(file.outcome_json.len()).unwrap_or(u64::MAX);
@@ -914,6 +972,7 @@ impl TursoStoreBackend {
                     )
                     .await
                     .context("failed to prepare scan_cache_files insert statement")?;
+
                 for params in encoded_files {
                     insert_stmt
                         .execute(params)
@@ -927,6 +986,7 @@ impl TursoStoreBackend {
             tx.commit()
                 .await
                 .context("failed to commit TursoDB scan cache transaction")?;
+
             Ok(())
         })
     }
@@ -985,6 +1045,7 @@ async fn evict_excess_scan_cache_snapshots(
         .context("failed to query scan_cache_snapshots for eviction")?;
     let mut snapshots = Vec::new();
     let mut total_bytes = 0_u64;
+
     while let Some(row) = rows
         .next()
         .await
@@ -996,9 +1057,11 @@ async fn evict_excess_scan_cache_snapshots(
         total_bytes = total_bytes.saturating_add(bytes);
         snapshots.push((key, bytes));
     }
+
     drop(rows);
 
     let mut remaining = snapshots.len();
+
     if remaining <= max_snapshots && total_bytes <= max_bytes {
         return Ok(());
     }
@@ -1007,9 +1070,11 @@ async fn evict_excess_scan_cache_snapshots(
         if remaining <= max_snapshots && total_bytes <= max_bytes {
             break;
         }
+
         if key == keep_snapshot_key {
             continue;
         }
+
         conn.execute(
             "DELETE FROM scan_cache_files WHERE snapshot_key = ?1",
             vec![Value::Text(key.clone())],
@@ -1035,6 +1100,7 @@ pub(crate) fn current_unix_ms_i64() -> i64 {
         .ok()
         .map(|duration| duration.as_millis())
         .unwrap_or_default();
+
     i64::try_from(millis).unwrap_or(i64::MAX)
 }
 
@@ -1051,6 +1117,7 @@ async fn read_feedback_cursor_on(conn: &Connection) -> Result<Option<FeedbackCur
         )
         .await
         .context("failed to query feedback_cursor from TursoDB")?;
+
     let Some(row) = rows
         .next()
         .await
@@ -1094,6 +1161,7 @@ fn feedback_cursor_to_params(cursor: &FeedbackCursor) -> Result<Vec<Value>> {
     })?;
     let pending_json = serde_json::to_string(&cursor.pending_record_ids)
         .context("failed to serialize feedback cursor pending_record_ids")?;
+
     Ok(vec![
         Value::Integer(1),
         Value::Integer(i64::from(cursor.version)),
@@ -1118,6 +1186,7 @@ async fn write_feedback_cursor_on(conn: &Connection, params: Vec<Value>) -> Resu
     )
     .await
     .context("failed to persist feedback_cursor in TursoDB")?;
+
     Ok(())
 }
 
@@ -1132,6 +1201,7 @@ async fn open_local_database(path_str: &str, mode: OpenAccessMode) -> Result<Dat
         OpenAccessMode::ReadOnly => Builder::new_local(path_str).read_only(true),
         OpenAccessMode::ReadWrite => Builder::new_local(path_str),
     };
+
     builder
         .build()
         .await
@@ -1146,6 +1216,7 @@ async fn verify_existing_schema(conn: &Connection, path_str: &str) -> Result<()>
         )
         .await
         .with_context(|| format!("failed to inspect TursoDB schema at {path_str}"))?;
+
     let Some(_) = table_rows
         .next()
         .await
@@ -1153,6 +1224,7 @@ async fn verify_existing_schema(conn: &Connection, path_str: &str) -> Result<()>
     else {
         bail!("TursoDB at {path_str} is missing schema_meta table");
     };
+
     drop(table_rows);
 
     verify_schema_version_row(conn, path_str).await
@@ -1184,6 +1256,7 @@ async fn ensure_schema(conn: &mut Connection, path_str: &str) -> Result<()> {
         )
         .await
         .with_context(|| format!("failed to inspect existing tables at {path_str}"))?;
+
     if any_table
         .next()
         .await
@@ -1192,6 +1265,7 @@ async fn ensure_schema(conn: &mut Connection, path_str: &str) -> Result<()> {
     {
         bail!("TursoDB at {path_str} contains tables without Trueflow schema_meta");
     }
+
     drop(any_table);
 
     let tx = conn
@@ -1200,6 +1274,7 @@ async fn ensure_schema(conn: &mut Connection, path_str: &str) -> Result<()> {
         .with_context(|| {
             format!("failed to begin TursoDB schema init transaction at {path_str}")
         })?;
+
     for statement in SCHEMA_STATEMENTS {
         tx.execute(statement, ())
             .await
@@ -1233,6 +1308,7 @@ async fn verify_schema_version_row(conn: &Connection, path_str: &str) -> Result<
         )
         .await
         .with_context(|| format!("failed to query schema_version at {path_str}"))?;
+
     let Some(row) = rows
         .next()
         .await
@@ -1240,15 +1316,18 @@ async fn verify_schema_version_row(conn: &Connection, path_str: &str) -> Result<
     else {
         bail!("TursoDB at {path_str} is missing schema_meta.schema_version");
     };
+
     let raw_version = get_required_text(&row, 0, "schema_version")?;
     let version = raw_version.parse::<u32>().with_context(|| {
         format!("TursoDB at {path_str} has invalid schema_version {raw_version:?}")
     })?;
+
     if version != TURSO_SCHEMA_VERSION {
         bail!(
             "unsupported TursoDB schema version {version} at {path_str}; expected {TURSO_SCHEMA_VERSION}"
         );
     }
+
     Ok(())
 }
 
@@ -1263,6 +1342,7 @@ pub(crate) async fn read_all_records_on(conn: &Connection) -> Result<Vec<Record>
         .await
         .context("failed to query review_records from TursoDB")?;
     let mut records = Vec::new();
+
     while let Some(row) = rows
         .next()
         .await
@@ -1270,6 +1350,7 @@ pub(crate) async fn read_all_records_on(conn: &Connection) -> Result<Vec<Record>
     {
         records.push(row_to_record(&row)?);
     }
+
     Ok(records)
 }
 
@@ -1281,6 +1362,7 @@ pub(crate) async fn read_review_generation(conn: &Connection) -> Result<u64> {
         )
         .await
         .context("failed to query review_generation from TursoDB")?;
+
     let Some(row) = rows
         .next()
         .await
@@ -1288,7 +1370,9 @@ pub(crate) async fn read_review_generation(conn: &Connection) -> Result<u64> {
     else {
         return Ok(0);
     };
+
     let raw = get_required_text(&row, 0, "review_generation")?;
+
     raw.parse::<u64>()
         .with_context(|| format!("invalid review_generation value {raw:?} in TursoDB"))
 }
@@ -1301,6 +1385,7 @@ pub(crate) async fn increment_review_generation(conn: &Connection) -> Result<u64
     )
     .await
     .context("failed to update review_generation in TursoDB")?;
+
     Ok(next)
 }
 
@@ -1362,6 +1447,7 @@ fn build_log_where_clause(
 
 fn escape_like_pattern(raw: &str) -> String {
     let mut escaped = String::with_capacity(raw.len());
+
     for ch in raw.chars() {
         match ch {
             '\\' | '%' | '_' => {
@@ -1371,6 +1457,7 @@ fn escape_like_pattern(raw: &str) -> String {
             _ => escaped.push(ch),
         }
     }
+
     escaped
 }
 
@@ -1479,6 +1566,7 @@ pub(crate) fn record_to_params(record: &Record) -> Result<Vec<Value>> {
 
 fn row_to_record(row: &Row) -> Result<Record> {
     let seq = get_required_i64(row, 0, "seq")?;
+
     decode_record_row(row)
         .with_context(|| format!("review history contains malformed record at seq {seq}"))
 }
@@ -1583,6 +1671,7 @@ fn decode_record_row(row: &Row) -> Result<Record> {
         .map(|json| serde_json::from_str::<DeclarationRecordLocator>(&json))
         .transpose()
         .context("failed to parse declaration_locator_json")?;
+
     match (&declaration_locator, &declaration_path, &declaration_key) {
         (Some(locator), Some(path), Some(key)) => {
             if locator.path.as_str() != path.as_str()
@@ -1643,6 +1732,7 @@ fn decode_record_row(row: &Row) -> Result<Record> {
     };
 
     let expected_effective = record.effective_revision().map(CommitId::as_str);
+
     if stored_effective_revision.as_deref() != expected_effective {
         bail!(
             "effective_revision column {stored_effective_revision:?} does not match record effective revision {expected_effective:?}"
@@ -1729,6 +1819,7 @@ fn canonicalize_lock_key(path: &Path) -> PathBuf {
         .filter(|dir| !dir.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
     let canonical_parent = fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf());
+
     match path.file_name() {
         Some(name) => canonical_parent.join(name),
         None => canonical_parent,
@@ -1748,6 +1839,7 @@ fn process_rwlock_for_path(lock_path: &Path) -> Arc<RwLock<()>> {
     let mut guard = registry
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+
     Arc::clone(
         guard
             .entry(key)
@@ -1772,6 +1864,7 @@ fn with_db_lock<T>(
     let process_lock = process_rwlock_for_path(&lock_path);
     let _read_guard;
     let _write_guard;
+
     match mode {
         LockMode::Shared => {
             _read_guard = Some(
@@ -1790,6 +1883,7 @@ fn with_db_lock<T>(
             );
         }
     }
+
     let file = OpenOptions::new()
         .read(true)
         .write(true)
@@ -1797,6 +1891,7 @@ fn with_db_lock<T>(
         .truncate(false)
         .open(&lock_path)
         .with_context(|| format!("failed to open TursoDB lock file {}", lock_path.display()))?;
+
     match mode {
         LockMode::Shared => file.lock_shared().with_context(|| {
             format!(
@@ -1808,6 +1903,7 @@ fn with_db_lock<T>(
             .lock_exclusive()
             .with_context(|| format!("failed to lock TursoDB lock file {}", lock_path.display()))?,
     }
+
     let _file_guard = FileLockGuard(file);
     action()
 }
@@ -1840,6 +1936,7 @@ pub(crate) fn block_on_turso<F: Future>(future: F) -> F::Output {
 
     loop {
         waker_state.woken.store(false, Ordering::Release);
+
         match future.as_mut().poll(&mut cx) {
             Poll::Ready(output) => return output,
             Poll::Pending => {

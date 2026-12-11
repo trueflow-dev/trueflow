@@ -28,9 +28,11 @@ const MAX_DECLARATION_CAPTURE_BYTES: u64 = 4 * 1024 * 1024;
 
 fn write_sparse_source(repo: &TestRepo, path: &str, byte_len: u64) -> Result<()> {
     let absolute = repo.path.join(path);
+
     if let Some(parent) = absolute.parent() {
         std::fs::create_dir_all(parent)?;
     }
+
     std::fs::File::create(absolute)?.set_len(byte_len)?;
     Ok(())
 }
@@ -64,12 +66,14 @@ fn assert_capture_limit_rejection(
         "capture must enforce byte limits before capture finalization; error: {error:#}"
     );
     let message = format!("{error:#}");
+
     for fragment in required_error_fragments {
         assert!(
             message.contains(fragment),
             "capture limit error must contain {fragment:?}; actual error: {message}"
         );
     }
+
     Ok(())
 }
 
@@ -123,6 +127,7 @@ fn dirty_query(paths: &[&str]) -> Result<ResolvedReviewQuery> {
         .iter()
         .map(|path| RepoPath::new(*path).map(ChangedPath::identity))
         .collect::<Result<HashSet<_>>>()?;
+
     Ok(worktree_query(ReviewPathSelection::scoped(
         HashSet::new(),
         Vec::new(),
@@ -221,9 +226,11 @@ fn all_file_and_dir_worktree_scopes_capture_only_selected_supported_sources_byte
             "export function café(): string { return \"coffee\"; }\n",
         ),
     ];
+
     for (path, _, source) in sources {
         repo.write(path, source)?;
     }
+
     repo.commit_all("supported sources")?;
     let head = commit_id(&repo, "HEAD")?;
 
@@ -731,11 +738,13 @@ fn capture_budget_rejects_aggregate_selected_sources_before_finalization() -> Re
         1,
     ];
     let mut selected = HashSet::new();
+
     for (index, source_size) in source_sizes.into_iter().enumerate() {
         let path = format!("src/selected_{index}.rs");
         write_sparse_source(&repo, &path, source_size)?;
         selected.insert(RepoPath::new(path)?);
     }
+
     assert_eq!(
         source_sizes.into_iter().sum::<u64>(),
         MAX_DECLARATION_CAPTURE_BYTES + 1
@@ -792,6 +801,7 @@ fn unsupported_language_non_utf8_or_large_file_does_not_block_supported_declarat
             "{scope}"
         );
     }
+
     Ok(())
 }
 
@@ -848,6 +858,7 @@ fn invalid_utf8_projectable_file_is_a_per_file_diagnostic() -> Result<()> {
             "{scope}"
         );
     }
+
     Ok(())
 }
 

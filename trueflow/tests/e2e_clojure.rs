@@ -63,6 +63,7 @@ fn test_clojure_fixture_detects_language_and_structural_blocks() -> Result<()> {
             "expected {expected_kind} block in Clojure fixture (kinds={lib_kinds:?})"
         );
     }
+
     assert!(
         lib_kinds.contains(&"FunctionSignature"),
         "expected protocol method signature blocks in Clojure fixture (kinds={lib_kinds:?})"

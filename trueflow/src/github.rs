@@ -42,6 +42,7 @@ pub fn materialize_pending_review_delivery_body(
         owned_body = format!("{body}\n{TRUEFLOW_PENDING_REVIEW_MARKER}");
         &owned_body
     };
+
     append_trueflow_delivery_marker(
         body,
         &format!(
@@ -74,11 +75,13 @@ pub fn parse_trueflow_delivery_marker(body: &str) -> Result<Option<GitHubDeliver
                 anyhow!("trueflow delivery marker is missing its closing comment delimiter")
             })?;
         let marker = parse_trueflow_delivery_marker_content(marker_body[..marker_end].trim())?;
+
         if parsed_marker.replace(marker).is_some() {
             return Err(anyhow!(
                 "trueflow delivery body contains multiple delivery markers"
             ));
         }
+
         remaining = &marker_body[marker_end + TRUEFLOW_DELIVERY_MARKER_CLOSE.len()..];
     }
 
@@ -91,6 +94,7 @@ fn append_trueflow_delivery_marker(body: &str, marker_content: &str) -> Result<S
             "trueflow delivery body already contains a delivery marker"
         ));
     }
+
     Ok(format!(
         "{body}\n<!-- trueflow:delivery:{marker_content} -->"
     ))
@@ -106,28 +110,34 @@ fn validated_delivery_operation_id(operation_id: &str) -> Result<&str> {
             "trueflow delivery operation id must contain only ASCII letters, digits, or hyphens"
         ));
     }
+
     Ok(operation_id)
 }
 
 fn parse_trueflow_delivery_marker_content(content: &str) -> Result<GitHubDeliveryMarker> {
     let fields = content.split_ascii_whitespace().collect::<Vec<_>>();
+
     let Some(version) = fields.first() else {
         return Err(anyhow!("trueflow delivery marker is empty"));
     };
+
     if *version != "v1" {
         return Err(anyhow!(
             "unsupported trueflow delivery marker version {version:?}"
         ));
     }
+
     let Some(kind) = fields.get(1).and_then(|field| field.strip_prefix("kind=")) else {
         return Err(anyhow!("trueflow delivery marker is missing kind"));
     };
+
     let Some(operation_id) = fields
         .get(2)
         .and_then(|field| field.strip_prefix("operation="))
     else {
         return Err(anyhow!("trueflow delivery marker is missing operation"));
     };
+
     let operation_id = validated_delivery_operation_id(operation_id)?.to_string();
 
     match kind {
@@ -137,6 +147,7 @@ fn parse_trueflow_delivery_marker_content(content: &str) -> Result<GitHubDeliver
                     "trueflow pending-review delivery marker is missing head"
                 ));
             };
+
             Ok(GitHubDeliveryMarker::CreatePendingReview {
                 operation_id,
                 head_sha: CommitId::new(head_sha)
@@ -174,6 +185,7 @@ pub enum PullRequestRef {
 impl PullRequestRef {
     pub fn from_cli(raw: &str) -> Result<Self> {
         let raw = raw.trim();
+
         if raw.is_empty() {
             return Err(anyhow!(
                 "pull request reference cannot be empty ({PULL_REQUEST_REFERENCE_HELP})"
@@ -433,6 +445,7 @@ fn build_add_pull_request_review_thread_request(
         subject_type: PullRequestReviewThreadSubjectType::Line,
         client_mutation_id: operation_id,
     };
+
     serde_json::to_string(&serde_json::json!({
         "query": ADD_PULL_REQUEST_REVIEW_THREAD_MUTATION,
         "variables": { "input": input },
@@ -474,6 +487,7 @@ pub trait GitHubClient {
         comment: &GitHubInlineComment,
         operation_id: &str,
     ) -> Result<PostedPullRequestReviewThread>;
+
     fn update_pending_pull_request_review_body(
         &self,
         _pr: &ResolvedPullRequestRef,
@@ -515,6 +529,7 @@ impl GitHubClient for GhGitHubClient {
                 pr.owner, pr.repo, pr.number
             ),
         )?;
+
         parse_pull_request_metadata(pr, &pull_json, &commits_json)
     }
 
@@ -526,6 +541,7 @@ impl GitHubClient for GhGitHubClient {
     ) -> Result<PostedPullRequestReview> {
         let marker = parse_trueflow_delivery_marker(&draft.body)?
             .context("pending review draft did not include a trueflow delivery marker")?;
+
         let GitHubDeliveryMarker::CreatePendingReview {
             operation_id,
             head_sha: marker_head_sha,
@@ -535,6 +551,7 @@ impl GitHubClient for GhGitHubClient {
                 "pending review draft included a review-thread delivery marker"
             ));
         };
+
         if marker_head_sha != *head_sha {
             return Err(anyhow!(
                 "pending review delivery marker head {marker_head_sha} did not match requested head {head_sha}"
@@ -581,9 +598,11 @@ impl GitHubClient for GhGitHubClient {
                 "cannot update a pending review with a zero database id"
             ));
         }
+
         if body.trim().is_empty() {
             return Err(anyhow!("cannot update a pending review with a blank body"));
         }
+
         let endpoint = format!(
             "repos/{}/{}/pulls/{}/reviews/{review_id}",
             pr.owner, pr.repo, pr.number
@@ -591,6 +610,7 @@ impl GitHubClient for GhGitHubClient {
         let request = serde_json::to_string(&serde_json::json!({ "body": body }))?;
         let response = run_gh_api_with_body(&pr.host, "PATCH", &endpoint, &request)?;
         let review = parse_posted_pull_request_review(&response)?;
+
         if review.id != review_id {
             return Err(anyhow!(
                 "GitHub updated pending review {} but acknowledged review {}",
@@ -598,13 +618,16 @@ impl GitHubClient for GhGitHubClient {
                 review.id
             ));
         }
+
         if review.state != PullRequestReviewState::Pending {
             return Err(anyhow!(
                 "GitHub review {review_id} was no longer pending after its body update"
             ));
         }
+
         Ok(review)
     }
+
     fn pull_request_delivery_snapshot(
         &self,
         pr: &ResolvedPullRequestRef,
@@ -613,6 +636,7 @@ impl GitHubClient for GhGitHubClient {
         let head_sha = fetch_pull_request_delivery_head(pr, number)?;
         let reviews = fetch_pull_request_delivery_reviews(pr, number)?;
         let mut threads = fetch_pull_request_delivery_threads(pr, number)?;
+
         for thread in &mut threads {
             thread.comments = fetch_pull_request_delivery_thread_comments(pr, &thread.node_id)?;
             thread.review_node_id = Some(pull_request_delivery_thread_review_node_id(
@@ -654,9 +678,11 @@ impl GitHubClient for GhGitHubClient {
             "repos/{}/{}/pulls/{}/reviews/{review_id}",
             pr.owner, pr.repo, pr.number
         );
+
         let Some(response) = run_gh_api_optional(&pr.host, &endpoint)? else {
             return Ok(None);
         };
+
         Ok(Some(parse_posted_pull_request_review(&response)?))
     }
 }
@@ -686,6 +712,7 @@ where
     let resolved = resolve_pull_request_ref(requested, &remotes)?;
     let remote = select_matching_remote(&resolved, &remotes)?;
     let metadata = client.resolve_pull_request(&resolved)?;
+
     if !remote.matches_pull_request(&metadata.pr) {
         return Err(anyhow!(
             "Current repository remote '{}' points to {}/{}, but PR {} belongs to {}/{}",
@@ -697,6 +724,7 @@ where
             metadata.pr.repo
         ));
     }
+
     fetch(repo_root, &remote.name, &metadata)?;
     Ok(PreparedPullRequestReview { remote, metadata })
 }
@@ -712,6 +740,7 @@ pub fn load_git_remotes(repo_root: &Path) -> Result<Vec<GitRemote>> {
         if output.status.code() == Some(1) {
             return Ok(Vec::new());
         }
+
         return Err(anyhow!(
             "git config failed in {}: {}{}",
             repo_root.display(),
@@ -722,6 +751,7 @@ pub fn load_git_remotes(repo_root: &Path) -> Result<Vec<GitRemote>> {
 
     let stdout = String::from_utf8(output.stdout)
         .with_context(|| format!("git config output was not utf8 in {}", repo_root.display()))?;
+
     parse_git_remotes_config(&stdout, resolve_ssh_host_with_ssh_config)
 }
 
@@ -736,19 +766,25 @@ pub fn parse_git_remotes_config(
 
     for line in raw.lines() {
         let line = line.trim();
+
         if line.is_empty() {
             continue;
         }
+
         let Some(split_index) = line.find(char::is_whitespace) else {
             continue;
         };
+
         let (key, fetch_url) = line.split_at(split_index);
+
         let Some(remote_name) = parse_remote_config_key(key) else {
             continue;
         };
+
         let Some((host, owner, repo)) = parse_remote_repo_identity(fetch_url.trim()) else {
             continue;
         };
+
         let host = match host {
             RemoteHost::Literal(host) => host,
             RemoteHost::Ssh(alias) => match resolved_ssh_hosts.entry(alias) {
@@ -760,6 +796,7 @@ pub fn parse_git_remotes_config(
                             entry.key()
                         )
                     })?;
+
                     entry.insert(resolved).clone()
                 }
             },
@@ -798,6 +835,7 @@ pub fn resolve_pull_request_ref(
             number,
         } => {
             let remote = preferred_remote_for_inference(remotes)?;
+
             Ok(ResolvedPullRequestRef {
                 host: remote.host.clone(),
                 owner: owner.clone(),
@@ -807,6 +845,7 @@ pub fn resolve_pull_request_ref(
         }
         PullRequestRef::Number { number } => {
             let remote = preferred_remote_for_inference(remotes)?;
+
             Ok(ResolvedPullRequestRef {
                 host: remote.host.clone(),
                 owner: remote.owner.clone(),
@@ -873,6 +912,7 @@ pub fn fetch_pull_request_refs(
             metadata.base_sha.to_string(),
         ],
     )?;
+
     Ok(())
 }
 
@@ -883,6 +923,7 @@ pub fn parse_pull_request_metadata(
 ) -> Result<PullRequestMetadata> {
     let pull: PullRequestApiResponse = serde_json::from_str(pull_json)
         .with_context(|| "failed to parse pull request metadata JSON".to_string())?;
+
     if pull.commit_count > GH_MAX_PULL_REQUEST_COMMITS {
         return Err(anyhow!(
             "Pull request {} has {} commits; trueflow currently supports up to {GH_MAX_PULL_REQUEST_COMMITS}",
@@ -903,6 +944,7 @@ pub fn parse_pull_request_metadata(
 
     let commits: Vec<PullRequestCommitApiResponse> = serde_json::from_str(commits_json)
         .with_context(|| "failed to parse pull request commits JSON".to_string())?;
+
     if commits.len() != pull.commit_count {
         return Err(anyhow!(
             "expected {} pull request commits, but GitHub returned {}",
@@ -910,10 +952,12 @@ pub fn parse_pull_request_metadata(
             commits.len()
         ));
     }
+
     let final_commit_sha = commits
         .last()
         .map(|commit| commit.sha.as_str())
         .unwrap_or_default();
+
     if final_commit_sha != pull.head.sha {
         return Err(anyhow!(
             "expected final pull request commit to be head {}, but GitHub returned {}",
@@ -933,6 +977,7 @@ pub fn parse_pull_request_metadata(
                 .map(str::trim)
                 .unwrap_or_default()
                 .to_string();
+
             Ok(PullRequestCommit {
                 sha: CommitId::new(commit.sha)?,
                 summary,
@@ -1011,11 +1056,13 @@ pub fn pull_request_review_commits(
         .with_context(|| format!("git repository required at {}", repo_root.display()))?;
     let base = resolve_commit_object_id(&repo, &metadata.base_sha)?;
     let mut commits = Vec::with_capacity(metadata.commits.len());
+
     for commit in &metadata.commits {
         if !merges_only_base_branch(&repo, &commit.sha, base)? {
             commits.push(commit.clone());
         }
     }
+
     Ok(commits)
 }
 
@@ -1026,9 +1073,11 @@ fn merges_only_base_branch(
 ) -> Result<bool> {
     let commit = repo.find_commit(resolve_commit_object_id(repo, commit)?)?;
     let mut merged_parents = commit.parent_ids().skip(1).peekable();
+
     if merged_parents.peek().is_none() {
         return Ok(false);
     }
+
     for parent in merged_parents {
         let parent = parent.detach();
         let reachable_from_base = match repo.merge_base(parent, base) {
@@ -1036,10 +1085,12 @@ fn merges_only_base_branch(
             Err(gix::repository::merge_base::Error::NotFound { .. }) => false,
             Err(error) => return Err(error.into()),
         };
+
         if !reachable_from_base {
             return Ok(false);
         }
     }
+
     Ok(true)
 }
 
@@ -1070,6 +1121,7 @@ fn run_gh_api_optional(host: &str, endpoint: &str) -> Result<Option<String>> {
 
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
+
     if gh_api_output_is_not_found(&stdout, &stderr) {
         return Ok(None);
     }
@@ -1114,6 +1166,7 @@ fn run_gh_api_with_body(host: &str, method: &str, endpoint: &str, body: &str) ->
         stdin.write_all(body.as_bytes())?;
     }
     let output = child.wait_with_output()?;
+
     if !output.status.success() {
         return Err(anyhow!(
             "gh api {endpoint} failed for host {host}: {}{}",
@@ -1121,6 +1174,7 @@ fn run_gh_api_with_body(host: &str, method: &str, endpoint: &str, body: &str) ->
             String::from_utf8_lossy(&output.stderr)
         ));
     }
+
     String::from_utf8(output.stdout)
         .with_context(|| format!("gh api output for {endpoint} was not utf8"))
 }
@@ -1226,6 +1280,7 @@ fn fetch_pull_request_delivery_head(pr: &ResolvedPullRequestRef, number: i32) ->
             "number": number,
         }),
     )?;
+
     parse_pull_request_delivery_head_response(&raw)
 }
 
@@ -1235,6 +1290,7 @@ fn fetch_pull_request_delivery_reviews(
 ) -> Result<Vec<GitHubPullRequestReviewSnapshot>> {
     let mut after = None;
     let mut reviews = Vec::new();
+
     loop {
         let raw = run_github_graphql(
             &pr.host,
@@ -1248,9 +1304,11 @@ fn fetch_pull_request_delivery_reviews(
         )?;
         let (mut page, next) = parse_pull_request_delivery_reviews_page(&raw)?;
         reviews.append(&mut page);
+
         let Some(next) = next else {
             return Ok(reviews);
         };
+
         after = Some(next);
     }
 }
@@ -1261,6 +1319,7 @@ fn fetch_pull_request_delivery_threads(
 ) -> Result<Vec<GitHubPullRequestReviewThreadSnapshot>> {
     let mut after = None;
     let mut threads = Vec::new();
+
     loop {
         let raw = run_github_graphql(
             &pr.host,
@@ -1274,9 +1333,11 @@ fn fetch_pull_request_delivery_threads(
         )?;
         let (mut page, next) = parse_pull_request_delivery_threads_page(&raw)?;
         threads.append(&mut page);
+
         let Some(next) = next else {
             return Ok(threads);
         };
+
         after = Some(next);
     }
 }
@@ -1287,6 +1348,7 @@ fn fetch_pull_request_delivery_thread_comments(
 ) -> Result<Vec<GitHubPullRequestReviewThreadCommentSnapshot>> {
     let mut after = None;
     let mut comments = Vec::new();
+
     loop {
         let raw = run_github_graphql(
             &pr.host,
@@ -1298,9 +1360,11 @@ fn fetch_pull_request_delivery_thread_comments(
         )?;
         let (mut page, next) = parse_pull_request_delivery_thread_comments_page(&raw)?;
         comments.append(&mut page);
+
         let Some(next) = next else {
             return Ok(comments);
         };
+
         after = Some(next);
     }
 }
@@ -1311,6 +1375,7 @@ fn run_github_graphql(host: &str, query: &str, variables: &serde_json::Value) ->
         "variables": variables,
     }))
     .with_context(|| "failed to serialize GitHub GraphQL request")?;
+
     run_gh_api_with_body(host, "POST", "graphql", &body)
 }
 
@@ -1488,6 +1553,7 @@ fn parse_pull_request_delivery_head_response(raw: &str) -> Result<CommitId> {
         .and_then(|repository| repository.pull_request)
         .map(|pull_request| pull_request.head_ref_oid)
         .context("GitHub GraphQL delivery-head response did not include data.repository.pullRequest.headRefOid")?;
+
     CommitId::new(&head_ref_oid)
         .context("GitHub GraphQL delivery-head response included an invalid headRefOid")
 }
@@ -1510,6 +1576,7 @@ fn parse_pull_request_delivery_reviews_page(
         .into_iter()
         .map(snapshot_pull_request_delivery_review)
         .collect::<Result<Vec<_>>>()?;
+
     Ok((reviews, next))
 }
 
@@ -1531,6 +1598,7 @@ fn parse_pull_request_delivery_threads_page(
         .iter()
         .map(snapshot_pull_request_delivery_thread)
         .collect::<Result<Vec<_>>>()?;
+
     Ok((threads, next))
 }
 
@@ -1556,6 +1624,7 @@ fn parse_pull_request_delivery_thread_comments_page(
         .into_iter()
         .map(snapshot_pull_request_delivery_thread_comment)
         .collect::<Result<Vec<_>>>()?;
+
     Ok((comments, next))
 }
 
@@ -1566,6 +1635,7 @@ fn next_pull_request_delivery_page_cursor(
     if !page_info.has_next_page {
         return Ok(None);
     }
+
     page_info
         .end_cursor
         .map(|cursor| cursor.trim().to_string())
@@ -1608,11 +1678,13 @@ fn snapshot_pull_request_delivery_thread(
             "GitHub GraphQL delivery thread included only one of line or diff side"
         ));
     }
+
     if thread.start_line.is_some() != thread.start_side.is_some() {
         return Err(anyhow!(
             "GitHub GraphQL delivery thread included only one of start line or start diff side"
         ));
     }
+
     if let (Some(start_line), Some(line)) = (thread.start_line, thread.line)
         && start_line > line
     {
@@ -1662,11 +1734,13 @@ fn pull_request_delivery_thread_review_node_id(
     let root = roots.next().ok_or_else(|| {
         anyhow!("GitHub GraphQL delivery thread {thread_id} did not include a root comment")
     })?;
+
     if roots.next().is_some() {
         return Err(anyhow!(
             "GitHub GraphQL delivery thread {thread_id} included multiple root comments"
         ));
     }
+
     root.review_node_id.clone().ok_or_else(|| {
         anyhow!(
             "GitHub GraphQL delivery thread {thread_id} root comment did not include a pull request review id"
@@ -1676,11 +1750,13 @@ fn pull_request_delivery_thread_review_node_id(
 
 fn nonblank_pull_request_delivery_value(value: &str, field: &str) -> Result<String> {
     let value = value.trim();
+
     if value.is_empty() {
         return Err(anyhow!(
             "GitHub GraphQL delivery snapshot included a blank {field}"
         ));
     }
+
     Ok(value.to_string())
 }
 
@@ -1700,17 +1776,21 @@ fn parse_pull_request_review_comment_state(value: &str) -> GitHubPullRequestRevi
         _ => GitHubPullRequestReviewCommentState::Unknown,
     }
 }
+
 fn ensure_graphql_response_success(raw: &str) -> Result<()> {
     let response: serde_json::Value = serde_json::from_str(raw)
         .with_context(|| "failed to parse GitHub GraphQL response JSON".to_string())?;
+
     let Some(errors) = response.get("errors") else {
         return Ok(());
     };
+
     let Some(errors) = errors.as_array() else {
         return Err(anyhow!(
             "GitHub GraphQL response had non-array errors field"
         ));
     };
+
     if errors.is_empty() {
         return Ok(());
     }
@@ -1725,6 +1805,7 @@ fn ensure_graphql_response_success(raw: &str) -> Result<()> {
                 .unwrap_or_else(|| error.to_string())
         })
         .collect::<Vec<_>>();
+
     Err(anyhow!(
         "GitHub GraphQL request failed: {}",
         messages.join("; ")
@@ -1768,11 +1849,13 @@ fn parse_add_pull_request_review_thread_response(
     let returned_operation_id = payload.client_mutation_id.context(
         "GitHub GraphQL response did not include addPullRequestReviewThread.clientMutationId",
     )?;
+
     if returned_operation_id != operation_id {
         return Err(anyhow!(
             "GitHub GraphQL response addPullRequestReviewThread.clientMutationId did not match the requested operation id"
         ));
     }
+
     let thread_id = payload
         .thread
         .and_then(|thread| thread.id)
@@ -1789,6 +1872,7 @@ fn parse_add_pull_request_review_thread_response(
 fn parse_posted_pull_request_review(raw: &str) -> Result<PostedPullRequestReview> {
     let review: PullRequestReviewApiResponse = serde_json::from_str(raw)
         .with_context(|| "failed to parse pull request review JSON".to_string())?;
+
     Ok(PostedPullRequestReview {
         id: review.id,
         html_url: review.html_url,
@@ -1806,22 +1890,26 @@ pub fn parse_created_pending_pull_request_review(
     validated_delivery_operation_id(expected_operation_id)?;
     let review: PullRequestReviewApiResponse = serde_json::from_str(raw)
         .with_context(|| "failed to parse pull request review JSON".to_string())?;
+
     if review.id == 0 {
         return Err(anyhow!(
             "GitHub created pending review acknowledgement included a zero database id"
         ));
     }
+
     if review.state.as_deref() != Some("PENDING") {
         return Err(anyhow!(
             "GitHub created review {} was not PENDING",
             review.id
         ));
     }
+
     if review.html_url.trim().is_empty() {
         return Err(anyhow!(
             "GitHub created pending review acknowledgement included a blank URL"
         ));
     }
+
     let node_id = review
         .node_id
         .map(|node_id| node_id.trim().to_string())
@@ -1830,14 +1918,17 @@ pub fn parse_created_pending_pull_request_review(
     let body = review
         .body
         .context("GitHub created pending review acknowledgement did not include a body")?;
+
     if !body.contains(TRUEFLOW_PENDING_REVIEW_MARKER) {
         return Err(anyhow!(
             "GitHub created pending review acknowledgement did not include the trueflow pending-review marker"
         ));
     }
+
     let marker = parse_trueflow_delivery_marker(&body)?.context(
         "GitHub created pending review acknowledgement did not include a delivery marker",
     )?;
+
     let GitHubDeliveryMarker::CreatePendingReview {
         operation_id,
         head_sha,
@@ -1847,19 +1938,23 @@ pub fn parse_created_pending_pull_request_review(
             "GitHub created pending review acknowledgement contained a review-thread delivery marker"
         ));
     };
+
     if operation_id != expected_operation_id {
         return Err(anyhow!(
             "GitHub created pending review acknowledgement delivery operation id did not match the request"
         ));
     }
+
     if head_sha != *expected_head_sha {
         return Err(anyhow!(
             "GitHub created pending review acknowledgement delivery head did not match the request"
         ));
     }
+
     if let Some(commit_id) = review.commit_id {
         let commit_id = CommitId::new(&commit_id)
             .context("GitHub created pending review acknowledgement had an invalid commit id")?;
+
         if commit_id != *expected_head_sha {
             return Err(anyhow!(
                 "GitHub created pending review acknowledgement commit id did not match the request head"
@@ -1916,6 +2011,7 @@ fn parse_prefixed_pull_request(rest: &str, raw: &str) -> Result<PullRequestRef> 
     }
 
     let segments = rest.split('/').collect::<Vec<_>>();
+
     let [owner, repo, number] = segments.as_slice() else {
         return Err(anyhow!(
             "Invalid pull request reference '{raw}'. {PULL_REQUEST_REFERENCE_HELP}"
@@ -1925,6 +2021,7 @@ fn parse_prefixed_pull_request(rest: &str, raw: &str) -> Result<PullRequestRef> 
     let owner = parse_repo_component(owner, "owner", raw)?;
     let repo = parse_repo_component(repo, "repo", raw)?;
     let number = parse_pull_request_number(number, raw)?;
+
     Ok(PullRequestRef::Repository {
         owner,
         repo,
@@ -1951,11 +2048,13 @@ fn parse_pull_request_url(raw: &str) -> Result<PullRequestRef> {
         .path_segments()
         .map(|segments| segments.collect::<Vec<_>>())
         .unwrap_or_default();
+
     let [owner, repo, "pull", number, tab @ ..] = segments.as_slice() else {
         return Err(anyhow!(
             "Invalid pull request URL '{raw}'. {PULL_REQUEST_REFERENCE_HELP}"
         ));
     };
+
     // Browser tab pages and trailing slashes still name the same pull request.
     if !matches!(
         tab,
@@ -2006,15 +2105,19 @@ fn parse_remote_repo_identity_from_standard_url(url: &str) -> Option<(RemoteHost
 
 fn parse_remote_repo_identity_from_scp_like_url(url: &str) -> Option<(RemoteHost, String, String)> {
     let (host_part, path_part) = url.split_once(':')?;
+
     if host_part.contains('/') {
         return None;
     }
+
     let host = host_part
         .rsplit_once('@')
         .map_or(host_part, |(_, host)| host);
+
     if host.trim().is_empty() {
         return None;
     }
+
     parse_owner_repo_path(path_part)
         .map(|(owner, repo)| (RemoteHost::Ssh(host.to_string()), owner, repo))
 }
@@ -2025,12 +2128,14 @@ fn resolve_ssh_host_with_ssh_config(alias: &str) -> Result<String> {
         .args(["-G", "--", alias])
         .output()
         .with_context(|| format!("failed to run `ssh -G` for SSH host '{alias}'"))?;
+
     if !output.status.success() {
         return Err(anyhow!(
             "`ssh -G` could not resolve SSH host '{alias}': {}",
             String::from_utf8_lossy(&output.stderr).trim()
         ));
     }
+
     ssh_config_hostname(&String::from_utf8_lossy(&output.stdout))
         .with_context(|| format!("`ssh -G` printed no hostname for SSH host '{alias}'"))
 }
@@ -2043,6 +2148,7 @@ fn ssh_config_hostname(ssh_config: &str) -> Option<String> {
         .find_map(|line| line.strip_prefix("hostname "))?
         .trim()
         .to_ascii_lowercase();
+
     Some(if hostname.ends_with(".github.com") {
         "github.com".to_string()
     } else {
@@ -2052,26 +2158,32 @@ fn ssh_config_hostname(ssh_config: &str) -> Option<String> {
 
 fn parse_owner_repo_path(path: &str) -> Option<(String, String)> {
     let trimmed = path.trim().trim_matches('/');
+
     if trimmed.is_empty() {
         return None;
     }
+
     let trimmed = trimmed.strip_suffix(".git").unwrap_or(trimmed);
     let mut segments = trimmed.split('/').filter(|segment| !segment.is_empty());
     let owner = segments.next()?.to_string();
     let repo = segments.next()?.to_string();
+
     if segments.next().is_some() {
         return None;
     }
+
     Some((owner, repo))
 }
 
 fn parse_repo_component(value: &str, component: &str, raw: &str) -> Result<String> {
     let value = value.trim();
+
     if value.is_empty() {
         return Err(anyhow!(
             "Invalid pull request reference '{raw}': {component} cannot be empty. {PULL_REQUEST_REFERENCE_HELP}"
         ));
     }
+
     Ok(value.to_string())
 }
 
@@ -2081,11 +2193,13 @@ fn parse_pull_request_number(value: &str, raw: &str) -> Result<u64> {
             "Invalid pull request reference '{raw}': expected numeric pull request number. {PULL_REQUEST_REFERENCE_HELP}"
         )
     })?;
+
     if number == 0 {
         return Err(anyhow!(
             "Invalid pull request reference '{raw}': pull request number must be greater than zero. {PULL_REQUEST_REFERENCE_HELP}"
         ));
     }
+
     Ok(number)
 }
 
@@ -2182,6 +2296,7 @@ mod tests {
         ) -> Result<super::PostedPullRequestReviewThread> {
             Err(anyhow!("not used in tests"))
         }
+
         fn pull_request_delivery_snapshot(
             &self,
             pr: &ResolvedPullRequestRef,
@@ -2326,6 +2441,7 @@ mod tests {
                 .contains("failed to parse GitHub GraphQL response JSON")
         );
     }
+
     fn inline_comment(
         line: u32,
         side: super::GitHubCommentSide,
@@ -2483,6 +2599,7 @@ mod tests {
             );
         }
     }
+
     #[test]
     fn strict_pending_create_receipt_requires_marked_pending_review() {
         let head = CommitId::new("abcdef0123456789").unwrap();
@@ -2786,6 +2903,7 @@ mod tests {
             super::pull_request_delivery_thread_review_node_id("PRRT_1", &multiple_roots).is_err()
         );
     }
+
     #[test]
     fn delivery_snapshot_requires_a_valid_pull_request_head() {
         let valid = r#"{
@@ -3247,6 +3365,7 @@ mod tests {
                     remote_name.to_string(),
                     metadata.clone(),
                 ));
+
                 Ok(())
             },
         )
@@ -3287,6 +3406,7 @@ mod tests {
         let client = FakeGitHubClient {
             metadata: metadata.clone(),
         };
+
         for requested in [
             PullRequestRef::Number { number: 11 },
             PullRequestRef::from_cli("https://github.com/jmqd/TRUEFLOW/pull/11").unwrap(),

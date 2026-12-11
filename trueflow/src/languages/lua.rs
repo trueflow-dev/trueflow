@@ -58,9 +58,11 @@ fn classify_assignment_like(node: Node<'_>, content: &str) -> BlockKind {
         if call_is_import_like(value, content) {
             return BlockKind::Import;
         }
+
         if value.kind() == "table_constructor" {
             return BlockKind::Namespace;
         }
+
         if value.kind() == "function_definition" {
             return classify_function_value(
                 target,
@@ -88,9 +90,11 @@ fn classify_return_statement(node: Node<'_>, content: &str) -> BlockKind {
 
     let mut cursor = expression_list.walk();
     let mut values = expression_list.named_children(&mut cursor);
+
     let Some(value) = values.next() else {
         return BlockKind::Export;
     };
+
     if values.next().is_some() {
         return BlockKind::Export;
     }
@@ -168,6 +172,7 @@ fn assignment_binding(node: Node<'_>) -> Option<(Node<'_>, Option<Node<'_>>)> {
 
 fn first_child_of_kind<'tree>(node: Node<'tree>, kind: &str) -> Option<Node<'tree>> {
     let mut cursor = node.walk();
+
     node.children(&mut cursor)
         .find(|child| child.kind() == kind)
 }
@@ -208,7 +213,9 @@ fn name_is_constant(name: Option<&str>) -> bool {
     let Some(name) = name else {
         return false;
     };
+
     let normalized = name.trim_matches(|ch| matches!(ch, '"' | '\'' | '[' | ']'));
+
     normalized.chars().any(|ch| ch.is_ascii_alphabetic())
         && normalized
             .chars()
@@ -265,6 +272,7 @@ fn collect_named_table_items<'tree>(
     content: &str,
 ) -> Vec<(Node<'tree>, BlockKind)> {
     let mut cursor = table.walk();
+
     table
         .named_children(&mut cursor)
         .filter_map(|child| {
@@ -283,6 +291,7 @@ fn collect_table_review_items<'tree>(
     content: &str,
 ) -> Vec<(Node<'tree>, BlockKind)> {
     let mut cursor = table.walk();
+
     table
         .named_children(&mut cursor)
         .filter_map(|child| {
@@ -291,6 +300,7 @@ fn collect_table_review_items<'tree>(
             } else {
                 classify_positional_table_child(child, content)
             };
+
             (!matches!(kind, BlockKind::Code | BlockKind::Gap)).then_some((child, kind))
         })
         .collect()
@@ -300,6 +310,7 @@ fn classify_field(node: Node<'_>, content: &str) -> BlockKind {
     let Some(value) = node.child_by_field_name("value") else {
         return BlockKind::CodeParagraph;
     };
+
     let Some(target) = node.child_by_field_name("name") else {
         return classify_positional_table_child(value, content);
     };
@@ -307,9 +318,11 @@ fn classify_field(node: Node<'_>, content: &str) -> BlockKind {
     if call_is_import_like(value, content) {
         return BlockKind::Import;
     }
+
     if value.kind() == "table_constructor" {
         return BlockKind::Namespace;
     }
+
     if value.kind() == "function_definition" {
         return classify_function_value(target, value, content, true);
     }
@@ -359,6 +372,7 @@ fn split_function_like(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
                 .or_else(|| signature_end_after_parameters(&block.content, function_node))
         })
         .unwrap_or(0);
+
     if signature_end == 0 || signature_end >= block.content.len() {
         return sub_splitter::split_code_review_units(block);
     }
@@ -381,6 +395,7 @@ fn split_function_like(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
 
 fn primary_function_node(root: Node<'_>) -> Option<Node<'_>> {
     let top_level = first_named_child(root)?;
+
     match top_level.kind() {
         "function_declaration" => Some(top_level),
         "assignment_statement" | "variable_declaration" | "implicit_variable_declaration" => {
@@ -395,21 +410,25 @@ fn primary_function_node(root: Node<'_>) -> Option<Node<'_>> {
 fn split_module_like(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
     let tree = parse(&block.content).context("Failed to parse lua module-like block")?;
     let root = tree.root_node();
+
     let Some(top_level) = first_module_statement(root) else {
         return sub_splitter::split_code_review_units(block);
     };
+
     let Some(table) = primary_table_constructor(top_level) else {
         return sub_splitter::split_code_review_units(block);
     };
 
     let mut items = collect_table_review_items(table, &block.content);
     items.sort_by_key(|(field, _)| (field.start_byte(), field.end_byte()));
+
     if items.is_empty() {
         return sub_splitter::split_code_review_units(block);
     }
 
     let mut blocks = Vec::new();
     let mut cursor = 0;
+
     for (field, kind) in items {
         if cursor < field.start_byte() {
             let chunk = &block.content[cursor..field.start_byte()];
@@ -421,6 +440,7 @@ fn split_module_like(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
                 classify_review_chunk(chunk),
             )?);
         }
+
         blocks.push(create_sub_block(
             block,
             &block.content[field.start_byte()..field.end_byte()],
@@ -447,6 +467,7 @@ fn split_module_like(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
 
 fn first_module_statement(root: Node<'_>) -> Option<Node<'_>> {
     let mut cursor = root.walk();
+
     root.named_children(&mut cursor)
         .find(|child| primary_table_constructor(*child).is_some())
 }
@@ -458,6 +479,7 @@ fn parse(source: &str) -> Result<tree_sitter::Tree> {
 
 fn find_named_descendant_any<'tree>(node: Node<'tree>, kinds: &[&str]) -> Option<Node<'tree>> {
     let mut stack = vec![node];
+
     while let Some(current) = stack.pop() {
         if kinds.iter().any(|kind| *kind == current.kind()) {
             return Some(current);
@@ -479,6 +501,7 @@ fn signature_end_for_function(content: &str, function_node: Node<'_>, body: Node
 fn signature_end_after_parameters(content: &str, function_node: Node<'_>) -> Option<usize> {
     let parameters = function_node.child_by_field_name("parameters")?;
     let search_start = parameters.end_byte().min(content.len());
+
     if let Some(newline_offset) = content[search_start..].find('\n') {
         Some(search_start + newline_offset + 1)
     } else {
@@ -505,6 +528,7 @@ fn split_function_body_review_units(
 
     for mat in paragraph_break_regex().find_iter(content) {
         let end_offset = mat.start();
+
         if start_offset < end_offset {
             push_review_chunk(
                 &mut blocks,
@@ -551,6 +575,7 @@ fn push_review_chunk(
 ) -> Result<()> {
     let chunk = &source[start..end];
     let kind = classify_review_chunk(chunk);
+
     if matches!(kind, BlockKind::Gap) {
         return Ok(());
     }
@@ -568,6 +593,7 @@ fn push_review_chunk(
 
         let rest = &chunk[prefix_len..];
         let rest_kind = classify_review_chunk(rest);
+
         if !matches!(rest_kind, BlockKind::Gap) {
             blocks.push(create_sub_block(
                 parent,
@@ -577,6 +603,7 @@ fn push_review_chunk(
                 rest_kind,
             )?);
         }
+
         return Ok(());
     }
 
@@ -587,18 +614,22 @@ fn push_review_chunk(
         base_offset + end,
         kind,
     )?);
+
     Ok(())
 }
 
 fn leading_lua_comment_prefix_len(chunk: &str) -> Option<usize> {
     let trimmed = chunk.trim_start();
+
     if let Some(span) = lua_long_comment_span(trimmed) {
         let mut prefix_len = chunk.len().saturating_sub(trimmed.len()) + span;
+
         if chunk[prefix_len..].starts_with("\r\n") {
             prefix_len += 2;
         } else if chunk[prefix_len..].starts_with('\n') {
             prefix_len += 1;
         }
+
         if prefix_len < chunk.len() {
             return Some(prefix_len);
         }
@@ -611,10 +642,12 @@ fn leading_lua_comment_prefix_len(chunk: &str) -> Option<usize> {
         let rest = &chunk[offset..];
         let line = rest.split_inclusive('\n').next().unwrap_or(rest);
         let trimmed = line.trim_start();
+
         if trimmed.trim().is_empty() {
             offset += line.len();
             continue;
         }
+
         if trimmed.starts_with("--") {
             saw_comment = true;
             offset += line.len();
@@ -639,9 +672,11 @@ fn lua_long_comment_span(source: &str) -> Option<usize> {
 
 fn chunk_is_lua_comment_only(chunk: &str) -> bool {
     let trimmed = chunk.trim();
+
     if trimmed.is_empty() {
         return false;
     }
+
     if let Some(span) = lua_long_comment_span(trimmed)
         && trimmed[span..].trim().is_empty()
     {
@@ -656,12 +691,15 @@ fn chunk_is_lua_comment_only(chunk: &str) -> bool {
 
 fn classify_review_chunk(chunk: &str) -> BlockKind {
     let trimmed = chunk.trim();
+
     if trimmed.is_empty() {
         return BlockKind::Gap;
     }
+
     if trimmed.chars().all(|ch| ch == ',') {
         return BlockKind::Gap;
     }
+
     if chunk_is_lua_comment_only(chunk) {
         BlockKind::Comment
     } else {

@@ -3,15 +3,18 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fmt;
+
 pub(crate) fn hex_digest<D: AsRef<[u8]>>(digest: D) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
 
     let bytes = digest.as_ref();
     let mut output = String::with_capacity(bytes.len() * 2);
+
     for &byte in bytes {
         output.push(HEX[(byte >> 4) as usize] as char);
         output.push(HEX[(byte & 0x0f) as usize] as char);
     }
+
     output
 }
 
@@ -81,9 +84,11 @@ impl BytesHash {
 
 fn parse_hash_value(kind: &str, value: impl AsRef<str>) -> Result<String> {
     let value = value.as_ref().trim();
+
     if value.len() != 64 || !value.chars().all(|ch| ch.is_ascii_hexdigit()) {
         return Err(anyhow!("{kind} must be a 64-character hex string: {value}"));
     }
+
     Ok(value.to_ascii_lowercase())
 }
 
@@ -105,9 +110,11 @@ impl TreeHash {
         I: IntoIterator<Item = &'a TreeHash>,
     {
         let mut hasher = Sha256::new();
+
         for hash in hashes {
             hasher.update(hash.as_str());
         }
+
         Self::new(hex_digest(hasher.finalize()))
     }
 }
@@ -147,19 +154,25 @@ fn emit_canonical<'a>(input: &'a str, mut emit: impl FnMut(&'a str)) {
 
     while index < bytes.len() {
         let terminator = bytes[index];
+
         if matches!(terminator, b'\r' | b'\n') {
             let line = &input[line_start..index];
             let kept_len = canonical_line(line).len();
+
             if terminator == b'\r' || kept_len != line.len() {
                 emit(&input[run_start..line_start + kept_len]);
                 emit("\n");
+
                 if terminator == b'\r' && bytes.get(index + 1) == Some(&b'\n') {
                     index += 1;
                 }
+
                 run_start = index + 1;
             }
+
             line_start = index + 1;
         }
+
         index += 1;
     }
 
@@ -173,6 +186,7 @@ fn emit_canonical<'a>(input: &'a str, mut emit: impl FnMut(&'a str)) {
 
 fn canonical_line(line: &str) -> &str {
     let trimmed = line.trim_end_matches([' ', '\t']);
+
     if trimmed.len() != line.len() && trimmed.ends_with('\\') {
         line
     } else {
@@ -199,6 +213,7 @@ mod tests {
         // The line rule, restated independently of `canonical_line`.
         fn reference_line(line: &str) -> &str {
             let trimmed = line.trim_end_matches([' ', '\t']);
+
             match trimmed.strip_suffix('\\') {
                 Some(_) if trimmed.len() != line.len() => line,
                 _ => trimmed,
@@ -208,21 +223,27 @@ mod tests {
         let bytes = input.as_bytes();
         let mut line_start = 0;
         let mut index = 0;
+
         while index < bytes.len() {
             if matches!(bytes[index], b'\r' | b'\n') {
                 output.push_str(reference_line(&input[line_start..index]));
                 output.push('\n');
+
                 if bytes[index] == b'\r' && bytes.get(index + 1) == Some(&b'\n') {
                     index += 1;
                 }
+
                 line_start = index + 1;
             }
+
             index += 1;
         }
+
         if line_start < input.len() {
             output.push_str(reference_line(&input[line_start..]));
             output.push('\n');
         }
+
         output
     }
 
@@ -230,6 +251,7 @@ mod tests {
     fn streamed_canonical_hash_matches_reference_for_every_short_string() {
         const ALPHABET: [char; 7] = ['a', ' ', '\t', '\r', '\n', '\u{a0}', '\\'];
         let mut digits = Vec::new();
+
         loop {
             let input = digits
                 .iter()
@@ -249,10 +271,13 @@ mod tests {
                 if digits.len() == 6 {
                     break;
                 }
+
                 digits = vec![0; digits.len() + 1];
                 continue;
             };
+
             digits[position] += 1;
+
             for digit in &mut digits[position + 1..] {
                 *digit = 0;
             }

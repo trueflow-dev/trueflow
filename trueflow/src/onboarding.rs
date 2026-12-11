@@ -1,4 +1,5 @@
-//! Portable, source-anchored first-pass reviews. The model proposes; this module resolves.
+//! Portable, source-anchored first-pass reviews. The model proposes; this
+//! module resolves.
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use anyhow::{Context, Result, bail, ensure};
@@ -14,7 +15,8 @@ pub const MAX_CARDS: usize = 64;
 pub const MAX_ESTIMATED_SECONDS: usize = 14 * 60;
 const MAX_PLAN_BYTES: usize = 256 * 1024;
 
-/// One-based inclusive lines, zero-based half-open UTF-8 byte offsets, exact source hash.
+/// One-based inclusive lines, zero-based half-open UTF-8 byte offsets, exact
+/// source hash.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReviewLocation {
@@ -63,7 +65,8 @@ struct ReviewSpecificationWire {
     steps: Vec<ReviewStep>,
 }
 
-/// Parsed bounded plan. Construction checks its local invariants before execution.
+/// Parsed bounded plan. Construction checks its local invariants before
+/// execution.
 #[derive(Debug, Clone, Serialize)]
 #[serde(transparent)]
 pub struct ReviewSpecification(ReviewSpecificationWire);
@@ -76,6 +79,7 @@ impl ReviewSpecification {
         );
         let wire: ReviewSpecificationWire = serde_json::from_str(text)
             .context("onboarding specification must be one versioned JSON object")?;
+
         Self::from_wire(wire, MAX_ESTIMATED_SECONDS)
     }
 
@@ -116,6 +120,7 @@ impl ReviewSpecification {
         check_description(&wire.description, "description", 1000)?;
         let mut targets = HashSet::new();
         let mut estimated_seconds = 0usize;
+
         for step in &wire.steps {
             check_description(&step.description, "card description", 600)?;
             let target = &step.target;
@@ -145,10 +150,12 @@ impl ReviewSpecification {
             );
             estimated_seconds = estimated_seconds.saturating_add(target.estimated_seconds());
         }
+
         ensure!(
             estimated_seconds <= max_estimated_seconds,
             "review reading budget exceeded: estimated {estimated_seconds}s; maximum {max_estimated_seconds}s"
         );
+
         Ok(Self(wire))
     }
 
@@ -160,7 +167,8 @@ impl ReviewSpecification {
             .sum()
     }
 
-    /// Resolve exact source occurrences, then exclude approvals using Trueflow's coverage state.
+    /// Resolve exact source occurrences, then exclude approvals using
+    /// Trueflow's coverage state.
     pub fn prepare(&self, mut review: CollectedReview) -> Result<PreparedOnboarding> {
         let by_range: HashMap<_, _> = review
             .tree
@@ -173,6 +181,7 @@ impl ReviewSpecification {
             .collect();
         let mut cards = Vec::new();
         let mut ranges = Vec::new();
+
         for step in &self.0.steps {
             let target = &step.target;
             let node_id = *by_range
@@ -194,7 +203,8 @@ impl ReviewSpecification {
                 target.path,
                 target.start_line
             );
-            // Containers would approve children that were not separately selected.
+            // Containers would approve children that were not separately
+            // selected.
             ensure!(
                 !review.tree.is_container_block(node_id),
                 "onboarding target must be an individual review block, not a container: {}:{}",
@@ -202,6 +212,7 @@ impl ReviewSpecification {
                 target.start_line
             );
             ranges.push((&target.path, target.start_byte, target.end_byte));
+
             if review.unreviewed_block_nodes.contains(&node_id) {
                 cards.push(OnboardingCard {
                     node_id,
@@ -210,8 +221,11 @@ impl ReviewSpecification {
                 });
             }
         }
-        // Distinct hashes/ranges must not permit overlapping approvals of the same source.
+
+        // Distinct hashes/ranges must not permit overlapping approvals of the
+        // same source.
         ranges.sort_unstable();
+
         for pair in ranges.windows(2) {
             ensure!(
                 pair[0].0 != pair[1].0 || pair[0].2 <= pair[1].1,
@@ -219,11 +233,13 @@ impl ReviewSpecification {
                 pair[0].0
             );
         }
+
         let selected: HashSet<_> = cards.iter().map(|card| card.node_id).collect();
         review.unreviewed_block_nodes = selected;
         review
             .commented_block_nodes
             .retain(|id| review.unreviewed_block_nodes.contains(id));
+
         for file in &mut review.summary.files {
             file.blocks.retain(|unreviewed| {
                 review
@@ -232,8 +248,10 @@ impl ReviewSpecification {
                     .is_some_and(|id| review.unreviewed_block_nodes.contains(&id))
             });
         }
+
         review.summary.files.retain(|file| !file.blocks.is_empty());
         review.summary.total_blocks = cards.len();
+
         Ok(PreparedOnboarding {
             review,
             title: self.0.title.clone(),
@@ -257,6 +275,7 @@ fn check_description(text: &str, label: &str, max_chars: usize) -> Result<()> {
         !text.chars().any(|ch| ch.is_control() && ch != '\n'),
         "onboarding {label} contains control characters"
     );
+
     Ok(())
 }
 
@@ -308,8 +327,8 @@ pub struct CandidatePage {
     candidates: Vec<ReviewCandidate>,
 }
 
-/// A user-selected `--path` must name scanned source; a typo is an error, not an
-/// empty result.
+/// A user-selected `--path` must name scanned source; a typo is an error, not
+/// an empty result.
 pub(crate) fn ensure_path_matches_source(review: &CollectedReview, path: &RepoPath) -> Result<()> {
     ensure!(
         review
@@ -319,10 +338,12 @@ pub(crate) fn ensure_path_matches_source(review: &CollectedReview, path: &RepoPa
             .any(|node| node.path.is_under(path)),
         "--path {path} matches no scanned source files; check the path and scan/review filters"
     );
+
     Ok(())
 }
 
-/// Stable path/source ordering makes pages reproducible while the repository is unchanged.
+/// Stable path/source ordering makes pages reproducible while the repository is
+/// unchanged.
 pub fn candidate_page(
     review: &CollectedReview,
     path: Option<&RepoPath>,
@@ -333,9 +354,11 @@ pub fn candidate_page(
         (1..=MAX_CARDS).contains(&limit),
         "candidate limit must be 1..={MAX_CARDS}"
     );
+
     if let Some(path) = path {
         ensure_path_matches_source(review, path)?;
     }
+
     let mut nodes: Vec<_> = review
         .unreviewed_block_nodes
         .iter()
@@ -348,6 +371,7 @@ pub fn candidate_page(
     nodes.sort_unstable_by(|a, b| {
         let a = review.tree.node(*a);
         let b = review.tree.node(*b);
+
         (
             &a.path,
             a.block
@@ -370,6 +394,7 @@ pub fn candidate_page(
             let node = review.tree.node(id);
             let block = node.block.as_ref().context("candidate is not a block")?;
             let target = ReviewLocation::for_block(&node.path, block);
+
             Ok(ReviewCandidate {
                 estimated_seconds: target.estimated_seconds(),
                 target,
@@ -388,6 +413,7 @@ pub fn candidate_page(
         })
         .collect::<Result<Vec<_>>>()?;
     let end = offset.saturating_add(candidates.len());
+
     Ok(CandidatePage {
         version: 1,
         total_candidates,
@@ -405,21 +431,26 @@ pub fn candidate_page(
 
 pub fn generation_prompt(review: &CollectedReview, executable: &std::path::Path) -> Result<String> {
     let mut files = BTreeMap::<&RepoPath, usize>::new();
+
     for id in &review.unreviewed_block_nodes {
         let node = review.tree.node(*id);
         *files.entry(&node.path).or_default() += 1;
     }
+
     if files.is_empty() {
         bail!("no unreviewed blocks available for onboarding");
     }
+
     let inventory: Vec<_> = files
         .iter()
         .take(300)
         .map(|(path, count)| serde_json::json!({"path": path, "unreviewed_blocks": count}))
         .collect();
-    // JSON quoting is deliberately not shell quoting; tell the agent the exact executable as data.
+    // JSON quoting is deliberately not shell quoting; tell the agent the exact
+    // executable as data.
     let executable = serde_json::to_string(executable)?;
     let page = serde_json::to_string(&candidate_page(review, None, 0, 24)?)?;
+
     Ok(format!(
         r#"Create a first-pass Trueflow onboarding review of this repository's most important abstractions, functions and types. The user will immediately review your selected source cards.
 

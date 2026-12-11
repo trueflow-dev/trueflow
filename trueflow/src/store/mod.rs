@@ -97,6 +97,7 @@ impl StoreEnvValues {
         let path = std::env::var_os(STORE_PATH_ENV)
             .filter(|value| !value.is_empty())
             .map(PathBuf::from);
+
         Self { backend, path }
     }
 }
@@ -143,6 +144,7 @@ pub(crate) fn resolve_store_settings_from(
                 .map(|path| StorePathOrigin::RepoRelative(path.clone())),
         },
     };
+
     Ok(ResolvedStoreSettings { backend, path })
 }
 
@@ -182,11 +184,13 @@ pub struct CommitId(String);
 impl CommitId {
     pub fn new(value: impl AsRef<str>) -> Result<Self> {
         let value = value.as_ref().trim();
+
         if !(7..=40).contains(&value.len()) || !value.chars().all(|ch| ch.is_ascii_hexdigit()) {
             return Err(anyhow!(
                 "commit id must be a 7-40 character hex string: {value}"
             ));
         }
+
         Ok(Self(value.to_ascii_lowercase()))
     }
 
@@ -239,9 +243,11 @@ pub struct ReviewCheck(String);
 impl ReviewCheck {
     pub fn new(value: impl AsRef<str>) -> Result<Self> {
         let value = value.as_ref().trim();
+
         if value.is_empty() {
             return Err(anyhow!("review check cannot be empty"));
         }
+
         Ok(Self(value.to_string()))
     }
 
@@ -404,27 +410,30 @@ pub struct DeclarationRecordLocator {
     pub projection_hash: DeclarationProjectionHash,
 }
 
-/// Marks a declaration record as reviewing the deletion of the located surface. The locator
-/// then names the comparison's base snapshot, where the surface last existed, and
-/// `head_revision` is the head of the reviewed comparison that deleted it.
+/// Marks a declaration record as reviewing the deletion of the located surface.
+/// The locator then names the comparison's base snapshot, where the surface
+/// last existed, and `head_revision` is the head of the reviewed comparison
+/// that deleted it.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Hash, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct DeclarationDeletion {
     pub head_revision: CommitId,
 }
 
-/// Marks a block record as reviewing the deletion of the hinted block: the block exists on the
-/// base of the reviewed comparison and `head_revision`, the comparison's head, removes it. For a
-/// worktree review the head is the commit the worktree changes.
+/// Marks a block record as reviewing the deletion of the hinted block: the
+/// block exists on the base of the reviewed comparison and `head_revision`, the
+/// comparison's head, removes it. For a worktree review the head is the commit
+/// the worktree changes.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Hash, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct BlockDeletion {
     pub head_revision: CommitId,
 }
 
-/// Which change a block review covers. Content and its deletion are separate decisions: a record
-/// never covers a unit of the other kind, so approving code when it was added says nothing about
-/// removing it, and approving a removal says nothing about the code if it returns.
+/// Which change a block review covers. Content and its deletion are separate
+/// decisions: a record never covers a unit of the other kind, so approving code
+/// when it was added says nothing about removing it, and approving a removal
+/// says nothing about the code if it returns.
 #[derive(Serialize, Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum ReviewedBlockChange {
@@ -462,6 +471,7 @@ fn validate_protocol_hash(kind: &str, value: &str) -> Result<()> {
     if value.len() != 64 || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err(anyhow!("{kind} must be a 64-character hexadecimal hash"));
     }
+
     Ok(())
 }
 
@@ -470,6 +480,7 @@ impl ReviewedDeclarationSnapshot {
         if self.snapshot_id.trim().is_empty() {
             return Err(anyhow!("reviewed declaration snapshot id cannot be empty"));
         }
+
         validate_protocol_hash(
             "reviewed declaration content hash",
             self.content_hash.as_str(),
@@ -478,11 +489,13 @@ impl ReviewedDeclarationSnapshot {
 
     fn validate_against_source(&self, source: &str) -> Result<()> {
         self.validate()?;
+
         if self.content_hash != BytesHash::from_bytes(source.as_bytes()) {
             return Err(anyhow!(
                 "reviewed declaration content hash does not match the supplied source"
             ));
         }
+
         Ok(())
     }
 }
@@ -494,13 +507,17 @@ impl DeclarationRecordLocator {
                 "declaration locator path cannot be the repository root"
             ));
         }
+
         if self.declaration_key.as_str().trim().is_empty() {
             return Err(anyhow!("declaration locator key cannot be empty"));
         }
+
         if self.source_span.start >= self.source_span.end {
             return Err(anyhow!("declaration locator source span must be non-empty"));
         }
+
         self.reviewed_snapshot.validate()?;
+
         validate_protocol_hash(
             "declaration locator projection hash",
             self.projection_hash.as_str(),
@@ -510,6 +527,7 @@ impl DeclarationRecordLocator {
     fn validate_against_source(&self, source: &str) -> Result<()> {
         self.validate()?;
         self.reviewed_snapshot.validate_against_source(source)?;
+
         if self.source_span.end > source.len()
             || !source.is_char_boundary(self.source_span.start)
             || !source.is_char_boundary(self.source_span.end)
@@ -518,6 +536,7 @@ impl DeclarationRecordLocator {
                 "declaration locator source span is not an exact UTF-8 range in the supplied source"
             ));
         }
+
         Ok(())
     }
 }
@@ -529,6 +548,7 @@ impl DeclarationCommentAnchor {
             "declaration comment anchor projection hash",
             self.projection_hash.as_str(),
         )?;
+
         if self.ranges.is_empty() {
             return Err(anyhow!(
                 "declaration comment anchor must contain a source range"
@@ -536,50 +556,61 @@ impl DeclarationCommentAnchor {
         }
 
         let mut previous_end = None;
+
         for range in &self.ranges {
             if range.start_byte >= range.end_byte {
                 return Err(anyhow!(
                     "declaration comment anchor ranges must be non-empty"
                 ));
             }
+
             if range.end_byte > self.source_len_bytes {
                 return Err(anyhow!(
                     "declaration comment anchor range exceeds the reviewed source"
                 ));
             }
+
             if previous_end.is_some_and(|end| range.start_byte < end) {
                 return Err(anyhow!(
                     "declaration comment anchor ranges must be ordered and non-overlapping"
                 ));
             }
+
             if range.exact_text.len() != range.end_byte - range.start_byte {
                 return Err(anyhow!(
                     "declaration comment anchor exact text must match its byte range width"
                 ));
             }
+
             previous_end = Some(range.end_byte);
         }
+
         Ok(())
     }
 
     pub fn validate_against_source(&self, source: &str) -> Result<()> {
         self.validate_structure()?;
+
         if source.len() != self.source_len_bytes {
             return Err(anyhow!(
                 "declaration comment anchor source length does not match the supplied source"
             ));
         }
+
         self.reviewed_snapshot.validate_against_source(source)?;
+
         for range in &self.ranges {
             let exact_slice = source
                 .get(range.start_byte..range.end_byte)
                 .ok_or_else(|| anyhow!("declaration comment anchor range splits UTF-8 source"))?;
+
             if exact_slice != range.exact_text {
                 return Err(anyhow!(
                     "declaration comment anchor exact text does not match the supplied source"
                 ));
             }
         }
+
         Ok(())
     }
 }
@@ -886,10 +917,12 @@ struct SignableRecordV5<'a> {
     comment_context: &'a Option<String>,
     comment_anchor: &'a Option<CommentAnchor>,
     declaration_locator: &'a Option<DeclarationRecordLocator>,
-    // Omitted when absent so records signed before deletion reviews keep their payload.
+    // Omitted when absent so records signed before deletion reviews keep their
+    // payload.
     #[serde(skip_serializing_if = "Option::is_none")]
     declaration_deletion: &'a Option<DeclarationDeletion>,
-    // Omitted when absent so records signed before block deletion reviews keep their payload.
+    // Omitted when absent so records signed before block deletion reviews keep
+    // their payload.
     #[serde(skip_serializing_if = "Option::is_none")]
     block_deletion: &'a Option<BlockDeletion>,
     tags: &'a Option<Vec<String>>,
@@ -928,7 +961,8 @@ impl Record {
         }
     }
 
-    /// Which block change the record reviews: a deletion exactly when it carries the marker.
+    /// Which block change the record reviews: a deletion exactly when it
+    /// carries the marker.
     pub fn reviewed_block_change(&self) -> ReviewedBlockChange {
         match self.block_deletion {
             Some(_) => ReviewedBlockChange::Deleted,
@@ -936,15 +970,18 @@ impl Record {
         }
     }
 
-    /// The revision that owns this record for scoping/reset purposes: deletion reviews bind
-    /// to their comparison head revision, while ordinary reviews bind to `repo_ref`.
+    /// The revision that owns this record for scoping/reset purposes: deletion
+    /// reviews bind to their comparison head revision, while ordinary reviews
+    /// bind to `repo_ref`.
     pub fn effective_revision(&self) -> Option<&CommitId> {
         if let Some(deletion) = &self.declaration_deletion {
             return Some(&deletion.head_revision);
         }
+
         if let Some(deletion) = &self.block_deletion {
             return Some(&deletion.head_revision);
         }
+
         match &self.repo_ref {
             RepoRef::Vcs { revision, .. } => Some(revision),
             RepoRef::Unknown => None,
@@ -963,6 +1000,7 @@ impl Record {
             if self.version != 5 {
                 return Err(anyhow!("block deletions require review record version 5"));
             }
+
             if !matches!(self.target, ReviewTargetRef::Block { .. }) {
                 return Err(anyhow!("a block deletion requires a block target"));
             }
@@ -974,6 +1012,7 @@ impl Record {
             || self.declaration_locator.is_some()
             || self.declaration_deletion.is_some()
             || declaration_anchor;
+
         if self.version < 5 && has_declaration_shape {
             return Err(anyhow!(
                 "declaration record fields require review record version 5"
@@ -986,6 +1025,7 @@ impl Record {
                     "the declaration review check requires a declaration target"
                 ));
             }
+
             if self.declaration_locator.is_some()
                 || self.declaration_deletion.is_some()
                 || declaration_anchor
@@ -994,6 +1034,7 @@ impl Record {
                     "declaration locator, deletion, and anchor require a declaration target"
                 ));
             }
+
             return Ok(());
         }
 
@@ -1002,6 +1043,7 @@ impl Record {
                 "declaration targets require review record version 5"
             ));
         }
+
         if self.check.as_str() != ReviewCheck::declaration().as_str() {
             return Err(anyhow!(
                 "declaration targets require the declaration review check"
@@ -1013,6 +1055,7 @@ impl Record {
                 "declaration target validation requires a declaration target"
             ));
         };
+
         validate_protocol_hash("declaration target projection hash", target_hash.as_str())?;
 
         let locator = self
@@ -1020,6 +1063,7 @@ impl Record {
             .as_ref()
             .ok_or_else(|| anyhow!("declaration targets require a signed declaration locator"))?;
         locator.validate()?;
+
         if &locator.projection_hash != target_hash {
             return Err(anyhow!(
                 "declaration target and locator projection hashes do not match"
@@ -1029,21 +1073,25 @@ impl Record {
         match &self.comment_anchor {
             Some(CommentAnchor::Declaration(anchor)) => {
                 anchor.validate_structure()?;
+
                 if anchor.projection_hash != locator.projection_hash {
                     return Err(anyhow!(
                         "declaration anchor and locator projection hashes do not match"
                     ));
                 }
+
                 if anchor.reviewed_snapshot != locator.reviewed_snapshot {
                     return Err(anyhow!(
                         "declaration anchor and locator reviewed snapshots do not match"
                     ));
                 }
+
                 if locator.source_span.end > anchor.source_len_bytes {
                     return Err(anyhow!(
                         "declaration locator source span exceeds the reviewed source"
                     ));
                 }
+
                 if anchor.ranges.iter().any(|range| {
                     range.start_byte < locator.source_span.start
                         || range.end_byte > locator.source_span.end
@@ -1066,18 +1114,23 @@ impl Record {
 
     pub fn validate_against_source(&self, source: &str) -> Result<()> {
         self.validate()?;
+
         let Some(locator) = &self.declaration_locator else {
             return Ok(());
         };
+
         locator.validate_against_source(source)?;
+
         if let Some(CommentAnchor::Declaration(anchor)) = &self.comment_anchor {
             anchor.validate_against_source(source)?;
         }
+
         Ok(())
     }
 
     pub fn signing_payload(&self) -> Result<String> {
         self.validate()?;
+
         match self.version {
             2 => Ok(serde_jcs::to_string(&SignableRecordV2 {
                 id: &self.id,
@@ -1353,6 +1406,7 @@ impl ReviewIndex {
             if check_filter.is_some_and(|check| &record.check != check) {
                 continue;
             }
+
             if matches!(record.target, ReviewTargetRef::Declaration { .. }) {
                 continue;
             }
@@ -1447,10 +1501,12 @@ impl ReviewIndex {
 
     pub fn approved_targets(&self) -> ApprovedTargets {
         let mut approved = ApprovedTargets::default();
+
         for (locator, verdict) in &self.file_verdicts {
             if verdict != &Verdict::Approved {
                 continue;
             }
+
             approved.file_targets.insert(locator.clone());
         }
 
@@ -1458,6 +1514,7 @@ impl ReviewIndex {
             if verdict != &Verdict::Approved {
                 continue;
             }
+
             approved.tree_targets.insert(locator.clone());
         }
 
@@ -1504,6 +1561,7 @@ fn contains_path_locator(
             return true;
         }
     }
+
     targets.contains(&PathTargetLocator::Hash(hash.clone()))
 }
 
@@ -1515,6 +1573,7 @@ fn contains_block_locator(
     workdir_prefix: Option<&str>,
 ) -> bool {
     let paths = block_path_candidates(path, workdir_prefix);
+
     if let Ok(start_line) = u32::try_from(start_line) {
         for path in &paths {
             if targets.contains(&BlockLocator::Exact {
@@ -1535,6 +1594,7 @@ fn contains_block_locator(
             return true;
         }
     }
+
     targets.contains(&BlockLocator::Hash(hash.clone()))
 }
 
@@ -1547,6 +1607,7 @@ fn find_block_verdict<'a>(
     workdir_prefix: Option<&str>,
 ) -> Option<&'a Verdict> {
     let paths = block_path_candidates(path, workdir_prefix);
+
     if let Ok(start_line) = u32::try_from(start_line) {
         for path in &paths {
             let candidate = BlockLocator::Exact {
@@ -1554,6 +1615,7 @@ fn find_block_verdict<'a>(
                 path: path.clone(),
                 start_line,
             };
+
             if let Some(verdict) = entries.get(&candidate) {
                 return Some(verdict);
             }
@@ -1565,23 +1627,28 @@ fn find_block_verdict<'a>(
             hash: hash.clone(),
             path,
         };
+
         if let Some(verdict) = entries.get(&candidate) {
             return Some(verdict);
         }
     }
+
     entries.get(&BlockLocator::Hash(hash.clone()))
 }
 
 fn block_path_candidates(path: &RepoPath, workdir_prefix: Option<&str>) -> Vec<RepoPath> {
     let mut candidates = Vec::with_capacity(2);
+
     for candidate in path_utils::repo_path_candidates(path.as_str(), workdir_prefix, None) {
         let Ok(candidate) = RepoPath::new(candidate) else {
             continue;
         };
+
         if !candidates.contains(&candidate) {
             candidates.push(candidate);
         }
     }
+
     candidates
 }
 
@@ -1641,6 +1708,7 @@ pub trait ReviewStore {
         for record in records {
             self.append(record)?;
         }
+
         Ok(())
     }
 
@@ -1674,6 +1742,7 @@ impl StoreLocation {
         let home_dir = dirs::home_dir().map(|home| fs::canonicalize(&home).unwrap_or(home));
         let root_path = existing_store_root_outside_git(&start_dir, home_dir.as_deref())
             .unwrap_or(raw_start_dir);
+
         Ok(Self { root_path })
     }
 
@@ -1730,16 +1799,19 @@ impl StoreLocation {
 
     fn ensure_trueflow_dir(&self) -> Result<()> {
         let trueflow_dir = self.trueflow_dir();
+
         if !trueflow_dir.exists() {
             fs::create_dir_all(&trueflow_dir)?;
         }
+
         Ok(())
     }
 }
 
 /// The closest ancestor of `start_dir` holding a `.trueflow` store. `$HOME` and
 /// legacy cache-only `.trueflow/cache` folders without a TursoDB database are
-/// skipped so non-git projects never deposit review records into a cache directory.
+/// skipped so non-git projects never deposit review records into a cache
+/// directory.
 fn existing_store_root_outside_git(start_dir: &Path, home_dir: Option<&Path>) -> Option<PathBuf> {
     start_dir
         .ancestors()
@@ -1752,16 +1824,19 @@ fn is_usable_trueflow_store_dir(trueflow_dir: &Path) -> bool {
     let Ok(entries) = fs::read_dir(trueflow_dir) else {
         return false;
     };
+
     let names: Vec<_> = entries
         .filter_map(Result::ok)
         .map(|entry| entry.file_name())
         .collect();
+
     if names.as_slice() == [std::ffi::OsStr::new(TURSO_CACHE_SUBDIR)] {
         return trueflow_dir
             .join(TURSO_CACHE_SUBDIR)
             .join(TURSO_DB_FILE)
             .is_file();
     }
+
     true
 }
 
@@ -1940,6 +2015,7 @@ impl FileStore {
             StoreBackendKind::Turso => StoreBackend::Turso(TursoStoreBackend::new(db_path)),
             StoreBackendKind::Jsonl => StoreBackend::Jsonl(JsonlStoreBackend::new(db_path)),
         };
+
         Ok(Self { location, backend })
     }
 
@@ -1992,6 +2068,7 @@ impl FileStore {
                         remaining_count: 0,
                     });
                 }
+
                 let lock_file =
                     crate::feedback_export::acquire_feedback_cursor_workflow_lock(self)?;
                 let outcome = backend.reset_records_with_cursor_reconcile(should_remove);
@@ -2010,6 +2087,7 @@ impl FileStore {
                         .filter(|record| should_remove(record))
                         .map(|record| record.id.clone())
                         .collect();
+
                     if removed_ids.is_empty() {
                         let remaining_count = records.len();
                         return Ok((
@@ -2023,6 +2101,7 @@ impl FileStore {
                             ),
                         ));
                     }
+
                     let removed_set: HashSet<&str> =
                         removed_ids.iter().map(String::as_str).collect();
                     let prepared = match cursor_guard.as_ref() {
@@ -2036,6 +2115,7 @@ impl FileStore {
                         .filter(|record| !removed_set.contains(record.id.as_str()))
                         .collect();
                     let remaining_count = surviving.len();
+
                     Ok((
                         Some(surviving),
                         (
@@ -2047,9 +2127,11 @@ impl FileStore {
                         ),
                     ))
                 })?;
+
                 if let (Some(guard), Some(next_cursor)) = (cursor_guard, prepared_cursor.as_ref()) {
                     guard.write_prepared(next_cursor)?;
                 }
+
                 Ok(outcome)
             }
         }
@@ -2170,6 +2252,7 @@ mod tests {
         legacy.version = 4;
         let mut file = deletion;
         file.target = ReviewTargetRef::File { hash };
+
         for invalid in [legacy, file] {
             assert!(invalid.validate().is_err(), "{invalid:?}");
         }
@@ -2770,6 +2853,7 @@ mod tests {
                 scope.spawn(move || {
                     let thread_store = FileStore::for_root_with_settings(root, &settings)
                         .unwrap_or_else(|error| panic!("thread store: {error}"));
+
                     for item in 0..5_u32 {
                         let rec = record(
                             &format!("w{worker}-{item}"),
@@ -2881,6 +2965,7 @@ mod tests {
                     (),
                 )
                 .await?;
+
                 Ok(())
             })
             .unwrap_or_else(|error| panic!("tamper row: {error}"));
@@ -2902,6 +2987,7 @@ mod tests {
                     (),
                 )
                 .await?;
+
                 Ok(())
             })
             .unwrap_or_else(|error| panic!("bump schema version: {error}"));
@@ -3090,6 +3176,7 @@ mod tests {
         std::thread::scope(|scope| {
             let reader_a = {
                 let backend = backend.clone();
+
                 scope.spawn(move || {
                     backend
                         .with_existing_read(move |conn| async move {
@@ -3107,7 +3194,8 @@ mod tests {
                 .recv_timeout(Duration::from_secs(2))
                 .unwrap_or_else(|error| panic!("reader_a did not enter read lock: {error}"));
 
-            // Second concurrent read must proceed while reader_a still holds the shared lock.
+            // Second concurrent read must proceed while reader_a still holds
+            // the shared lock.
             let reader_b_records = backend
                 .read_history()
                 .unwrap_or_else(|error| panic!("reader_b failed: {error}"));
@@ -3147,9 +3235,11 @@ mod tests {
 
             fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
                 self.polls.fetch_add(1, Ordering::SeqCst);
+
                 if self.ready.load(Ordering::Acquire) {
                     return Poll::Ready(42);
                 }
+
                 if !self.spawned {
                     self.spawned = true;
                     let ready = Arc::clone(&self.ready);
@@ -3160,6 +3250,7 @@ mod tests {
                         waker.wake();
                     });
                 }
+
                 Poll::Pending
             }
         }

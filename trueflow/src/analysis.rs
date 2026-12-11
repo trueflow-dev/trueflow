@@ -128,9 +128,11 @@ pub fn analyze_file(path: &Path, bytes: &[u8]) -> FileType {
 
     // 3. Inspect only the header for binary and shebang detection.
     let header = &bytes[..bytes.len().min(8 * 1024)];
+
     if header.contains(&0) {
         return FileType::Binary;
     }
+
     if let Some(language) = language_from_shebang(header) {
         return FileType::Code(CodeFile { language });
     }
@@ -174,7 +176,8 @@ pub struct ParsedFile {
     pub diagnostics: Vec<BlockSplitDiagnostic>,
 }
 
-/// Classifies and parses exact file bytes independently of their storage backend.
+/// Classifies and parses exact file bytes independently of their storage
+/// backend.
 pub fn parse_file(path: &RepoPath, bytes: &[u8]) -> Result<ParsedFile> {
     let file_type = analyze_file(Path::new(path.as_str()), bytes);
     let language = match file_type {
@@ -191,6 +194,7 @@ pub fn parse_file(path: &RepoPath, bytes: &[u8]) -> Result<ParsedFile> {
     let content = std::str::from_utf8(bytes)?;
     let mut split = block_splitter::split(content, language);
     let diagnostics = std::mem::take(&mut split.diagnostics);
+
     Ok(ParsedFile {
         file_state: FileState::from_text(
             path.clone(),

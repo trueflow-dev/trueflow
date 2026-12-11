@@ -17,6 +17,7 @@ pub fn block_breadcrumb(tree: &Tree, node_id: TreeNodeId) -> Option<String> {
 
     for ancestor_id in ancestors {
         let ancestor = tree.node(ancestor_id);
+
         match ancestor.kind {
             TreeNodeKind::File => {
                 if !ancestor.path.is_root() {
@@ -27,13 +28,17 @@ pub fn block_breadcrumb(tree: &Tree, node_id: TreeNodeId) -> Option<String> {
                 let Some(block) = ancestor.block.as_ref() else {
                     continue;
                 };
+
                 let label = block_breadcrumb_label(block);
+
                 if label.is_empty() {
                     continue;
                 }
+
                 if tree.is_container_block(ancestor_id) {
                     container_parts.push(label.clone());
                 }
+
                 if ancestor.id == node_id {
                     current = Some(label);
                 }
@@ -45,7 +50,9 @@ pub fn block_breadcrumb(tree: &Tree, node_id: TreeNodeId) -> Option<String> {
     if let Some(path) = file_path {
         parts.push(format!("File ({path})"));
     }
+
     parts.extend(container_parts);
+
     if let Some(current) = current
         && parts.last().is_none_or(|part| part != &current)
     {
@@ -64,14 +71,18 @@ pub fn sorted_visible_block_kind_counts(
     visible_nodes: &std::collections::HashSet<TreeNodeId>,
 ) -> Vec<(BlockKind, usize)> {
     let mut counts = HashMap::new();
+
     for id in visible_nodes {
         let node = tree.node(*id);
+
         if node.kind != TreeNodeKind::Block {
             continue;
         }
+
         let Some(block) = &node.block else {
             continue;
         };
+
         *counts.entry(block.kind).or_insert(0) += 1;
     }
 
@@ -79,12 +90,14 @@ pub fn sorted_visible_block_kind_counts(
     kind_counts.sort_by(|a, b| {
         let parent_a = parent_kind_label(a.0);
         let parent_b = parent_kind_label(b.0);
+
         if parent_a != parent_b {
             parent_a.cmp(parent_b)
         } else {
             b.0.as_str().cmp(a.0.as_str())
         }
     });
+
     kind_counts
 }
 
@@ -122,6 +135,7 @@ pub fn parent_kind_label(kind: BlockKind) -> &'static str {
 
 fn block_breadcrumb_label(block: &crate::block::Block) -> String {
     let kind_label = humanize_block_kind(block.kind);
+
     match block_identifier(block) {
         Some(identifier) => format!("{kind_label} ({identifier})"),
         None => kind_label,
@@ -130,6 +144,7 @@ fn block_breadcrumb_label(block: &crate::block::Block) -> String {
 
 fn block_identifier(block: &crate::block::Block) -> Option<String> {
     let line = first_meaningful_line(block)?;
+
     match block.kind {
         BlockKind::Function | BlockKind::Method | BlockKind::FunctionSignature => {
             extract_callable_name(line)
@@ -161,6 +176,7 @@ fn first_meaningful_line(block: &crate::block::Block) -> Option<&str> {
         .lines()
         .map(str::trim)
         .filter(|line| !line.is_empty());
+
     if should_skip_attribute_lines(block.kind) {
         non_empty_lines
             .find(|line| !is_attribute_or_comment_line(line))
@@ -193,6 +209,7 @@ fn humanize_block_kind(kind: BlockKind) -> String {
                 words.push(current);
                 current = String::new();
             }
+
             previous_was_lower_or_digit = false;
             continue;
         }
@@ -214,9 +231,11 @@ fn humanize_block_kind(kind: BlockKind) -> String {
         .into_iter()
         .map(|word| {
             let mut chars = word.chars();
+
             let Some(first) = chars.next() else {
                 return String::new();
             };
+
             let mut label = first.to_uppercase().collect::<String>();
             label.push_str(&chars.as_str().to_ascii_lowercase());
             label
@@ -249,30 +268,37 @@ fn extract_callable_name(text: &str) -> Option<String> {
 
 fn extract_named_declaration(text: &str, keywords: &[&str]) -> Option<String> {
     let tokens = text.split_whitespace().collect::<Vec<_>>();
+
     for (index, token) in tokens.iter().enumerate() {
         if keywords
             .iter()
             .any(|keyword| token.eq_ignore_ascii_case(keyword))
         {
             let mut cursor = index + 1;
+
             while let Some(next) = tokens.get(cursor) {
                 if is_inline_rust_attribute_token(next) {
                     cursor += 1;
+
                     while tokens
                         .get(cursor.saturating_sub(1))
                         .is_some_and(|token| !token.contains(']'))
                     {
                         cursor += 1;
                     }
+
                     continue;
                 }
+
                 if let Some(identifier) = leading_identifier(next) {
                     return Some(identifier);
                 }
+
                 return None;
             }
         }
     }
+
     None
 }
 
@@ -282,9 +308,11 @@ fn is_inline_rust_attribute_token(token: &str) -> bool {
 
 fn extract_macro_name(text: &str) -> Option<String> {
     let trimmed = text.trim();
+
     if let Some(rest) = trimmed.strip_prefix("macro_rules!") {
         return leading_identifier(rest);
     }
+
     extract_named_declaration(trimmed, &["macro"])
 }
 
@@ -293,55 +321,67 @@ fn extract_impl_target(text: &str) -> Option<String> {
     let impl_index = trimmed.find("impl")?;
     let mut rest = trimmed[impl_index + "impl".len()..].trim_start();
     rest = strip_leading_generic_group(rest);
+
     if let Some((_, after_for)) = rest.rsplit_once(" for ") {
         rest = after_for.trim();
     }
+
     let target = rest.split(" where ").next().unwrap_or(rest).trim();
     trailing_identifier(target)
 }
 
 fn strip_leading_generic_group(text: &str) -> &str {
     let trimmed = text.trim_start();
+
     if !trimmed.starts_with('<') {
         return trimmed;
     }
+
     let Some(end) = balanced_group_end(trimmed, '<', '>') else {
         return trimmed;
     };
+
     trimmed[end + 1..].trim_start()
 }
 
 fn balanced_group_end(text: &str, open: char, close: char) -> Option<usize> {
     let mut depth = 0usize;
+
     for (index, ch) in text.char_indices() {
         if ch == open {
             depth += 1;
         } else if ch == close {
             depth = depth.saturating_sub(1);
+
             if depth == 0 {
                 return Some(index);
             }
         }
     }
+
     None
 }
 
 fn leading_identifier(text: &str) -> Option<String> {
     let mut start = None;
+
     for (index, ch) in text.char_indices() {
         if is_identifier_start(ch) {
             start = Some(index);
             break;
         }
     }
+
     let start = start?;
     let mut end = text.len();
+
     for (offset, ch) in text[start..].char_indices() {
         if !is_identifier_char(ch) {
             end = start + offset;
             break;
         }
     }
+
     Some(text[start..end].to_string())
 }
 
@@ -354,6 +394,7 @@ fn trailing_identifier(text: &str) -> Option<String> {
             if is_identifier_char(ch) {
                 end = Some(index + ch.len_utf8());
             }
+
             continue;
         }
 
@@ -371,13 +412,16 @@ fn trailing_identifier(text: &str) -> Option<String> {
 
 fn strip_trailing_generic_groups(text: &str) -> &str {
     let mut trimmed = text.trim_end();
+
     loop {
         if !trimmed.ends_with('>') {
             return trimmed;
         }
+
         let Some(start) = trailing_balanced_group_start(trimmed, '<', '>') else {
             return trimmed;
         };
+
         trimmed = trimmed[..start].trim_end();
     }
 }
@@ -385,17 +429,20 @@ fn strip_trailing_generic_groups(text: &str) -> &str {
 fn trailing_balanced_group_start(text: &str, open: char, close: char) -> Option<usize> {
     let mut depth = 0usize;
     let mut saw_close = false;
+
     for (index, ch) in text.char_indices().rev() {
         if ch == close {
             depth += 1;
             saw_close = true;
         } else if ch == open {
             depth = depth.saturating_sub(1);
+
             if saw_close && depth == 0 {
                 return Some(index);
             }
         }
     }
+
     None
 }
 
@@ -409,6 +456,7 @@ fn is_identifier_char(ch: char) -> bool {
 
 fn find_argument_list_start(text: &str) -> Option<usize> {
     let mut depth = 0;
+
     for (index, c) in text.char_indices() {
         match c {
             '<' => depth += 1,
@@ -421,6 +469,7 @@ fn find_argument_list_start(text: &str) -> Option<usize> {
             _ => {}
         }
     }
+
     None
 }
 

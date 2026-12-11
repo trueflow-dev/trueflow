@@ -51,11 +51,13 @@ fn split_top_level(
                 push_non_whitespace_gap(&mut blocks, content, last_end, start, lang)?;
                 pending_start = Some(start);
             }
+
             pending_end = end;
             continue;
         }
 
         let block_start = pending_start.take().unwrap_or(start);
+
         if pending_end == 0 {
             push_non_whitespace_gap(&mut blocks, content, last_end, block_start, lang)?;
         }
@@ -115,6 +117,7 @@ fn map_kind(node: Node<'_>, content: &str) -> BlockKind {
 
 fn classify_type_definition(node: Node<'_>) -> BlockKind {
     let bindings = type_bindings(node);
+
     if bindings.len() != 1 {
         return BlockKind::Type;
     }
@@ -181,17 +184,21 @@ fn sub_split_registration(kind: BlockKind) -> SubSplitRegistration {
 fn split_function_like(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
     let tree = parse_best_tree(&block.content).context("Failed to parse OCaml function block")?;
     let root = tree.root_node();
+
     let Some(value_definition) = find_named_descendant_any(root, &["value_definition"]) else {
         return crate::sub_splitter::split_code_review_units(block);
     };
+
     let Some(binding) = first_named_child_of_kind(value_definition, "let_binding") else {
         return crate::sub_splitter::split_code_review_units(block);
     };
+
     if classify_value_definition(value_definition) != BlockKind::Function {
         return crate::sub_splitter::split_code_review_units(block);
     }
 
     let signature_end = signature_end_for_value_binding(&block.content, binding);
+
     if signature_end == 0 || signature_end >= block.content.len() {
         return crate::sub_splitter::split_code_review_units(block);
     }
@@ -203,6 +210,7 @@ fn split_module_like(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
     let tree =
         parse_best_tree(&block.content).context("Failed to parse OCaml module-like block")?;
     let root = tree.root_node();
+
     let Some(module_node) = find_named_descendant_any(
         root,
         &[
@@ -213,14 +221,17 @@ fn split_module_like(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
     ) else {
         return crate::sub_splitter::split_code_review_units(block);
     };
+
     let Some(container) = stable_module_container(module_node) else {
         return crate::sub_splitter::split_code_review_units(block);
     };
 
     let mut children = collect_immediate_nested_blocks(container, &block.content);
+
     if children.is_empty() {
         return crate::sub_splitter::split_code_review_units(block);
     }
+
     children.sort_by_key(|child| child.start_byte);
 
     build_child_preserving_review_units(block, &children)
@@ -229,14 +240,17 @@ fn split_module_like(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
 fn split_type_like(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
     let tree = parse_best_tree(&block.content).context("Failed to parse OCaml type-like block")?;
     let root = tree.root_node();
+
     let Some(type_definition) = find_named_descendant_any(root, &["type_definition"]) else {
         return crate::sub_splitter::split_code_review_units(block);
     };
 
     let bindings = type_bindings(type_definition);
+
     if bindings.len() != 1 {
         return crate::sub_splitter::split_code_review_units(block);
     }
+
     let binding = bindings[0];
 
     let children = if let Some(record) = binding.child_by_field_name("body") {
@@ -268,6 +282,7 @@ fn collect_nested_file_blocks(
 
     let mut blocks = Vec::new();
     let mut stack = vec![Work::Visit(node)];
+
     while let Some(work) = stack.pop() {
         match work {
             Work::Emit(child) => blocks.push(create_file_block(
@@ -282,7 +297,9 @@ fn collect_nested_file_blocks(
                 let Some(container) = stable_module_container(current) else {
                     continue;
                 };
+
                 let children = collect_immediate_nested_blocks(container, content);
+
                 for child in children.into_iter().rev() {
                     if matches!(child.kind, BlockKind::Namespace | BlockKind::Interface) {
                         let child_node =
@@ -294,67 +311,80 @@ fn collect_nested_file_blocks(
                                         child.end_byte,
                                     )
                                 });
+
                         if let Some(child_node) = child_node {
                             stack.push(Work::Visit(child_node));
                         }
                     }
+
                     stack.push(Work::Emit(child));
                 }
             }
         }
     }
+
     Ok(blocks)
 }
 
 fn collect_immediate_nested_blocks(container: Node<'_>, content: &str) -> Vec<NestedBlock> {
     let mut blocks = Vec::new();
     let mut cursor = container.walk();
+
     for child in container.named_children(&mut cursor) {
         let kind = map_kind(child, content);
+
         if matches!(
             kind,
             BlockKind::Code | BlockKind::Comment | BlockKind::Decorator
         ) {
             continue;
         }
+
         blocks.push(NestedBlock::without_complexity(
             child.start_byte(),
             child.end_byte(),
             kind,
         ));
     }
+
     blocks
 }
 
 fn collect_record_fields(record: Node<'_>) -> Vec<NestedBlock> {
     let mut fields = Vec::new();
     let mut cursor = record.walk();
+
     for child in record.named_children(&mut cursor) {
         if child.kind() != "field_declaration" {
             continue;
         }
+
         fields.push(NestedBlock::without_complexity(
             child.start_byte(),
             child.end_byte(),
             BlockKind::Variable,
         ));
     }
+
     fields
 }
 
 fn collect_variant_constructors(variant: Node<'_>) -> Vec<NestedBlock> {
     let mut constructors = Vec::new();
     let mut cursor = variant.walk();
+
     for child in variant.named_children(&mut cursor) {
         if child.kind() != "constructor_declaration" {
             continue;
         }
+
         constructors.push(NestedBlock::without_complexity(
             child.start_byte(),
             child.end_byte(),
             BlockKind::Enum,
         ));
     }
+
     constructors
 }
 
@@ -400,9 +430,11 @@ fn split_review_units_after_signature(
 
     let rest = &content[signature_end..];
     let mut start = 0;
+
     for gap in paragraph_break_regex().find_iter(rest) {
         if start < gap.start() {
             let chunk = &rest[start..gap.start()];
+
             if !chunk.is_empty() {
                 push_review_chunk(block, &mut blocks, chunk, signature_end + start)?;
             }
@@ -419,6 +451,7 @@ fn split_review_units_after_signature(
 
     if start < rest.len() {
         let chunk = &rest[start..];
+
         if !chunk.is_empty() {
             push_review_chunk(block, &mut blocks, chunk, signature_end + start)?;
         }
@@ -445,6 +478,7 @@ fn push_review_chunk(
 
         let remainder = &chunk[prefix_len..];
         let remainder_kind = classify_ocaml_chunk(remainder);
+
         if !matches!(remainder_kind, BlockKind::Gap) {
             blocks.push(create_sub_block(
                 parent,
@@ -453,10 +487,12 @@ fn push_review_chunk(
                 remainder_kind,
             )?);
         }
+
         return Ok(());
     }
 
     let kind = classify_ocaml_chunk(chunk);
+
     if !matches!(kind, BlockKind::Gap) {
         blocks.push(create_sub_block(
             parent,
@@ -465,6 +501,7 @@ fn push_review_chunk(
             kind,
         )?);
     }
+
     Ok(())
 }
 
@@ -496,6 +533,7 @@ fn push_non_whitespace_gap(
     }
 
     let chunk = &content[start..end];
+
     if chunk.trim().is_empty() {
         return Ok(());
     }
@@ -508,6 +546,7 @@ fn push_non_whitespace_gap(
         end,
         lang,
     )?);
+
     Ok(())
 }
 
@@ -518,12 +557,14 @@ fn signature_end_for_value_binding(content: &str, binding: Node<'_>) -> usize {
 
     let line_end = line_end_after(content, equals_end);
     let same_line_tail = content[equals_end..line_end].trim_start();
+
     if same_line_tail.starts_with("function") || same_line_tail.starts_with("fun") {
         return line_end;
     }
 
     let first_post_equals_start =
         first_post_equals_named_start(binding, equals_end).unwrap_or(equals_end);
+
     if content[equals_end..first_post_equals_start].contains('\n') || same_line_tail.is_empty() {
         return line_end;
     }
@@ -537,6 +578,7 @@ fn line_end_after(content: &str, index: usize) -> usize {
     }
 
     let tail = &content[index..];
+
     if let Some(offset) = tail.find('\n') {
         index + offset + 1
     } else {
@@ -546,6 +588,7 @@ fn line_end_after(content: &str, index: usize) -> usize {
 
 fn first_post_equals_named_start(binding: Node<'_>, equals_end: usize) -> Option<usize> {
     let mut cursor = binding.walk();
+
     binding
         .named_children(&mut cursor)
         .filter(|child| child.start_byte() >= equals_end)
@@ -555,6 +598,7 @@ fn first_post_equals_named_start(binding: Node<'_>, equals_end: usize) -> Option
 
 fn first_child_token_end(node: Node<'_>, token: &str) -> Option<usize> {
     let mut cursor = node.walk();
+
     node.children(&mut cursor)
         .find(|child| child.kind() == token)
         .map(|child| child.end_byte())
@@ -562,6 +606,7 @@ fn first_child_token_end(node: Node<'_>, token: &str) -> Option<usize> {
 
 fn type_bindings(node: Node<'_>) -> Vec<Node<'_>> {
     let mut cursor = node.walk();
+
     node.named_children(&mut cursor)
         .filter(|child| child.kind() == "type_binding")
         .collect()
@@ -601,6 +646,7 @@ fn module_type_container(node: Node<'_>) -> Option<Node<'_>> {
 
 fn first_named_child_of_kind<'a>(node: Node<'a>, kind: &str) -> Option<Node<'a>> {
     let mut cursor = node.walk();
+
     node.named_children(&mut cursor)
         .find(|child| child.kind() == kind)
 }
@@ -611,6 +657,7 @@ fn has_named_child_of_kind(node: Node<'_>, kind: &str) -> bool {
 
 fn find_named_descendant_any<'a>(node: Node<'a>, kinds: &[&str]) -> Option<Node<'a>> {
     let mut stack = vec![node];
+
     while let Some(current) = stack.pop() {
         if kinds.iter().any(|kind| *kind == current.kind()) {
             return Some(current);
@@ -626,6 +673,7 @@ fn find_named_descendant_any<'a>(node: Node<'a>, kinds: &[&str]) -> Option<Node<
 
 fn find_named_node_by_span(node: Node<'_>, start: usize, end: usize) -> Option<Node<'_>> {
     let mut stack = vec![node];
+
     while let Some(current) = stack.pop() {
         if current.is_named() && current.start_byte() == start && current.end_byte() == end {
             return Some(current);
@@ -641,6 +689,7 @@ fn find_named_node_by_span(node: Node<'_>, start: usize, end: usize) -> Option<N
 
 fn node_contains_kind(node: Node<'_>, kind: &str) -> bool {
     let mut stack = vec![node];
+
     while let Some(current) = stack.pop() {
         if current.kind() == kind {
             return true;
@@ -650,6 +699,7 @@ fn node_contains_kind(node: Node<'_>, kind: &str) -> bool {
         let children = current.named_children(&mut cursor).collect::<Vec<_>>();
         stack.extend(children.into_iter().rev());
     }
+
     false
 }
 
@@ -690,6 +740,7 @@ fn leading_ocaml_comment_prefix_len(chunk: &str) -> Option<usize> {
         let Some(comment_end) = consume_ocaml_comment(chunk, index) else {
             return saw_comment.then_some(index);
         };
+
         saw_comment = true;
         index = comment_end;
     }
@@ -704,12 +755,14 @@ fn chunk_is_ocaml_comment_only(chunk: &str) -> bool {
 
 fn consume_ocaml_comment(source: &str, start: usize) -> Option<usize> {
     let bytes = source.as_bytes();
+
     if start + 1 >= bytes.len() || &bytes[start..start + 2] != b"(*" {
         return None;
     }
 
     let mut index = start;
     let mut depth = 0usize;
+
     while index + 1 < bytes.len() {
         match &bytes[index..index + 2] {
             b"(*" => {
@@ -719,6 +772,7 @@ fn consume_ocaml_comment(source: &str, start: usize) -> Option<usize> {
             b"*)" => {
                 depth = depth.saturating_sub(1);
                 index += 2;
+
                 if depth == 0 {
                     return Some(index);
                 }
@@ -733,12 +787,15 @@ fn consume_ocaml_comment(source: &str, start: usize) -> Option<usize> {
 fn parse_best_tree(source: &str) -> Result<Tree> {
     let implementation = parse_with_language(source, &tree_sitter_ocaml::LANGUAGE_OCAML.into())
         .context("Failed to parse with OCaml implementation grammar")?;
+
     if !implementation.root_node().has_error() {
         return Ok(implementation);
     }
+
     let interface =
         parse_with_language(source, &tree_sitter_ocaml::LANGUAGE_OCAML_INTERFACE.into())
             .context("Failed to parse with OCaml interface grammar")?;
+
     if !interface.root_node().has_error() {
         return Ok(interface);
     }
@@ -760,6 +817,7 @@ fn parse_with_language(source: &str, language: &TsLanguage) -> Result<Tree> {
 fn syntax_error_score(node: Node<'_>) -> usize {
     let mut score = 0usize;
     let mut stack = vec![node];
+
     while let Some(current) = stack.pop() {
         score = score
             .saturating_add(usize::from(current.is_error()))
@@ -769,6 +827,7 @@ fn syntax_error_score(node: Node<'_>) -> usize {
         let children = current.children(&mut cursor).collect::<Vec<_>>();
         stack.extend(children.into_iter().rev());
     }
+
     score
 }
 
