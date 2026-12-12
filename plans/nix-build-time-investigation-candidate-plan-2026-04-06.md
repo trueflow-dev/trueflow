@@ -10,10 +10,7 @@ Investigate where local heavyweight Nix time is actually going, and identify the
 
 From `plans/build-check-timing-summary-2026-04-06.md`:
 
-- `check-heavy`: package-build portion was dominated by:
-  - `nix-check-native`: **1m27s**
-  - `nix-check-default`: **1m33s**
-- `check-full`: total **4m29s**, with the two Nix package builds as the largest remaining local cost.
+- `current-check` (the full heavyweight path): total **4m29s**, dominated by the two Nix package builds, `nix-check-native` (**1m27s**) and `nix-check-default` (**1m33s**).
 
 ### Fresh focused rebuild evidence gathered in this investigation
 

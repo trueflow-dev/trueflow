@@ -1,6 +1,6 @@
 # GitHub PR Integration Design
 
-Status: local draft, not checked in
+Status: design for the v1 PR integration; follow-ups in `plans/github-pr-feedback-followups-2026-04-24.md`
 Date: 2026-04-22
 
 ## Summary
@@ -95,7 +95,7 @@ Support these forms:
 Resolution rules:
 
 - `pr:11` infers host/owner/repo from the current repository remote.
-- `pr:owner/repo/11` infers host from the current repository remote unless a full URL is used.
+- `pr:owner/repo/11` takes owner and repo from the reference and infers the host from the current repository remote.
 - Full URLs carry their own host.
 - If the current local repository does not correspond to the PR base repository, trueflow should fail early with a clear error.
 

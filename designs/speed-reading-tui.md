@@ -1,14 +1,15 @@
 # TUI Speed Reading Mode (Prose Review)
 
 ## Status
+- Implemented in `trueflow/src/review_speedread.rs` (model) and `trueflow/src/commands/tui_speedread.rs` (TUI). This document records the pre-implementation design; where it differs, the code is authoritative. "Current" below means the TUI before implementation.
 - Existing roadmap item: `TODO.org` has a speed-reading TODO under Product and Platform.
 - Existing draft: this document started as a high-level proposal.
 - This revision defines an implementation-grade plan aligned to the current TUI architecture in `trueflow/src/commands/tui.rs`.
 
 ## Problem Statement
-Reviewing prose blocks (`Paragraph`, `TextBlock`, markdown-heavy content) in the current TUI still uses the same source/diff reading flow as code. That is slower and has more fixation drift than an RSVP-style center focus mode.
+Reviewing prose blocks (`Paragraph`, `TextBlock`, markdown-heavy content) in the current TUI still uses the same source/diff reading flow as code. That is slower and has more fixation drift than a rapid serial visual presentation (RSVP)-style center focus mode.
 
-We want a focused reading mode where each word or phrase appears in a stable center position, with a center "sight bar" tick under the fixation point, configurable words-per-minute, and no loss of existing review actions (`approve`, `comment`, `reject`).
+We want a focused reading mode where each word or phrase appears in a stable center position, with a center "sight bar" tick under the fixation point, configurable words-per-minute, and no loss of existing review actions (`approve`, `comment`).
 
 ## Goals
 - Add an optional prose-focused speed-reading mode inside the existing TUI.
@@ -42,7 +43,7 @@ When enabled and active on an eligible block:
   - Next phrase (dim, centered).
   - Status line: `WPM`, `chunk`, `phrase_index/phrase_total`, and progress percent.
 - Footer/actions remain visible and include speed-read hints.
-- Review actions (`a`, `c`, `x`) remain active via the existing action paths.
+- Review actions (`a` approve, `c` comment) remain active via the existing action paths.
 
 ## Keybindings
 Global:
@@ -57,7 +58,7 @@ Inside speed-reading mode:
 - `=`: increase WPM.
 - `[`: decrease chunk size (words per phrase).
 - `]`: increase chunk size.
-- `0`: reset WPM/chunk to configured defaults.
+- `0` restores the WPM and chunk size last saved to `trueflow.toml` and discards any change still waiting for the debounced write.
 
 Notes:
 - `j/l` override normal nav only while speed-read mode is active.
@@ -129,7 +130,7 @@ WPM stepping (multiplicative/geometric):
 - `increase`: `wpm = round(wpm * r)`.
 - `decrease`: `wpm = round(wpm / r)`.
 - Properties:
-  - 6 steps is exactly 2x speed.
+  - 6 steps is about 2x speed (r^6 = 2 before rounding).
   - Steps are scale-invariant (same relative change at any speed).
   - Large enough to be noticeable, small enough for quick tuning.
 
@@ -150,12 +151,6 @@ struct SpeedReadUiState {
     node_id: TreeNodeId,
     model: SpeedReadModel,
     last_tick: std::time::Instant,
-    eligibility: EligibilityState,
-}
-
-enum EligibilityState {
-    Eligible,
-    Ineligible { reason: String },
 }
 ```
 
@@ -226,7 +221,7 @@ Implementation note:
   - Always flush final value at end of session.
   - On `q` quit, force immediate final flush even if debounce has not elapsed.
   - If `trueflow.toml` does not exist, create it at the repository root on first persisted write.
-  - `0` resets to persisted defaults loaded from `trueflow.toml`.
+  - `0` restores the WPM and chunk size last saved to `trueflow.toml` and discards any change still waiting for the debounced write.
 
 ## Testing Strategy (TDD)
 1. Core tests first (`src/review_speedread.rs`):
@@ -237,9 +232,9 @@ Implementation note:
 - Tick interval calculations and clamping.
 
 2. TUI unit tests (`src/commands/tui.rs`):
-- Toggle only activates on eligible block kinds.
+- Toggle activates on any `TreeNodeKind::Block`; code-heavy blocks show the prose-optimization hint.
 - Key handling in speed-read mode mutates state as expected.
-- `a/c/x` actions run through existing execute paths while speed mode is active.
+- `a/c` actions run through existing execute paths while speed mode is active.
 - Mode exits on `Esc` and on non-block navigation.
 
 3. Integration tests:
@@ -263,10 +258,10 @@ Phase 2:
 
 Phase 3:
 - Config surface and ORP anchor highlight.
-- Eligibility heuristic plus ineligible reason messaging.
+- Code-heavy hint.
 
 Phase 4:
-- Optional punctuation dwell multipliers and sentence-aware pacing.
+- Sentence-aware pacing.
 - Evaluate multi-block stream mode as separate design.
 
 ## Acceptance Criteria
@@ -274,7 +269,7 @@ Phase 4:
 - Active phrase remains centered and tick is visible below center.
 - `Space` toggles autoplay deterministically.
 - `j/l` step works at boundaries without panic.
-- `a/c/x` still work from speed mode using existing action flows.
+- `a/c` still work from speed mode using existing action flows.
 - Defaults work with no config file present.
 - `just check` stays green.
 

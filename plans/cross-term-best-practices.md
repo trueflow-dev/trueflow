@@ -1,5 +1,7 @@
 # Crossterm Best Practices Plan
 
+Status: implemented. Terminal setup, capability probing, TTY preflight and the restore guard live in `trueflow/src/commands/tui_terminal.rs`; paste, repeat and resize handling live in `trueflow/src/commands/tui.rs`. The assessment below describes the TUI before this work.
+
 ## Scope
 
 This plan covers how trueflow uses `crossterm` today in the TUI and where that usage should be tightened up or expanded based on `crossterm`'s documented event and terminal-management model.
@@ -19,7 +21,7 @@ The current `crossterm` usage is mostly concentrated in one place, which is good
 - input handling is centralized in the TUI event loop
 - `read` and `poll` are used correctly on one thread
 
-The main gaps are:
+The gaps this plan closed were:
 
 1. the modal note/comment editor does not support bracketed paste
 2. the TUI requests richer key-event types but discards repeat events

@@ -3,14 +3,14 @@
 * Highest Leverage / Critical
 ** Diff Relevance / Noise Filtering
    - [ ] **Generalize trivial delimiter-only diff skipping**
-     - Current behavior only skips addition-only closing-brace lines.
-     - Decide and encode exact delimiter set (e.g. `}`, `};`, `},`) and whether removals are included.
+     - Current behavior skips added `}`/`};`/`},` lines, whitespace-only added/removed lines, and paired replacements that differ only in indentation (where insignificant) or trailing whitespace. Removed delimiter lines are not skipped.
+     - Decide whether delimiter-only removals should also be skipped.
      - Add focused tests to avoid suppressing real logic changes.
-   - [ ] **Skip paired formatting-only line replacements**
+   - [X] **Skip paired formatting-only line replacements**
      - If a `-line`/`+line` pair differs only by insignificant formatting, treat it as unchanged for block selection.
      - Start with a conservative normalization policy; make aggressive behavior opt-in.
      - Add tests for indentation-only and trailing-whitespace-only replacements.
-   - [ ] **Handle EOF newline and line-ending-only churn as non-reviewable**
+   - [X] **Handle EOF newline and line-ending-only churn as non-reviewable**
      - Ensure CRLF/LF and missing-final-newline churn does not produce reviewable blocks by itself.
      - Add fixture-based regression coverage for cross-platform newline behavior.
    - [ ] **Add config knobs for diff noise filtering strictness**
@@ -21,7 +21,7 @@
      - Verify both CLI review output and TUI diff view behavior.
 
 ** Config Completion
-   - [ ] **Add `scan.ignore_globs` to `trueflow.toml`**
+   - [X] **Add `scan.ignore_globs` to `trueflow.toml`**
      - Goal: allow user-defined ignore patterns beyond `.gitignore`.
    - [ ] **Add `hash.normalization` configurability**
      - Goal: expose normalization behavior as explicit config flags where it is safe to do so.
@@ -29,7 +29,7 @@
 ** Test/Parsing Robustness
    - [ ] **Refactor test detection query logic in `block_splitter.rs`**
      - Current state: language-specific `collect_*_test_ranges` logic is repetitive.
-     - Goal: consolidate around shared `Span` overlap primitives (`src/block.rs`).
+     - Goal: consolidate around shared `LineSpan`/`ByteSpan` overlap primitives (`src/block.rs`).
      - Keep `tests/e2e_languages.rs` (`test_all_languages_test_blocks`) green.
 
 * Medium Priority
@@ -38,7 +38,7 @@
      - Existing path/subdir regressions are covered, but we still need a deliberate cross-platform pass.
 
 ** Example Repo Coverage
-   - [ ] **Add smoke test for `example_repos/all_languages` review block generation**
+   - [X] **Add smoke test for `example_repos/all_languages` review block generation**
 
 * Low Priority / Product Direction
 ** Filtering Architecture Follow-up

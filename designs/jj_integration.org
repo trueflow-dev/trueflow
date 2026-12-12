@@ -7,7 +7,7 @@
 Trueflow is a CLI-driven semantic code review engine. It tracks review state by
 content-addressed blocks, not by commit history. Git is a transport, not a
 source of identity. Trueflow already supports workflows like:
-- diff: find changed blocks
+- review --target dirty|main|rev:A..B|pr:N: find changed blocks
 - mark: record review verdicts
 - check: gate CI on unreviewed blocks
 
@@ -16,7 +16,8 @@ building first-class integration?
 
 * Summary (TL;DR)
 - jj can become a *better transport layer* for trueflow than git when working
-  locally: immutable history, automatic conflict resolution, and an operation
+  locally: easy history rewriting with automatic rebasing of descendants,
+  conflicts recorded in commits instead of blocking, and an operation
   log make review metadata and code changes easier to keep consistent.
 - It does *not* change trueflow’s content-addressed model; it changes how we
   *move* and *shape* changes for review.
@@ -26,8 +27,8 @@ building first-class integration?
 
 * What jj is (in the simplest terms)
 - jj is a DVCS with git compatibility.
-- It supports mutable working copies with immutable history, backed by an
-  operation log that makes mistakes recoverable.
+- It makes rewriting history cheap and safe: every operation is recorded in an
+  operation log, so any rewrite can be undone.
 - It can operate in a git repo without forcing teams to switch to jj everywhere.
 
 * Why jj might help trueflow
@@ -51,7 +52,7 @@ approval cycles. This helps:
 
 ** 3. Deterministic diffs against logical parents
 jj has a more explicit notion of a change’s logical parent. For trueflow’s
-=diff= command, this could improve:
+diff-scoped review targets (=review --target ...=), this could improve:
 - discovering the right base for a change,
 - avoiding false positives in “diff vs new-content” logic,
 - reducing user time spent understanding why a block is flagged.
@@ -69,8 +70,9 @@ jj has a more explicit notion of a change’s logical parent. For trueflow’s
   compute block hashes regardless of “staged” status.
 
 ** Local-first history editing
-- jj makes rewrite/rebase safer (operation log), which reduces the risk of
-  “review drift” where reviewers approved blocks but the git history changed.
+- jj's operation log makes rewrites easy to undo. Approvals already survive
+  rewrites because they bind to content, so this helps the user's history, not
+  review state.
 
 * Risks and costs
 - User adoption: jj is less common than git, so first-class integration could

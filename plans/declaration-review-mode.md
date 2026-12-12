@@ -1,6 +1,6 @@
 # Declaration Review mode
 
-Status: implemented
+Status: implemented. File and module names below are the plan's: the LSP client lives in `src/declaration/relationships.rs` and `src/declaration/relationships/client.rs`, `TuiReviewMode` is in `src/cli.rs`, and there is no `src/lsp.rs` or `src/review_mode.rs`.
 Date: 2026-07-17
 
 ## Decision
@@ -17,7 +17,7 @@ Do not call it “Spec Review” in the product. Signatures, documentation, and 
 ## Locked product choices
 
 1. Declaration Review is a **distinct review track**, not a visual filter over ordinary block review.
-2. In diff scopes, only added, deleted, or body-free declaration surfaces whose projection changed are review targets.
+2. In diff scopes, a declaration is a review target only when it was added, deleted, or its body-free projection changed.
 3. Include top-level and member declarations at every visibility: public, restricted, package/internal, protected, private, and implicit.
 4. Relationships come only from a configured, trusted language server. There is no tree-sitter/name-matching fallback presented as a call or type-use graph.
 5. The TUI uses a dedicated relationship graph pane: persistent on wide terminals, full-pane replacement on narrow terminals.
@@ -449,7 +449,7 @@ Honor `ServerCapabilities.textDocumentSync` exactly:
 
 Only this flow creates `CalledBy` and `Calls`.
 
-#### Type usees
+#### Uses types
 
 - The projector identifies exact type-name positions in declaration surfaces.
 - Resolve an explicit type token with `textDocument/declaration` or `textDocument/definition`.
@@ -457,7 +457,7 @@ Only this flow creates `CalledBy` and `Calls`.
 - Reconcile the target to an exact projected type declaration; otherwise keep it external/unresolved.
 - Label each fallback and server method in provenance.
 
-#### Type users
+#### Used by
 
 - Start from the reconciled type declaration position.
 - Request `textDocument/references` with an explicit `includeDeclaration` policy.
@@ -529,15 +529,13 @@ Below 100 inner cells:
 
 ### Navigation
 
-- `j/k` or arrows: previous/next visible row;
-- `h/l`: collapse/expand outline item; leaf `l` may open graph;
-- `P/C`: parent/first child;
-- `Tab`/BackTab: switch panes when split is visible;
-- `[`/`]`: previous/next relationship group/target;
+- `j/k`, arrows, PageUp/PageDown, Home/End: move selection;
+- `h/l`: collapse/expand outline item;
+- `Tab`/BackTab: switch panes (wide layout);
+- `o`/Enter: open the graph (narrow layout);
+- `[`/`]`: previous/next relationship group;
 - Enter on an in-scope relationship pushes a back-stack entry and jumps to that declaration;
-- Backspace restores selection/expansion/scroll;
-- Space advances canonical `DeclarationReviewOrder`, never graph order;
-- `a`, `c`, `g`, `q`, PageUp/PageDown/Home/End preserve existing spatial meanings where applicable.
+- `a` approve, `c` comment, `r` reject; Space advances canonical order; Esc/Backspace go back; `q` quits.
 
 Out-of-scope, external, and unresolved graph nodes are inspectable but never actionable review targets. Navigation-only file/directory rows are not approvable.
 
@@ -771,7 +769,7 @@ cargo test --lib declaration::snapshot
 cargo test --lib declaration::diff
 cargo test --lib declaration::coverage
 cargo test --lib declaration::review
-cargo test --lib lsp::
+cargo test --lib declaration::relationships
 cargo test --test e2e_languages declaration_
 cargo test --test vcs_scope declaration_
 cargo test --test e2e_diff declaration_

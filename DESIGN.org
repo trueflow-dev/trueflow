@@ -12,7 +12,7 @@
   *Core Philosophy:*
   1.  **Identity > History:** We review *Content*, not *Commits*.
   2.  **Git-Independent:** The system works on any directory of files. Git is just a transport layer.
-  3.  **Merkle-Based:** Files are trees of "Blocks". Reviews can attach to any node in the tree (Line, Block, File).
+  3.  **Merkle-Based:** Files are trees of "Blocks". Reviews attach to a block, a file, or a directory tree (plus declarations in Declaration Review).
 
 * 2. Architecture: The Trueflow Model
   
@@ -22,8 +22,8 @@
    1.  **File (Root):** Represents the state of a file on disk.
    2.  **Blocks (Nodes):** Semantic sections. In Code, these might be Functions or Structs. In Text, Paragraphs.
        *   *Composition:* A File is composed of Blocks. Order matters.
-       *   *Review:* If you reorder Blocks, the File hash changes, but the Block hashes remain "Approved".
-   3.  **Units (Leaves):** The atomic unit. Usually a **Line** of text.
+       *   *Review:* If you reorder Blocks, the File hash changes, but each Block keeps its hash and stays approved.
+   3.  **Leaves:** Blocks are the smallest review target. A block hash is SHA-256 of its canonical text; a file hash is SHA-256 over its ordered block hashes; directory hashes combine their sorted children.
 
 ** 2.2 Slicing & Hashing
    How do we go from Bytes -> Tree?
@@ -56,7 +56,7 @@
 * 3. Workflows
 
 ** 3.1 "Cold Start" (Audit Mode)
-   - User runs `trueflow scan`.
+   - User runs `trueflow review --all`.
    - System computes Merkle Trees for all files in the directory.
    - System queries DB: "Which nodes in this tree are NOT in the Approved Set?"
    - Result: A list of unreviewed Blocks (e.g., "Function X is unreviewed").
@@ -64,13 +64,13 @@
    - *Stats:* "Coverage = 85% of tree nodes approved."
 
 ** 3.2 "Diff Mode" (Incremental)
-   - User runs `trueflow diff`.
+   - User runs `trueflow review` (dirty worktree by default) or `trueflow review --target main` (merge-base..HEAD).
    - System calculates `Merkle(Disk)` vs `Merkle(HEAD)`.
    - Identification of changed Blocks.
    - Filters out Blocks that are already approved (even if they moved).
    - Presents only the Semantic Delta.
 
-* 4. Implementation Plan
+* 4. Implementation Plan (historical; superseded by TODO.org)
 
 ** Phase 1: The Core (Merkle Engine)
    - [ ] `block.rs`: Define `Unit` (Line) and `Block` (Node).
@@ -87,38 +87,38 @@
 
 ** Phase 4: Emacs UI Update
    - [ ] Render the Tree structure.
-   - [ ] Allow drilling down (Review File -> Review Block -> Review Line).
+   - [ ] Allow drilling down (Review File -> Review Block).
 
 * 6. FAQ / Design Questions
 
 ** How do we handle identical blocks (boilerplate)?
    - *Issue:* Identical code blocks appearing in multiple files produce the same content-addressed review target.
    - *Current CLI/API note:* The public field name for this review-target identifier is still ~fingerprint~, even when it refers to a block/content hash.
-   - *Decision:* By default, they share the same review status (approving one approves all).
-   - *Override:* If they require separate context, the ~path_hint~ metadata helps the reviewer
-     identify the location. Future iterations could add a ~unique_salt~ to the review-target identifier
+   - *Decision:* Identical blocks are reviewed separately. A record with a path and line covers the block starting at that line; a record with only a path covers the block with that hash in that file when exactly one exists; a record without a path covers a block only when exactly one block has that hash. Otherwise the record is ambiguous and covers nothing.
+   - *Override:* The ~path_hint~ metadata limits what the record covers to that location. Future iterations could add a ~unique_salt~ to the review-target identifier
      if strictly separate reviews are required for identical content.
 
 ** What counts as "whitespace normalization"?
-   - All leading/trailing whitespace on lines is trimmed.
-   - Consecutive internal whitespace is collapsed to a single space.
-   - Empty lines are ignored for the body hash? (TBD: probably keep them but normalized).
-   - *Goal:* `int x = 1;` and `int x=1;` should NOT match, but indentation changes should match.
+   - Trailing ASCII spaces and tabs are trimmed from each line, except after a line-continuation backslash.
+   - CR and CRLF line endings become LF, and a missing final newline is added.
+   - Leading and internal whitespace are hashed as written, so re-indenting a line changes its block hash. Empty lines are kept.
+   - *Result:* `int x = 1;` and `int x=1;` do not match, and neither do two indentations of the same line.
 
 ** Conflict Resolution
+   *Applies to* ~--store-backend jsonl~ *only; the default backend is Turso, and trueflow has no storage-branch sync.*
    - *Scenario:* Two users push to the configured storage branch simultaneously.
    - *Strategy:* Git handles the text merge of JSONL (union).
    - *Logical Conflict:* User A approves, User B rejects.
-   - *Resolution:* Both records exist. The UI aggregates them.
-     ("One rejection blocks approval" or "Latest vote wins"). MVP: Latest timestamp wins.
+   - *Resolution:* Both records exist. The UI aggregates them by a policy such as "one rejection blocks approval" or "latest vote wins"; the MVP uses latest timestamp wins.
 
 ** Compaction
+   *Applies to* ~--store-backend jsonl~ *only; the default backend is Turso, and trueflow has no storage-branch sync.*
    - *Issue:* ~reviews.jsonl~ grows indefinitely.
    - *Plan:* A future ~trueflow compact~ command will rewrite the branch, squashing history
      into a snapshot of current valid state + recent history, archiving the rest.
 
 ** CI Integration
    - *MVP:* ~trueflow check~ binary runs in CI.
-   - *Logic:* Fetches the configured storage branch, computes local hashes of ~src/~.
+   - *Logic:* ~trueflow check~ reviews the main diff (merge-base..HEAD) against the local review store and fails if any block is unreviewed.
    - *Fail:* If any block in the PR (base..HEAD) is not "approved" in the DB.
    - *Trusted:* Start informational. Later, enforce GPG signatures on review records.

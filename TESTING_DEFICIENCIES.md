@@ -23,9 +23,9 @@
 ### Missing record-centric range semantics tests for `rev:A..B`
 - Existing tests exercised historical content loading, but not whether feedback records were filtered by `repo_ref.revision` membership in the requested range.
 - Result: out-of-range records on matching paths could leak into exports, while in-range records could be omitted after later tree drift.
-- We also missed the case where a review happened at an in-range revision on a file that was *not itself changed* by that range, which let diff-path filtering stay incorrectly coupled to revision-range feedback export.
+- We also missed reviews recorded at an in-range revision on a file the range did not change. Without that case, revision-range export kept filtering records by the range's changed paths.
 - Missing test layer: end-to-end behavior tests asserting exact record inclusion/exclusion by revision range.
-- Follow-up: for every revision-scoped export path, test both:
+- Follow-up: for every revision-scoped export path, test:
   - in-range vs out-of-range record membership
   - later-drift historical context resolution
   - in-range reviews on unchanged files

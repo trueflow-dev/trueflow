@@ -4,7 +4,7 @@
 - Format:
   - `{path_from_root}`
   - `  -> {block_type} {block_name} (hash={shorthash})`
-- Follow with an indented tree list of subblock kinds, showing the first 2 and last 2 when there are more than 4.
+- Follow with an indented tree of sub-blocks. Emacs shows the first 2 and last 2 when there are more than 4; the TUI shows nested sub-blocks up to 6 rows, then `… N more sub-blocks`.
 - Example:
   - `src/main.rs`
   - `  -> function main (hash=a1b2c3d4)`

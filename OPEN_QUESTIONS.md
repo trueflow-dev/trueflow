@@ -7,19 +7,20 @@
 For now, churn filtering should stay:
 
 - **suppression only**, not a new review identity system
-- **code languages only**, not markdown/text/docs
+- **code languages only**, not markdown/text/docs (a target; today line-level suppression runs for every language, and `Indentation::of` in `vcs.rs` only decides whether indentation changes count)
 - **conservative by default**
 
 That means any future token-based or tree-sitter-based comparison should decide
 whether a changed block is **non-reviewable churn**, but should **not** become a
-new public review target or a third persisted identity type.
+new public review target or another persisted identity type.
 
 ### Why this is an explicit open question
 
 Today the system already has more than one identity surface:
 
 - content-addressed block/file/tree review targets
-- diff fingerprints
+- declaration projection hashes (`ReviewTargetRef::Declaration`)
+- deletion review markers (`block_deletion`, `declaration_deletion`)
 
 Adding a new token hash or syntax-tree hash as another public identity without a
 careful migration would increase complexity and confusion.
@@ -38,19 +39,18 @@ Current leaning:
 
 #### Churn suppression entry point
 - `trueflow/src/vcs.rs`
-  - `block_has_changed_lines_in_diff`
+  - `DiffChangedLineIndex::change_kind_for_block`
   - `all_changed_lines_are_nonreviewable`
   - `is_trivial_closing_brace_addition`
   - `is_trivial_whitespace_only_change`
-  - `is_trivial_formatting_only_replacement`
+  - `trivial_formatting_only_replacement_run`
+  - `Indentation::of`
 
 This is the current place where overlapping diff lines are classified as
 reviewable vs non-reviewable churn.
 
 #### Diff extraction for blocks
-- `trueflow/src/vcs.rs`
-  - `extract_block_diff_view_for_block`
-  - `positioned_hunk_lines`
+- `trueflow/src/vcs.rs`: `DiffChangedLineIndex::from_hunks`, `changed_lines_in_range`
 
 If suppression becomes more structural, this is still part of the path that maps
 hunks onto block-local diff lines.
@@ -69,13 +69,12 @@ this layer rather than invent an unrelated parser stack.
   - `Language`
   - `Language::from_extension`
 
-This is where the code-language-only scope boundary is currently defined.
+No code-language-only boundary exists yet: churn suppression runs for every language, and `Indentation::of` in `vcs.rs` is the only per-language switch. A code-only scope would need a new predicate on `Language`.
 
 #### Review identity boundary
-- `trueflow/src/store.rs`
+- `trueflow/src/store/mod.rs`
   - `ReviewTargetKind`
   - `ReviewTargetRef`
-  - `DiffFingerprint`
 
 If we keep this work suppression-only, these types should probably remain
 unchanged.
@@ -120,7 +119,7 @@ compare hashes or canonical forms.
 - parser/query differences across languages can create subtle inconsistency
 - tree serialization rules need careful definition
 - malformed or partially parseable code may degrade behavior
-- higher chance of accidentally creating a third identity model if we are not strict
+- higher chance of accidentally creating another identity model if we are not strict
 
 #### Best fit
 Good if we want:
@@ -131,8 +130,6 @@ Good if we want:
 ### Recommended next-step order
 
 1. keep expanding conservative line-level suppression first
-   - EOF newline churn
-   - CRLF/LF-only churn
    - broader delimiter-only churn
 2. if that still leaves too much noise, try **token-based suppression** for code languages
 3. only then consider **tree-sitter structural suppression**

@@ -117,7 +117,7 @@ For a stricter package-build view, the forced rebuild investigation showed:
   - `nix build --rebuild --no-link .#native`: **55s**
   - `nix build --rebuild --no-link .#default`: **58s**
 
-Those rebuild timings directly identified the later reproducibility work.
+Those forced rebuilds also failed Nix's determinism check, which led to the reproducibility work below.
 
 ## Nix reproducibility follow-up
 
@@ -145,7 +145,7 @@ Current package shape on Darwin:
 - explicit `packages.release` / `packages.static` -> static Darwin package
 - `apps.default` follows `packages.default`
 
-Current output sizes on Darwin:
+Current closure sizes on Darwin (`nix path-info -Sh`):
 
 - `.#default` / `.#native`: **63.5 MiB**
 - `.#release`: **1.2 GiB**
@@ -322,10 +322,8 @@ Compared to the pre-Nix-optimization clean-tree heavyweight baseline:
 - `current-check` improved from **4m29s** to **2m58s** after the first gate split / Nix package-test change
 - in the later clean green worktree with narrowed docs and coverage, `current-check` measured **1m18s**
 - reproducible forced rebuilds now succeed again
-- on Darwin, the default local Nix path dropped from the old static/release-style cost to the native package cost:
-  - `.#default` forced rebuild: **50s**
-  - `.#release` forced rebuild: **55s**
-- after narrowing docs and coverage, the cold heavy path in the clean green worktree dropped from **11m29s** to **2m33s**
+- on Darwin, the default local Nix path now builds the native package: a forced `.#default` rebuild took **35s** where `.#release` took **3m02s**; after `5aa67c4`, `.#default` took **50s** and `.#release` **55s**.
+- after narrowing docs and coverage, cold `doc` dropped from 8m54s to 16s and cold `coverage-check` from 2m29s to 54s (single stage runs); the next `check-heavy` profile took **2m33s**
 - after splitting packaging out, the cold code-only heavy path dropped again to:
   - `check-heavy`: **1m17s**
   - `check-code`: **1m25s**

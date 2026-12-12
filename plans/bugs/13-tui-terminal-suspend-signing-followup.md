@@ -9,7 +9,7 @@ Action execution policy:
 - unsigned action:
   - run `mark` directly
   - do not leave raw mode / alternate screen
-- signed action with cached passphrase, no passphrase, GUI pinentry, or otherwise non-interactive GPG path:
+- signed action where gpg needs no passphrase prompt (cached passphrase, or no passphrase). An uncached GUI pinentry does not qualify: `--pinentry-mode error` suppresses every pinentry, so it also falls back to the suspend path:
   - first try `mark` with non-interactive signing
   - do not leave raw mode / alternate screen if that succeeds
 - signed action that cannot complete non-interactively:
@@ -34,7 +34,7 @@ GPG stderr is captured and returned in the error instead of being written direct
 
 ## Remaining deliberate suspend behavior
 
-Terminal suspend remains as a fallback only after non-interactive signing fails. This keeps support for setups that genuinely need terminal-mediated pinentry, hardware-token prompts, or other interactive GPG behavior.
+Terminal suspend remains as a fallback only after non-interactive signing fails. This keeps support for setups that genuinely need terminal-mediated pinentry or an uncached GUI pinentry, hardware-token prompts, or other interactive GPG behavior.
 
 The fallback is deliberately broad: if the non-interactive GPG signing/export phase fails, the TUI retries the action through the existing suspended interactive path. That preserves compatibility while eliminating the common flash for cached/non-interactive signing.
 

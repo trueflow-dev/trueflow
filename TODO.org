@@ -392,7 +392,7 @@
      the merge base and an empty side means HEAD; tracked files that
      `.gitignore` matches are scanned. `--lib shallow_boundary revision_ranges_parse
      --test bug_regressions whole_repo_scopes_include_tracked`
-** TODO DEF_TODO Follow-ups found by the 2026-10-21 sweep
+** DONE DEF_TODO Follow-ups found by the 2026-10-21 sweep
    - [X] Deleting previously approved code passes `check`: base-only diff units
      bind to the old content approval. Deletions now have their own signed
      `block_deletion` review identity (`mark --deleted-in`).
@@ -448,13 +448,11 @@
    - Fixed: isolated `TestRepo` cache/home dirs with `Drop` cleanup, moved
      default scan cache to OS cache dir, and added oldest-first eviction
      (`128` files / `256 MiB`).
-   - Every scan root gets its own `~/.trueflow/cache/scan-<dir>-<hash>.json`
-     and nothing ever evicts entries (IO-7). Tests that scan temporary repos
-     without a `cache_dir` write into the developer's real home: the cache
+   - Before the fix, every scan root got its own `~/.trueflow/cache/scan-<dir>-<hash>.json`
+     and nothing evicted entries (IO-7). Tests that scanned temporary repos
+     without a `cache_dir` wrote into the developer's real home: the cache
      grew from 76,771 to 80,914 files (603 MB) during one session of
      `cargo nextest` runs.
-   - Fix both: point test scans at their temp dir, and cap or evict the
-     cache by age or size.
 ** DONE DEF_TODO [Low] Make deadline-bound tests robust to host load
    - Fixed: focus generation tests use 60 s provider deadlines (except the
      test that asserts `--timeout 1` bounds a hanging provider), and the
@@ -490,9 +488,8 @@
      in `Record::new` to simplify `mark.rs`; verified by
      `record_new_generates_identity_fields_and_empty_optional_metadata`.
 ** DONE [Medium] Cache imported pubkeys in Verifier
-   - [X] Optimize verification by maintaining a `HashSet` of imported public
-     keys to avoid redundant `gpg --import` calls; verified by
-     `verifier_imports_each_public_key_once`.
+   - [X] Dearmor each distinct public key once (superseded the `HashSet`/`gpg
+     --import` cache); verified by `verify_dearmors_each_public_key_once`.
 ** DONE [Medium] Refactor GPG logic into src/gpg.rs
    - [X] Extract `GpgClient` to handle temp dir lifecycle and provide
      high-level signing, public-key export, and verification methods; verified
@@ -559,7 +556,7 @@
    Deterministic CLI/provider/PTY regressions and an opt-in synthetic live-model
    comparison harness exist. Selection quality still needs representative human
    evaluation; fixture spans selected are not bugs discovered.
-   Timer/pause/extend and queue-adjustment UI remain deliberately out of scope.
+   Timer/pause/extend and queue-adjustment UI are not built yet; see the open items below.
    - [X] Prompt before generation for a duration, with explicit units and a
      scripted `trueflow focus --duration 10m` interface.
    - [ ] Gather evidence for candidate review blocks across the selected
@@ -632,7 +629,7 @@
    alarming descriptions.
 
 ** TODO [High] Coverage mode + heatmap
-   - [ ] Add `trueflow coverage` command that shells out to `cargo llvm-cov` or `just coverage`.
+   - [ ] Add a `trueflow coverage` command that reports review coverage per file and directory from `CoverageIndex`.
    - [ ] Add coverage mode to show least-reviewed files.
    - [ ] Add per-file heatmap (red = unreviewed, blue = well-reviewed).
 ** TODO [High] Coverage overlay and branch/path analysis
@@ -644,10 +641,10 @@
    - [ ] Compute a complexity score per block to trigger review thresholds.
 ** TODO [High] Language coverage sweep
    - [ ] Add top 16 languages/markdown variants.
-   - [ ] Add an `all_langs` repo fixture and E2E smoke tests per language.
+   - [X] `example_repos/all_languages` fixture and per-language E2E tests exist.
 ** TODO [High] Swift review support
-   - [ ] Add Swift language support for common review units: imports, structs/classes/enums, protocols, extensions, methods, and tests.
-   - [ ] Add Swift fixtures and E2E review-generation tests covering realistic review cases.
+   - [X] Add Swift language support for common review units: imports, structs/classes/enums, protocols, extensions, methods, and tests.
+   - [X] Add Swift fixtures and E2E review-generation tests covering realistic review cases.
    - [ ] Verify review UX for Swift-specific patterns like protocol conformance changes, extension-heavy files, and SwiftUI view bodies.
 ** TODO [High] Review types/modes
    - [ ] Support review types (security, dependencies, performance, readability, data structures, business logic).

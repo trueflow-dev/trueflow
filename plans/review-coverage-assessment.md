@@ -1,5 +1,7 @@
 # Review Coverage Assessment and Implementation Plan
 
+Status: implemented in `trueflow/src/coverage.rs` (`CoverageIndex`, `BindingRelation`, `CoveragePolicy`). "Today" and "Current state" below describe the code before that work.
+
 ## Summary
 
 The current Merkle tree abstraction is good at representing repository structure and hierarchical coverage inheritance, but it is not yet a good abstraction for answering rich review-coverage queries.
@@ -494,8 +496,8 @@ let function = tree.find_block_node("src/lib.rs", &block).unwrap();
 
 coverage.node(function).latest_verdict_for(&ReviewCheck::review());
 coverage.node(function).latest_verdict_for(&ReviewCheck::new("security")?);
-coverage.node(function).distinct_identity_count(&ReviewCheck::review());
-coverage.subtree(function).all_blocks_approved_for(&ReviewCheck::review());
+coverage.node(function).distinct_identities_for(&ReviewCheck::review());
+coverage.subtree(function).all_blocks_satisfy(&policy);
 coverage.node(function).is_well_reviewed(&CoveragePolicy::two_person_review());
 ```
 

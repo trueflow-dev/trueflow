@@ -1,25 +1,26 @@
 #+title: Trueflow Emacs UX Design
 #+DATE: 2026-01-18
+#+STATUS: Original UX design (2026-01). The shipped package is the single file `trueflow.el`, which reads `trueflow review --json`; the `sync` and `diff` commands no longer exist.
 #+STARTUP: content hidestars
 
 * Emacs User Experience (UX)
 
 ** 1. Entry Point: `trueflow-status`
    - Invoked via `M-x trueflow` or `M-x trueflow-status`.
-   - **Auto-Sync:** Runs `trueflow sync` asynchronously on startup to ensure latest state.
-   - **Buffer:** `*trueflow-status*` (derived from `magit-section-mode`).
+   - **Data:** Runs `trueflow review --json` (plus `--exclude` for each entry in `trueflow-exclude-types`) on open and on `g`.
+   - **Buffer:** `*trueflow-status: <repo>*` (derived from `magit-section-mode`).
    - **Content:**
      - Header: "Trueflow Status: [Repo Name]"
-     - Section 1: "Unreviewed Hunks (N)" (collapsible).
-     - Section 2: "Reviewed Hunks" (optional/hidden by default).
+     - Content: one section, "Unreviewed Files (N files · X reviewed, Y remaining)", listing each file and its unreviewed blocks.
    - **Navigation:**
      - `n`/`p`: Next/Previous hunk.
      - `TAB`: Toggle section visibility (show diff content inline).
-     - `RET` or `r`: Enter **Review Mode** (starts iterating unreviewed hunks).
+     - `r`: Enter **Review Mode** (iterates unreviewed blocks).
+     - `RET`: Visit the block in its source file.
 
 ** 2. Review Mode (Iterative Flow)
    - **Goal:** Focus on one change at a time.
-   - **Layout:** Reuses `*trueflow-status*` buffer but narrows/zooms to the current item, or uses a dedicated Transient layout.
+   - **Layout:** Reuses `*trueflow-status: <repo>*` buffer but narrows/zooms to the current item, or uses a dedicated Transient layout.
    - **View:** 
      - Split pane (ideal) or inline diff.
      - Pane A: The Diff (+/- view).
@@ -46,10 +47,9 @@
 ** 4. Handling Stale Data
    - **Scenario:** User edits file outside of Trueflow.
    - **Reaction:** `trueflow-refresh` runs (hooked to `after-save-hook` in project files? or manual `g`).
-   - **Missing Hunks:** If a hunk fingerprint is no longer found in `trueflow diff` output, it is silently dropped from the UI.
+   - **Missing Hunks:** If a block no longer appears in `trueflow review --json` output, it is dropped from the UI.
 
 ** 5. Package Structure
    - Follows MELPA conventions.
-   - `trueflow.el`: Main entry point and mode definitions.
-   - `trueflow-core.el`: Process wrappers for `trueflow` CLI.
-   - `trueflow-ui.el`: Rendering logic (Magit sections).
+   - `trueflow.el`: the whole package: modes, CLI process wrappers, and Magit-section rendering.
+   - `trueflow-test.el`: ERT tests.
