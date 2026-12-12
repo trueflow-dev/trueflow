@@ -307,8 +307,10 @@ pub struct GitHubDeliveryTerminalReview {
     pub reason: GitHubDeliveryTerminalReason,
 }
 
-/// The v2 write-ahead delivery journal. Active work is retained until a
-/// validated acknowledgement is folded into a pending or terminal receipt.
+/// GitHub delivery ledger, format version 2. Each operation is saved before
+/// its request is sent and stays in `active_operations` until GitHub's
+/// validated reply moves it to `pending_reviews`; tombstoning later moves a
+/// pending review to `terminal_reviews`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GitHubDeliveryLedger {
@@ -1177,8 +1179,10 @@ impl GitHubDeliveryLedgerSession {
         &mut self.ledger
     }
 
-    /// Atomically persists the current v2 document without releasing this
-    /// session's lock. On failure, the prior persisted state remains untouched.
+    /// Atomically replaces the persisted v2 document without releasing this
+    /// session's lock. For the JSON file backend, an error before the rename
+    /// leaves the prior document in place; an error from the final directory
+    /// sync means the new document is in place but may not be durable.
     pub fn save(&self) -> Result<()> {
         self.storage.save(&self.ledger)
     }
@@ -1283,9 +1287,9 @@ fn write_ledger_atomically_inner(
         .sync_all()
         .with_context(|| format!("failed to sync {}", temporary_path.display()))?;
 
-    // The hook exists only to make the pre-rename preservation contract
-    // testable. A failure here deliberately leaves both the old document and an
-    // ignored, uniquely named temporary file in place.
+    // `before_rename` is a test hook. If it fails, the old ledger is untouched
+    // and the synced temporary file stays behind under a unique name that
+    // loading ignores.
     before_rename()?;
     fs::rename(&temporary_path, path).with_context(|| {
         format!(

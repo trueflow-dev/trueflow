@@ -121,8 +121,8 @@ fn ready_load_relationships() -> TestRelationshipState {
         TestRelationshipGroup::new(
             "Calls",
             vec![
-                // Deliberately opposite to canonical review order. This is the
-                // regression boundary.
+                // Listed opposite to canonical review order, so the Space test
+                // can tell canonical advance from graph order.
                 TestRelationship::in_review("load.calls.validate", "crate::validate", "validate"),
                 TestRelationship::in_review("load.calls.save", "crate::save", "save"),
             ],

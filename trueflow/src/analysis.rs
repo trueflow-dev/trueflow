@@ -112,7 +112,7 @@ pub enum FileType {
 }
 
 pub fn analyze_file(path: &Path, bytes: &[u8]) -> FileType {
-    // 1. Check for extension-based Code/Markup
+    // 1. A known extension names the language.
     if let Some(ext) = path.extension().and_then(|s| s.to_str())
         && let Some(language) = Language::from_extension(ext)
     {

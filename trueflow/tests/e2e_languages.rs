@@ -42,7 +42,6 @@ fn test_all_languages_detection() -> Result<()> {
         ("main.nix", "Nix"),
         ("main.just", "Just"),
         ("main.txt", "Text"),
-        // Or "Text" if .org maps to Text now
     ];
 
     for (filename, expected_lang) in &expected {

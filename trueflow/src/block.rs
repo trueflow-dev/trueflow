@@ -249,7 +249,7 @@ pub struct Block {
     /// The exact UTF-8 source text named by `start_byte..end_byte`.
     pub content: String,
 
-    /// Semantic type (Function, Struct, Comment, Chunk, etc.)
+    /// Semantic type (Function, Struct, Comment, CodeParagraph, etc.)
     #[serde(default)]
     pub kind: BlockKind,
 
@@ -275,9 +275,9 @@ pub struct Block {
 }
 
 impl Block {
-    /// Builds a block with explicit source coordinates. Prefer
-    /// `from_file_range` or `from_parent_range` whenever source text is
-    /// available so the content and line coordinates are proved.
+    /// Builds a block with explicit source coordinates. When the source text
+    /// is available, prefer `SourceText::block` or `ParentBlock::child`, which
+    /// derive content and line coordinates from the same slice.
     pub fn new(content: String, kind: BlockKind, line_span: LineSpan, byte_span: ByteSpan) -> Self {
         assert!(
             line_span.start_line <= line_span.end_line,

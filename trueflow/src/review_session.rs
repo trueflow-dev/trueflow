@@ -42,13 +42,14 @@ pub enum ActionRecordShape {
 
 /// How to record `verdict` on `node_id` so that an approval never covers
 /// code the session did not select. An approval of a file, directory, root
-/// or container block records the node itself only when its hash identifies
-/// nothing but blocks the session shows: in a full scan, with every block
-/// under it (and the node itself, when it is a block) pending in the
-/// session. Blocks a filter left out, unchanged blocks of a diff and blocks
-/// approved earlier all fail that test, so the approval instead records
-/// each block the session removes. Comments and rejections cover nothing,
-/// so they keep one record of the node, whose note is about the node.
+/// or container block records the node itself only in a full scan, and only
+/// when every block under it is pending in the session, already approved by
+/// the current reviewer (earlier or in this session), skipped by default
+/// (imports, containers, whitespace), or a gap. Blocks a filter left out,
+/// unchanged blocks of a diff, and blocks approved only by someone else fail
+/// that test, so the approval instead records each block the session removes.
+/// Comments and rejections cover nothing, so they keep one record of the
+/// node, whose note is about the node.
 pub fn action_record_shape(
     navigator: &ReviewNavigator,
     node_id: TreeNodeId,
@@ -462,9 +463,9 @@ mod tests {
             ActionRecordShape::Node
         );
 
-        // When `method` was already approved by the same reviewer (or earlier
-        // in this session), approving `file` still collapses to one File record
-        // instead of per-block records.
+        // Once `method` leaves the session without proof that this reviewer
+        // approved it, approving `file` records only `tail`; after the session
+        // records that approval, it collapses to one File record again.
         let mut partial = navigator;
         assert!(partial.remove_visible_block(method));
         assert_eq!(

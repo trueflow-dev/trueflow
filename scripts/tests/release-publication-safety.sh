@@ -1,8 +1,7 @@
 #!/bin/sh
 # Network-free release publication contracts. The release scripts are expected to
 # use only the public AWS/OpenTofu CLIs exercised by the fail-closed shims below.
-# This suite intentionally fails until the publication protocol in issue #26 is
-# implemented; it never contacts AWS, CloudFront, or OpenTofu.
+# It never contacts AWS, CloudFront, or OpenTofu.
 set -u
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)

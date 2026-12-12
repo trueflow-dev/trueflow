@@ -631,9 +631,11 @@ struct ScanInput {
     file_id: Option<(u64, u64)>,
 }
 
-/// These pathname observations exclude stable links and detect ordinary drift
-/// that they see. They do not provide adversarial race containment between
-/// separate filesystem operations.
+/// Result of checking a scan path one component at a time with pathname
+/// metadata: a regular file (with the stamp and file identity used to notice
+/// later changes), a path through a symlink, or a missing or non-regular file.
+/// These checks catch files replaced or relinked in normal use; they do not
+/// defend against a deliberate race between separate filesystem calls.
 #[derive(Debug)]
 enum ScanPathAdmission {
     Regular {

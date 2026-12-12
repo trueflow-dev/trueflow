@@ -111,11 +111,11 @@ pub enum BlockSplitStrategy {
     Heuristic,
     /// Plain textual paragraph splitting was used intentionally.
     Textual,
-    /// A code-oriented fallback splitter was used after a structured attempt
-    /// degraded.
+    /// The structured splitter failed or returned no blocks, so the code
+    /// fallback splitter was used.
     FallbackCode,
-    /// A text-oriented fallback splitter was used after a structured attempt
-    /// degraded.
+    /// The structured splitter failed or returned no blocks, so the text
+    /// fallback splitter was used.
     FallbackText,
     /// The language is recognized as code but has no dedicated structured
     /// splitter yet.
@@ -604,9 +604,9 @@ fn split_markdown(content: &SourceText<'_>) -> Result<Vec<Block>> {
             .is_some_and(|children| !children.is_empty());
 
     for section in root_sections {
-        // Most Markdown docs have one H1 wrapping the entire file. Review its
-        // immediate subsections instead of presenting the whole document as one
-        // block.
+        // When the whole document sits under one root heading that has
+        // subsections (typically a title H1), review those immediate
+        // subsections instead of presenting the whole document as one block.
         blocks.extend(split_markdown_section_for_review(
             content,
             section,

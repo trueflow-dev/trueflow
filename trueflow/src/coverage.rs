@@ -151,8 +151,9 @@ impl<'a> CoverageIndex<'a> {
             database,
             diagnostics: Vec::new(),
             unit_facts: HashMap::new(),
-            // Block units move in after deferred child-navigation units are
-            // registered; review units are final once the lookups are built.
+            // `block_units` moves out of `lookups` only after deferred
+            // child-navigation units are registered; `review_units` is
+            // complete once `lookups` is built, so it moves now.
             block_units: HashMap::new(),
             block_nodes_by_path: HashMap::new(),
             record_bindings: HashMap::new(),
@@ -195,13 +196,13 @@ impl<'a> CoverageIndex<'a> {
             coverage.apply_binding(&lookups, record_index, binding, &mut diagnostics);
         }
 
-        // Approvals of blocks expanded with the TUI's child navigation (a
-        // forced child split, of short blocks too, and of children of
-        // children) target units the default review-unit split never
-        // produces. Register those units lazily, only under the blocks that
-        // contain such a deferred record, then bind only those records again
-        // so every earlier binding stays as it was. A located record is
-        // deferred whenever its exact lookup misses, before any path
+        // In the TUI, `C` splits any block into its children, even one too
+        // short for the default review-unit split, and can split those
+        // children again. Approvals of such children target units the default
+        // split never produces. Register those units lazily, only under the
+        // blocks that contain such a deferred record, then bind only those
+        // records again so every earlier binding stays as it was. A located
+        // record is deferred whenever its exact lookup misses, before any path
         // fallback, so an identical unit elsewhere in the file cannot capture
         // the approval of a child that only exists once registered.
         let mut expanded_blocks = HashSet::new();
@@ -1164,11 +1165,11 @@ impl<'a> CoverageLookups<'a> {
         }
     }
 
-    /// Registers, recursively, the child-navigation units (what the TUI's `C`
-    /// reveals) of the tree blocks of `change` in `path` whose lines contain
-    /// `line`, or of every such block in `path` without a line hint.
-    /// `expanded_blocks` keeps a block from being split again for another
-    /// record.
+    /// Registers the child-navigation units (what the TUI's `C` reveals) that
+    /// some record references. It starts from the tree blocks in `path` that
+    /// review `change` and contain `line` (all of them when `line` is `None`),
+    /// and recurses into children that also contain `line`. `expanded_blocks`
+    /// keeps a block from being split again for another record.
     fn register_child_navigation_units(
         &mut self,
         path: &RepoPath,
@@ -1265,10 +1266,12 @@ impl<'a> CoverageLookups<'a> {
     }
 
     /// Binds a block record before child-navigation units exist. A record
-    /// with a path and line binds only exactly here; on a miss it waits for
-    /// those units (it may target a child expanded in the TUI) rather than
-    /// fall back to an identical unit elsewhere in the file. Other records
-    /// bind fully, and only a path-hinted record that resolves nowhere waits.
+    /// with both a path and a line binds only by exact lookup in this pass; on
+    /// a miss it is deferred until those units exist, because it may target a
+    /// child expanded in the TUI, so it never falls back to an identical unit
+    /// elsewhere in the file. Every other record goes through all the
+    /// fallbacks, and is deferred only when it has a path hint and resolves
+    /// nowhere.
     fn bind_block_record_first_pass(
         &self,
         record: &Record,
@@ -1541,10 +1544,10 @@ impl<'a> LatestVerdict<'a> {
 
 /// The record that decides a unit's effective verdict, from the latest
 /// records of the unit and of each unit enclosing it, nearest first: the
-/// nearest latest record, unless an enclosing unit's approval is newer than
-/// that record's other verdict. A file approval made after a comment on (or
-/// a rejection of) a block in it therefore covers the block, while a block
-/// verdict made after the file approval still overrides it.
+/// nearest latest record wins unless it is a comment or rejection and an
+/// enclosing unit has a newer approval. A file approval made after a comment
+/// on (or a rejection of) a block in it therefore covers the block, while a
+/// block verdict made after the file approval still overrides it.
 fn effective_record_index(
     records: &[Record],
     latest_nearest_first: impl IntoIterator<Item = Option<usize>>,

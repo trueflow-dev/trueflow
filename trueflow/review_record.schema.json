@@ -32,7 +32,7 @@
     },
     "BlockDeletion": {
       "additionalProperties": false,
-      "description": "Marks a block record as reviewing the deletion of the hinted block: the\nblock exists on the base of the reviewed comparison and `head_revision`, the\ncomparison's head, removes it. For a worktree review the head is the commit\nthe worktree changes.",
+      "description": "Marks a block record as reviewing the deletion of the block at\n`path_hint`/`line_hint`. That block exists on the base of the reviewed\ncomparison; `head_revision`, the comparison's head, removes it. For a\nworktree review, `head_revision` is `HEAD`, the commit the uncommitted\nchanges apply to.",
       "properties": {
         "head_revision": {
           "type": "string"

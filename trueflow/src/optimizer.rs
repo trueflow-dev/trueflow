@@ -81,7 +81,6 @@ fn optimize_code_paragraphs(blocks: Vec<Block>, source: &SourceText<'_>) -> Vec<
                 return Decision::Buffer;
             }
 
-            // It is CodeParagraph. Check if adding it would exceed the limit.
             let start_line = buffer
                 .iter()
                 .find(|b| b.kind == BlockKind::CodeParagraph)
@@ -534,7 +533,7 @@ mod tests {
 
         let optimized = optimize_test_blocks(blocks);
         // P1+Gap+P2 merged = 1 block.
-        // Gap(6) = 1 block.
+        // The large gap (lines 3..70) = 1 block.
         // P3 = 1 block.
         // Total 3 blocks.
         assert_eq!(optimized.len(), 3);

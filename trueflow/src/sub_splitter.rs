@@ -119,8 +119,9 @@ pub fn split_result_for_child_navigation(block: &Block, lang: Language) -> Resul
 }
 
 /// Semantic children that child navigation (the TUI's `C`) reveals under
-/// `block`: the forced child split without gaps or a child covering the
-/// parent's whole byte span (which would be the parent again, not a child).
+/// `block`: the forced child split, minus gaps and minus any child spanning
+/// the parent's whole byte range (which would be the parent again, not a
+/// child).
 /// Coverage resolves approvals of expanded children through the same split.
 pub fn child_navigation_split(block: &Block, lang: Language) -> Result<SubSplitResult> {
     let parent_span = block.byte_span();

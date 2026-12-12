@@ -109,11 +109,12 @@ impl<'a> SurfaceKey<'a> {
     }
 }
 
-/// Revision-independent identity of a declaration review: the surface coverage
-/// binds at its `SamePathKeyHash` tier plus the reviewed change kind coverage
-/// requires to match. Feedback export keys latest verdicts on it, so a later
-/// approval resolves an earlier comment exactly when the TUI treats it as
-/// reviewed, whichever snapshot either record was captured from.
+/// Revision-independent identity of a declaration review: the reviewed
+/// surface, keyed as at coverage's `SamePathKeyHash` tier, plus the reviewed
+/// change (content or deletion), which coverage also requires to match.
+/// Feedback export keys latest verdicts on it, so a later approval resolves an
+/// earlier comment exactly when the TUI treats it as reviewed, whichever
+/// snapshot either record was captured from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct DeclarationSurfaceIdentity<'a> {
     change: ReviewedChange,

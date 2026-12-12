@@ -1630,9 +1630,10 @@ fn revisions_reachable_from_tip_with_hidden(
     Ok(revisions)
 }
 
-/// Matches the revision of the reviewed comparison. A deletion's reviewed
-/// content belongs to the comparison base, which a target's revision set
-/// excludes, so it matches by the head that deleted it instead.
+/// Whether `record` belongs to an allowed revision (`None` allows all). A
+/// content review belongs to its `repo_ref` revision. A deletion review's
+/// content lives on the comparison base, which the target's revision set
+/// excludes, so a deletion record matches by the head that deleted it.
 fn record_matches_allowed_revisions(record: &Record, allowed: Option<&HashSet<String>>) -> bool {
     let Some(allowed) = allowed else {
         return true;

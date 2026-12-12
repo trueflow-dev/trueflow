@@ -33,8 +33,8 @@ struct Args {
     /// Provider model name, or auto to use the provider's configured default
     #[arg(long, default_value = "auto", value_parser = model_name)]
     model: String,
-    /// Total generation deadline per duration; outer watchdog adds 30s for
-    /// scanning/exit
+    /// Seconds allowed for focus generation in each run (5m and 10m); the
+    /// watchdog allows 30 s more for scanning and exit
     #[arg(long, default_value_t = 120, value_parser = clap::value_parser!(u64).range(1..=600))]
     timeout: u64,
 }

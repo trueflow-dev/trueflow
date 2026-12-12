@@ -408,7 +408,8 @@ The focus buffer keeps showing the split parent instead of a status view."
       (trueflow-test--kill-buffers "*trueflow-comment*" status-buf focus-buf))))
 
 (ert-deftest trueflow-run-command-reports-stderr-without-writing-repo-files ()
-  "Failed commands should surface stderr and never write logs into the repo."
+  "Failed commands should surface stdout and stderr in the error.
+They must not create `*trueflow-log*' in the repo."
   (let* ((root (file-name-as-directory (make-temp-file "trueflow-repo-" t)))
          (exe (expand-file-name "fail.sh" root))
          (trueflow-executable exe))

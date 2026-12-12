@@ -760,10 +760,11 @@ fn restrict_evidence_generation_tools(
             Ok(())
         }
         AiProvider::CodexCli => {
-            // Explicitly weaker than Claude's tools-off mode: retain the
-            // existing read-only sandbox and remove supported
-            // execution/integration features. Ignore user configuration so MCP
-            // servers, hooks and rules cannot widen it.
+            // Codex has no tools-off switch, so this is weaker than the Claude
+            // setup: keep Codex's read-only sandbox and disable each shell,
+            // web, browser, plugin and agent feature by name. Ignore user
+            // configuration so MCP servers, hooks and rules cannot turn them
+            // back on.
             invocation.args.extend(
                 [
                     "--ignore-user-config",
@@ -1233,7 +1234,8 @@ impl Drop for AiCancellationGuard {
 pub struct AiExecutionOptions {
     pub timeout: Duration,
     pub cancellation: AiCancellationToken,
-    /// Independent cap for stdout, stderr, and the final-message file.
+    /// Byte limit applied separately to stdout, stderr, and the final-message
+    /// file.
     pub max_output_bytes: usize,
 }
 
@@ -1271,7 +1273,8 @@ impl std::error::Error for AiExecutionStopped {}
 /// Defers SIGINT, SIGTERM, and SIGHUP while a provider runs. The provider has
 /// its own process group, so these signals reach only trueflow; deferring them
 /// lets trueflow kill that group and remove temporary files before the signal's
-/// default action ends the process. A second signal acts immediately.
+/// default action ends the process. A second delivery of the same signal acts
+/// immediately.
 #[cfg(unix)]
 struct DeferredSignals {
     received: Vec<(std::ffi::c_int, Arc<AtomicBool>)>,

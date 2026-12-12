@@ -420,10 +420,11 @@ pub struct DeclarationDeletion {
     pub head_revision: CommitId,
 }
 
-/// Marks a block record as reviewing the deletion of the hinted block: the
-/// block exists on the base of the reviewed comparison and `head_revision`, the
-/// comparison's head, removes it. For a worktree review the head is the commit
-/// the worktree changes.
+/// Marks a block record as reviewing the deletion of the block at
+/// `path_hint`/`line_hint`. That block exists on the base of the reviewed
+/// comparison; `head_revision`, the comparison's head, removes it. For a
+/// worktree review, `head_revision` is `HEAD`, the commit the uncommitted
+/// changes apply to.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Hash, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct BlockDeletion {
@@ -917,12 +918,12 @@ struct SignableRecordV5<'a> {
     comment_context: &'a Option<String>,
     comment_anchor: &'a Option<CommentAnchor>,
     declaration_locator: &'a Option<DeclarationRecordLocator>,
-    // Omitted when absent so records signed before deletion reviews keep their
-    // payload.
+    // Omitted when absent, so records signed before deletion reviews existed
+    // serialize to the same bytes and their signatures still verify.
     #[serde(skip_serializing_if = "Option::is_none")]
     declaration_deletion: &'a Option<DeclarationDeletion>,
-    // Omitted when absent so records signed before block deletion reviews keep
-    // their payload.
+    // Omitted when absent, so records signed before deletion reviews existed
+    // serialize to the same bytes and their signatures still verify.
     #[serde(skip_serializing_if = "Option::is_none")]
     block_deletion: &'a Option<BlockDeletion>,
     tags: &'a Option<Vec<String>>,
@@ -1808,10 +1809,10 @@ impl StoreLocation {
     }
 }
 
-/// The closest ancestor of `start_dir` holding a `.trueflow` store. `$HOME` and
-/// legacy cache-only `.trueflow/cache` folders without a TursoDB database are
-/// skipped so non-git projects never deposit review records into a cache
-/// directory.
+/// The closest ancestor of `start_dir` holding a `.trueflow` store. The search
+/// skips `$HOME`, and skips any `.trueflow` whose only entry is a legacy
+/// `cache/` folder without a TursoDB database, so non-git projects never
+/// deposit review records into a cache directory.
 fn existing_store_root_outside_git(start_dir: &Path, home_dir: Option<&Path>) -> Option<PathBuf> {
     start_dir
         .ancestors()

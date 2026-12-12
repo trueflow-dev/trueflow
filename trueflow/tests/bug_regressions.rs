@@ -2439,14 +2439,9 @@ fn test_main_review_uses_merge_base() -> Result<()> {
         .collect();
 
     assert!(files.contains(&"src/file1.rs"));
-    assert!(!files.contains(&"src/file2.rs")); // file2 is on main, not in diff base..head?
-    // main..head(feature) should include changes in feature not in main.
-    // file1 modified. file2 added on main.
-    // merge-base is the split point.
-    // Diff is base..head.
-    // base = split point.
-    // head = feature tip.
-    // So file2 (on main) is NOT in range. Correct.
+    // `--target main` diffs from the merge base to the feature tip, so
+    // src/file2.rs, added on main after the split, is out of range.
+    assert!(!files.contains(&"src/file2.rs"));
     Ok(())
 }
 

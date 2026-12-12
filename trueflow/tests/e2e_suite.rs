@@ -11,7 +11,7 @@ fn non_collapsible_rust_file(base: &str, helper_name: &str, call_target: &str) -
 fn test_empty_repo() -> Result<()> {
     let repo = TestRepo::fixture("empty")?;
 
-    // 1. Review default (should match nothing if clean, or nothing if empty)
+    // 1. The default review of an empty repository lists nothing.
     let output = repo.run(&["review", "--json"])?;
 
     // Parse output

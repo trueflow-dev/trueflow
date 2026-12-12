@@ -105,10 +105,10 @@ pub(crate) enum FileDiffUnavailableReason {
     External,
 }
 
-/// A confirmed change's source-tree lookup and destination/current path.
-///
-/// `source_location` differs from `location` only for an explicit rename. A
-/// retained-source copy is represented as a destination-only identity change.
+/// A changed file: where to read its base side (`source_location`) and where
+/// it lives now (`location`). The two differ only for a rename. A copy, whose
+/// source file still exists, is recorded as a change at the destination alone
+/// (`ChangedPath::identity`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ChangedPath {
     pub source_location: RepoPath,

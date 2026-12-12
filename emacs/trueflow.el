@@ -9,8 +9,10 @@
 
 ;;; Commentary:
 
-;; Trueflow is a semantic code review system designed for the agent era.
-;; This package provides the Emacs frontend, similar to Magit.
+;; Trueflow records which blocks of code you have reviewed.  This package
+;; lists the unreviewed blocks in a Magit-style buffer (`trueflow-status') and
+;; lets you approve, reject, or comment on each, or step through them one at a
+;; time.
 
 ;;; Code:
 
@@ -37,10 +39,10 @@
   :group 'trueflow)
 
 (defcustom trueflow-allow-repo-local-executable nil
-  "When non-nil, allow falling back to a repo-local trueflow build output.
+  "When non-nil, run the repository's trueflow/target/debug/trueflow if
+`trueflow' is not found on `exec-path'.
 
-This only affects the default `trueflow' executable name fallback. It does not
-change how explicit absolute or relative path values are resolved."
+Off by default because it runs a binary from the repository being reviewed."
   :type 'boolean
   :group 'trueflow)
 
@@ -354,9 +356,10 @@ the error when the command fails."
   "Mark BLOCK with VERDICT and optional NOTE.
 
 BLOCK must carry its `file' and 0-indexed `start_line' so the record
-identifies the reviewed occurrence, as the TUI does.  A block the status
-review lists as deleted (`change' is \"deleted\") is reviewed as its
-deletion by the worktree changes on top of HEAD."
+identifies the reviewed occurrence, as the TUI does.  When the status review
+lists BLOCK as deleted (its `change' is \"deleted\"), the record covers the
+block's removal by the uncommitted changes rather than its content
+\(`mark --deleted-in HEAD')."
   (let* ((path (or (alist-get 'file block)
                    (error "Trueflow block %s has no file path" (alist-get 'hash block))))
          (args (list "mark"
@@ -769,14 +772,21 @@ re-render its split view."
       (trueflow-focus-action verdict))))
 
 (defun trueflow-focus-approve ()
+  "Approve the sub-block at point in a split view, or else the focused block.
+Then show the next block, or re-render the split view while its parent still
+needs review."
   (interactive)
   (trueflow--focus-verdict "approved"))
 
 (defun trueflow-focus-reject ()
+  "Reject the sub-block at point in a split view, or else the focused block.
+Then show the next block, or re-render the split view while its parent still
+needs review."
   (interactive)
   (trueflow--focus-verdict "rejected"))
 
 (defun trueflow-focus-comment ()
+  "Comment on the sub-block at point in a split view, else the focused block."
   (interactive)
   (when trueflow-focus-current-block
     (let* ((section (magit-current-section))
@@ -793,6 +803,7 @@ re-render its split view."
          (lambda () (trueflow--refresh-focus-session status-buf parent-hash)))))))
 
 (defun trueflow-focus-skip ()
+  "Show the next block without recording a verdict."
   (interactive)
   (trueflow-focus-next))
 

@@ -11,9 +11,11 @@ use super::{DeclarationNode, SourceComponentRole, project_source};
 /// declaration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum MatchingEvidence {
-    /// The conservative declaration keys were mutually unique.
+    /// The declaration key occurred exactly once among unmatched declarations
+    /// on each side.
     ExactKey,
-    /// A projection was mutually unique within a duplicate key/name group.
+    /// The kind, name, parent and projection hash occurred exactly once among
+    /// unmatched declarations on each side.
     ExactProjection,
     /// Exactly one same-name declaration of the compatible kind remained on
     /// each side.

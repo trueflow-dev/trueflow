@@ -1574,11 +1574,10 @@ fn combining_marks_stay_attached_on_wrap_and_narrow_action_bar_is_unclipped() ->
     app.send_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE))?;
     app.render()?;
 
-    // Find inner wrap width of overlay (`input_overlay_width(42) - 2` = `38 -
-    // 2` = `36`, wait: let's check with exact fill of 35 `'a'`s +
-    // `"e\u{0301}Z"` when inner width is 36!). Even simpler: test any inner
-    // width W by filling 100 chars? Better: check that `"e\u{0301}"` appears
-    // intact on screen and `\u{0301}` never leads a wrapped line!
+    // The overlay's wrap width depends on terminal width, so probe widths
+    // 30..42. At each width, fill the editor with `a`s ending in `e` + U+0301 +
+    // `Z`, so the combining accent lands near the wrap point; it must never
+    // start a wrapped line.
     for width_probe in 30..42 {
         let mut probe_app = ScriptedTui::with_single_rust_block_file(
             VT100Backend::new(width_probe, 22),

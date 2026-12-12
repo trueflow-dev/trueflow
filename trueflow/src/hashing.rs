@@ -134,8 +134,9 @@ pub fn hash_bytes(input: &[u8]) -> String {
 /// Normalize content for hashing.
 /// - Trims trailing ASCII spaces and tabs from lines, except after a
 ///   line-continuation backslash, where trailing whitespace changes meaning.
-/// - Replaces Windows/Mac line endings with \n.
-/// - Ensures a single trailing newline.
+/// - Replaces CRLF and lone CR line endings with \n.
+/// - Ends non-empty text with \n, adding one if missing; trailing blank lines
+///   are kept and empty input stays empty.
 #[cfg(test)]
 fn canonicalize(input: &str) -> String {
     let mut output = String::with_capacity(input.len());

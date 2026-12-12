@@ -389,10 +389,11 @@ fn display_side<'a>(
     }
 }
 
-/// Every language without a declaration projector has Unsupported capabilities,
-/// so the capability alone decides; partial projectors such as Nix and Just are
-/// never unsupported. Capture reports such files as capability notices without
-/// loading them.
+/// Adds the languages in `batch` whose declaration inventory is
+/// `Unsupported`: code languages without a projector. Data and prose formats
+/// (`NotApplicable`) and partial projectors such as Nix and Just are not
+/// reported. Capture reports such files as capability notices without loading
+/// them.
 fn collect_unsupported_languages(
     batch: &DeclarationReviewDiffBatch,
     unsupported_languages: &mut Vec<Language>,

@@ -293,8 +293,8 @@ fn mark_rejects_fingerprint_that_does_not_match_its_directory_path() -> Result<(
     Ok(())
 }
 
-/// The children `C` reveals in the TUI for `block`: the forced child split
-/// without gaps or a child spanning the whole parent.
+/// The children `C` reveals in the TUI for `block`: the forced child split,
+/// minus gaps and minus any child spanning the whole parent.
 fn tui_child_blocks(block: &Block) -> Result<Vec<Block>> {
     Ok(
         sub_splitter::split_result_for_child_navigation(block, Language::Rust)?

@@ -47,8 +47,9 @@ fn fixture(provider: &str) -> Result<(TestRepo, Value)> {
         &json!({"result": plan.to_string()}).to_string(),
     )?;
     // Only these local executables can satisfy the explicitly configured
-    // provider. Capture stdin before signalling readiness so drift occurs after
-    // inventory capture.
+    // provider. The fake reads the whole prompt before it creates `ready`, so a
+    // test that edits source after `ready` does so after trueflow captured the
+    // inventory.
     let script = r#"#!/bin/sh
 set -eu
 printf '%s' "$$" > "$FOCUS_FIXTURE/provider.pid"

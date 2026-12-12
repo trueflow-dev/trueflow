@@ -1,5 +1,6 @@
-//! Evidence-grounded, time-budgeted discovery. Models propose; local source and
-//! evidence decide.
+//! Focus plans: within a reading budget, a model picks unreviewed blocks to
+//! show as cards and cites evidence for each. trueflow checks every pick and
+//! citation against local source before using the plan.
 use std::collections::{HashMap, HashSet};
 use std::str::FromStr;
 
@@ -340,9 +341,12 @@ pub fn eligible_candidates(
     Ok(candidates)
 }
 
-/// Bounded multi-pass selection covers every eligible candidate before reducing
-/// shortlists. No heuristic chooses the final queue, and no canonical prefix
-/// silently limits discovery.
+/// Splits every eligible candidate into prompt-sized batches and asks the model
+/// to pick at most eight from each. The picks become the next round's
+/// candidates; the round that fits in one batch produces the plan. The model,
+/// not a local heuristic, picks the final queue, and no candidate is dropped
+/// for coming late in review order. Fails past `MAX_GENERATION_CALLS` calls or
+/// when a round does not shrink the candidates.
 pub fn generate(
     inventory: &FocusInventory,
     duration: ReviewDuration,

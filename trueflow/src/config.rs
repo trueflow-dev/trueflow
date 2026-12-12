@@ -1126,11 +1126,12 @@ where
 
 /// Persists TUI speed-read defaults into the config layer that governs them.
 ///
-/// The target is the closest project `trueflow.toml` (between `project_root`
-/// and the start directory) that already sets a speed-read default, so a
-/// nested override is updated rather than shadowing the save; otherwise it is
-/// `project_root/trueflow.toml`. The global `~/.trueflow.toml` is never
-/// rewritten. The update is validated against every layer [`load`] merges.
+/// The writer updates the closest project `trueflow.toml` between
+/// `project_root` and the start directory that already sets a speed-read
+/// default, so a nested override cannot shadow the save. If no such file
+/// exists, it writes `project_root/trueflow.toml`. The global
+/// `~/.trueflow.toml` is never rewritten. The update is validated against
+/// every layer [`load`] merges.
 #[derive(Debug, Clone)]
 pub struct SpeedReadDefaultsWriter {
     start_dir: PathBuf,

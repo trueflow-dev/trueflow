@@ -414,8 +414,8 @@ impl PartialOrd for HeuristicRank {
     }
 }
 
-/// Keeps the AI's order, ignoring picks that are not pending candidates, then
-/// fits the reading budget.
+/// Keeps the AI's order, ignoring picks that are not pending candidates or
+/// repeat an earlier pick, then fits the reading budget.
 pub fn ai_pass<Id: Copy + Eq + Hash>(
     candidates: &[PassCandidate<'_, Id>],
     picks: Vec<AiPick<Id>>,

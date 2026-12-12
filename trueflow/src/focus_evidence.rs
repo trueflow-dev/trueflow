@@ -1,5 +1,7 @@
-//! Bounded, source-pinned observations, not a risk ranking or a coverage
-//! analysis.
+//! Builds the focus inventory: each unreviewed block in scope becomes a
+//! candidate with an excerpt, a reading estimate, and size-capped evidence that
+//! a plan can cite and later recheck. Evidence is raw observation for the
+//! model; it neither ranks risk nor measures coverage.
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
 
@@ -251,8 +253,10 @@ impl FocusEvidence {
     }
 
     /// Cites an immutable commit-scoped observation: embeds `<commit_id>`
-    /// alongside the cryptographic digest so saved plans can revalidate older
-    /// commits even after newer commits advance the 8-commit discovery window.
+    /// alongside the cryptographic digest so saved plans can revalidate a
+    /// cited commit after newer commits push it out of the
+    /// `MAX_HISTORY_COMMITS` discovery window, as long as it is within
+    /// `MAX_REFERENCED_COMMIT_LOOKBACK` first-parent commits beyond it.
     fn for_commit(
         target: &ReviewLocation,
         commit_id: &CommitId,

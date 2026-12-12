@@ -901,8 +901,8 @@ fn aggregate_parts(item: Node<'_>, specifier: Node<'_>, source: &str) -> Vec<Par
     parts
 }
 
-/// An enum is one shape whose enumerator documentation comments are
-/// Documentation parts.
+/// Splits an enum's range into `AggregateShape` parts, cutting out each
+/// enumerator doc-comment line as a `Documentation` part.
 fn enum_parts(range: Range<usize>, body: Node<'_>, source: &str) -> Vec<Part> {
     let mut parts = Vec::new();
     let mut start = range.start;

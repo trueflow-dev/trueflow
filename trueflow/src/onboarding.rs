@@ -1,5 +1,6 @@
-//! Portable, source-anchored first-pass reviews. The model proposes; this
-//! module resolves.
+//! Onboarding plans: a model proposes a JSON list of cards, each pinned to a
+//! file span and content hash. This module validates the plan and resolves
+//! each card to a block in the current source.
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use anyhow::{Context, Result, bail, ensure};
@@ -65,8 +66,10 @@ struct ReviewSpecificationWire {
     steps: Vec<ReviewStep>,
 }
 
-/// Parsed bounded plan. Construction checks its local invariants before
-/// execution.
+/// An onboarding plan that passed every check that needs no repository:
+/// version 1, 1..=`MAX_CARDS` cards, length-limited text, well-formed distinct
+/// targets, and a total reading estimate within budget. `prepare` resolves the
+/// targets against source.
 #[derive(Debug, Clone, Serialize)]
 #[serde(transparent)]
 pub struct ReviewSpecification(ReviewSpecificationWire);
@@ -167,8 +170,9 @@ impl ReviewSpecification {
             .sum()
     }
 
-    /// Resolve exact source occurrences, then exclude approvals using
-    /// Trueflow's coverage state.
+    /// Resolves each card to the block at its exact source range, failing if
+    /// the source changed, the target is a container, or targets overlap,
+    /// then drops cards whose blocks are already reviewed.
     pub fn prepare(&self, mut review: CollectedReview) -> Result<PreparedOnboarding> {
         let by_range: HashMap<_, _> = review
             .tree
@@ -446,8 +450,9 @@ pub fn generation_prompt(review: &CollectedReview, executable: &std::path::Path)
         .take(300)
         .map(|(path, count)| serde_json::json!({"path": path, "unreviewed_blocks": count}))
         .collect();
-    // JSON quoting is deliberately not shell quoting; tell the agent the exact
-    // executable as data.
+    // JSON-encode the path so the agent sees it exactly. JSON escaping is not
+    // shell quoting, so the prompt labels it a JSON string, not a ready-to-run
+    // command.
     let executable = serde_json::to_string(executable)?;
     let page = serde_json::to_string(&candidate_page(review, None, 0, 24)?)?;
 
