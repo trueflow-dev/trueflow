@@ -3,7 +3,7 @@
 Status: ready  
 Date: 2026-07-10  
 Baseline commit: 9a98914698c4
-Prerequisites: Issue #18 (`plans/bugs/18-block-byte-span-identity.md`) and Issue #19 (`plans/bugs/19-small-file-optimizer-source-integrity.md`)
+Prerequisites: Issue #18 (`plans/history/bugs/18-block-byte-span-identity.md`) and Issue #19 (`plans/history/bugs/19-small-file-optimizer-source-integrity.md`)
 
 ## Problem
 

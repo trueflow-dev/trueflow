@@ -218,7 +218,7 @@ cd trueflow && cargo test --test github_pending_review_delivery github_feedback_
 cd trueflow && cargo test --test github_pending_review_delivery github_feedback_recovers_appended_thread_after_ledger_save_failure -- --exact
 cd trueflow && cargo test --features tui-test-support --test github_pending_review_delivery github_feedback_resumes_prepared_intent_after_restart -- --exact
 cd trueflow && cargo test --test github_pending_review_delivery github_feedback_preserves_accepted_prefix_after_append_failure -- --exact
-cd trueflow && cargo test --test github_pending_review_delivery github_feedback_replans_prepared_append_when_target_closes -- --exact
+cd trueflow && cargo test --features tui-test-support --test github_pending_review_delivery github_feedback_replans_prepared_append_when_target_closes -- --exact
 cd trueflow && cargo test --test github_pending_review_delivery github_feedback_keeps_stale_head_delivery_separate -- --exact
 cd trueflow && cargo test --features tui-test-support --test github_pending_review_delivery
 ```

@@ -145,7 +145,7 @@ cd trueflow && cargo test --test bug_regressions -- --nocapture
 just check
 ```
 
-Name every new cursor persistence/model unit test with the `feedback_cursor` substring so the third command exercises schema validation, gap advancement, shared-reader/exclusive-writer locking, injected failure, temporary-file replacement, and monotonic concurrent merge. The fourth command specifically exercises the production PR snapshot helper's guard-before-database ordering. Each focused command must report at least one executed test; a zero-test match is a verification failure.
+Begin every new cursor persistence/model unit test name with the `feedback_cursor` prefix so the third command exercises schema validation, gap advancement, shared-reader/exclusive-writer locking, injected failure, temporary-file replacement, and monotonic concurrent merge. The fourth command specifically exercises the production PR snapshot helper's guard-before-database ordering. Each focused command must report at least one executed test; a zero-test match is a verification failure.
 
 Behavioral checks in the tests must establish all of the following, not merely successful parsing:
 
