@@ -92,9 +92,7 @@ fn calculate_node(node: Node<'_>, nesting: u32, lang: Language, source: &str) ->
         let is_control_flow = is_control_flow_node(node, kind, lang, source);
         let is_logical_op = is_logical_op_node(kind, lang);
 
-        // Check specific logical operators for Python/others if nodes are named
-        // "boolean_operator".
-        if (matches!(lang, Language::Python) && kind == "boolean_operator") || is_logical_op {
+        if is_logical_op {
             score = score.saturating_add(1);
         }
 
@@ -340,6 +338,15 @@ def foo():
         // Total: 6
         let score = calculate(code, Language::Python);
         assert_eq!(score, Some(6));
+    }
+
+    #[test]
+    fn test_python_boolean_operator_counts_once_like_javascript() {
+        let python = "def f(a, b):\n    if a and b:\n        return 1\n";
+        let javascript = "function f(a, b) {\n    if (a && b) {\n        return 1;\n    }\n}\n";
+        // if: +1, logical operator: +1
+        assert_eq!(calculate(python, Language::Python), Some(2));
+        assert_eq!(calculate(javascript, Language::JavaScript), Some(2));
     }
 
     #[test]
