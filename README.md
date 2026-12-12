@@ -601,8 +601,8 @@ Only onboarding lets the CLI inspect the repository. Leaving the AI-plan
 loading screen cancels its provider process
 group. Ctrl-C, SIGTERM, or SIGHUP while a provider runs (for example during
 `focus` or `onboard` generation) first stops the provider's process group and
-removes its temporary files, then exits as the signal would; a second signal
-exits at once.
+removes its temporary files, then exits as the signal would; a second delivery
+of the same signal exits at once.
 
 ## Interfaces
 

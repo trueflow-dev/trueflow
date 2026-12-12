@@ -106,7 +106,8 @@ impl PreparedDeclarationLaunch {
     }
 }
 
-/// Atomic persistence seam used by the declaration runtime.
+/// Persistence seam used by the declaration runtime; appends one record per
+/// call.
 pub trait DeclarationRecordAppender {
     fn append(&mut self, record: &Record) -> Result<()>;
 }
@@ -569,8 +570,9 @@ impl<A> DeclarationAppRuntime<A> {
     {
         let (target_index, records) = self.prepare_submission(action)?;
 
-        // Atomicity boundary: neither status nor cursor changes until
-        // persistence succeeds.
+        // Neither status nor cursor changes until every record persists.
+        // Records persist one at a time, so a failure after the first leaves
+        // earlier occurrences recorded.
         for record in &records {
             persist(record)?;
         }
