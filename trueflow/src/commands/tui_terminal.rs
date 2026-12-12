@@ -1,5 +1,6 @@
 use anyhow::{Result, anyhow};
 use crossterm::{
+    cursor::Show,
     event::{
         DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
         KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
@@ -15,6 +16,9 @@ use ratatui::{Terminal, backend::CrosstermBackend};
 use std::{
     env,
     io::{self, Stdout},
+    panic::{self, PanicHookInfo},
+    sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError},
+    thread::{self, ThreadId},
 };
 
 pub(crate) type TuiTerminal = Terminal<CrosstermBackend<Stdout>>;
@@ -302,7 +306,9 @@ impl TerminalSessionStatus {
 pub(crate) struct TerminalSession {
     terminal: TuiTerminal,
     capabilities: TerminalCapabilities,
-    status: TerminalSessionStatus,
+    status: Arc<Mutex<TerminalSessionStatus>>,
+    /// Held only so the previous panic hook comes back when the session drops.
+    _panic_hook: SessionPanicHook,
 }
 
 impl TerminalSession {
@@ -320,11 +326,21 @@ impl TerminalSession {
         let backend = CrosstermBackend::new(stdout);
 
         match Terminal::new(backend) {
-            Ok(terminal) => Ok(Self {
-                terminal,
-                capabilities,
-                status: TerminalSessionStatus::active(),
-            }),
+            Ok(terminal) => {
+                let status = Arc::new(Mutex::new(TerminalSessionStatus::active()));
+                let panic_hook = SessionPanicHook::install(SessionPanicContext {
+                    owner: thread::current().id(),
+                    capabilities,
+                    status: Arc::clone(&status),
+                });
+
+                Ok(Self {
+                    terminal,
+                    capabilities,
+                    status,
+                    _panic_hook: panic_hook,
+                })
+            }
             Err(error) => {
                 let mut stdout = io::stdout();
                 let _ = disable_raw_mode();
@@ -357,65 +373,44 @@ impl TerminalSession {
     }
 
     pub(crate) fn restore(&mut self) -> Result<()> {
-        if self.status.is_restored() {
-            return Ok(());
-        }
-
-        let mut first_error = None;
-
-        if self.status.raw_mode_enabled() {
-            if let Err(error) = disable_raw_mode() {
-                first_error.get_or_insert_with(|| error.into());
-            } else {
-                self.status.mark_raw_mode_disabled();
-            }
-        }
-
-        if self.status.tui_mode_enabled() {
-            if let Err(error) = leave_tui_mode(self.terminal.backend_mut(), self.capabilities) {
-                first_error.get_or_insert(error);
-            } else {
-                self.status.mark_tui_mode_disabled();
-            }
-        }
-
-        if let Err(error) = self.terminal.show_cursor() {
-            first_error.get_or_insert_with(|| error.into());
-        }
-
-        if let Some(error) = first_error {
-            Err(error)
-        } else {
-            self.status.mark_restored();
-            Ok(())
-        }
+        restore_terminal(
+            &mut lock_status(&self.status),
+            self.terminal.backend_mut(),
+            self.capabilities,
+            disable_raw_mode,
+        )
     }
 
     fn deactivate(&mut self) -> Result<()> {
-        if self.status.raw_mode_enabled() {
+        let mut status = lock_status(&self.status);
+
+        if status.raw_mode_enabled() {
             disable_raw_mode()?;
-            self.status.mark_raw_mode_disabled();
+            status.mark_raw_mode_disabled();
         }
 
-        if self.status.tui_mode_enabled() {
+        if status.tui_mode_enabled() {
             leave_tui_mode(self.terminal.backend_mut(), self.capabilities)?;
-            self.status.mark_tui_mode_disabled();
+            status.mark_tui_mode_disabled();
         }
 
         Ok(())
     }
 
     fn reactivate(&mut self) -> Result<()> {
-        if !self.status.tui_mode_enabled() {
+        let mut status = lock_status(&self.status);
+
+        if !status.tui_mode_enabled() {
             enter_tui_mode(self.terminal.backend_mut(), self.capabilities)?;
-            self.status.mark_tui_mode_enabled();
+            status.mark_tui_mode_enabled();
         }
 
-        if !self.status.raw_mode_enabled() {
+        if !status.raw_mode_enabled() {
             enable_raw_mode()?;
-            self.status.mark_raw_mode_enabled();
+            status.mark_raw_mode_enabled();
         }
 
+        drop(status);
         self.terminal.clear()?;
         Ok(())
     }
@@ -423,9 +418,180 @@ impl TerminalSession {
 
 impl Drop for TerminalSession {
     fn drop(&mut self) {
-        if !self.status.is_restored() {
-            let _ = self.restore();
+        if let Err(error) = self.restore() {
+            tracing::error!(error = %format!("{error:#}"), "failed to restore terminal");
         }
+    }
+}
+
+fn lock_status(status: &Mutex<TerminalSessionStatus>) -> MutexGuard<'_, TerminalSessionStatus> {
+    // The status is plain data, so a lock poisoned by a panic still holds a
+    // usable value.
+    status.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Idempotent: once `status` is restored, nothing more is written. A second
+/// `LeaveAlternateScreen` would restore the cursor saved on entry and let the
+/// shell overwrite whatever was printed after the first restore.
+fn restore_terminal<W, R>(
+    status: &mut TerminalSessionStatus,
+    writer: &mut W,
+    capabilities: TerminalCapabilities,
+    disable_raw: R,
+) -> Result<()>
+where
+    W: io::Write,
+    R: FnOnce() -> io::Result<()>,
+{
+    if status.is_restored() {
+        return Ok(());
+    }
+
+    let mut first_error = None;
+
+    if status.raw_mode_enabled() {
+        if let Err(error) = disable_raw() {
+            first_error.get_or_insert_with(|| error.into());
+        } else {
+            status.mark_raw_mode_disabled();
+        }
+    }
+
+    if status.tui_mode_enabled() {
+        if let Err(error) = leave_tui_mode(writer, capabilities) {
+            first_error.get_or_insert(error);
+        } else {
+            status.mark_tui_mode_disabled();
+        }
+    }
+
+    if let Err(error) = execute!(writer, Show) {
+        first_error.get_or_insert_with(|| error.into());
+    }
+
+    if let Some(error) = first_error {
+        Err(error)
+    } else {
+        status.mark_restored();
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PanicThread {
+    SessionOwner,
+    Other,
+}
+
+struct SessionPanicContext {
+    owner: ThreadId,
+    capabilities: TerminalCapabilities,
+    status: Arc<Mutex<TerminalSessionStatus>>,
+}
+
+impl SessionPanicContext {
+    /// While the session is live, a panic on the owning thread restores the
+    /// terminal before `delegate` prints, so unwinding cannot erase the message
+    /// with the alternate screen. Panics on other threads go to `log` instead
+    /// of printing over the TUI. Once restored, every panic goes to `delegate`.
+    fn handle_panic<W, R, D, L>(
+        &self,
+        current: ThreadId,
+        terminal: &mut W,
+        disable_raw: R,
+        delegate: D,
+        log: L,
+    ) where
+        W: io::Write,
+        R: FnOnce() -> io::Result<()>,
+        D: FnOnce(),
+        L: FnOnce(),
+    {
+        let thread = if current == self.owner {
+            PanicThread::SessionOwner
+        } else {
+            PanicThread::Other
+        };
+        // The owner holds the lock while switching terminal modes; blocking
+        // here would deadlock a panic raised inside that switch.
+        let mut status = match self.status.try_lock() {
+            Ok(status) => status,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => {
+                match thread {
+                    PanicThread::SessionOwner => delegate(),
+                    PanicThread::Other => log(),
+                }
+
+                return;
+            }
+        };
+
+        match (status.is_restored(), thread) {
+            (true, _) => {
+                drop(status);
+                delegate();
+            }
+            (false, PanicThread::Other) => {
+                drop(status);
+                log();
+            }
+            (false, PanicThread::SessionOwner) => {
+                if let Err(error) =
+                    restore_terminal(&mut status, terminal, self.capabilities, disable_raw)
+                {
+                    tracing::error!(
+                        error = %format!("{error:#}"),
+                        "failed to restore terminal before reporting panic"
+                    );
+                }
+
+                drop(status);
+                delegate();
+            }
+        }
+    }
+}
+
+type PanicHook = dyn Fn(&PanicHookInfo<'_>) + Send + Sync + 'static;
+
+struct SessionPanicHook {
+    previous: Arc<PanicHook>,
+}
+
+impl SessionPanicHook {
+    fn install(context: SessionPanicContext) -> Self {
+        let previous: Arc<PanicHook> = Arc::from(panic::take_hook());
+        let delegate = Arc::clone(&previous);
+        panic::set_hook(Box::new(move |info| {
+            context.handle_panic(
+                thread::current().id(),
+                &mut io::stdout(),
+                disable_raw_mode,
+                || delegate(info),
+                || {
+                    tracing::error!(
+                        thread = thread::current().name().unwrap_or("<unnamed>"),
+                        "{info}"
+                    );
+                },
+            );
+        }));
+
+        Self { previous }
+    }
+}
+
+impl Drop for SessionPanicHook {
+    fn drop(&mut self) {
+        // `set_hook` panics on a panicking thread, which would abort. The hook
+        // left behind delegates every panic once the session is restored.
+        if thread::panicking() {
+            return;
+        }
+
+        let previous = Arc::clone(&self.previous);
+        panic::set_hook(Box::new(move |info| previous(info)));
     }
 }
 
@@ -727,5 +893,127 @@ mod tests {
         let rendered = error.to_string();
         assert!(rendered.contains("primary action failed"));
         assert!(rendered.contains("restore failed"));
+    }
+
+    #[derive(Clone, Default)]
+    struct SharedOutput(std::rc::Rc<std::cell::RefCell<Vec<u8>>>);
+
+    impl SharedOutput {
+        fn rendered(&self) -> String {
+            String::from_utf8(self.0.borrow().clone())
+                .unwrap_or_else(|error| panic!("invalid ansi bytes: {error}"))
+        }
+    }
+
+    impl io::Write for SharedOutput {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0.borrow_mut().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn active_panic_context() -> SessionPanicContext {
+        SessionPanicContext {
+            owner: thread::current().id(),
+            capabilities: TerminalCapabilities::with_keyboard_enhancement_supported(true),
+            status: Arc::new(Mutex::new(TerminalSessionStatus::active())),
+        }
+    }
+
+    fn other_thread_id() -> ThreadId {
+        thread::spawn(|| thread::current().id())
+            .join()
+            .unwrap_or_else(|_| panic!("thread id probe panicked"))
+    }
+
+    #[test]
+    fn session_panic_on_owner_thread_restores_terminal_before_panic_message() {
+        let context = active_panic_context();
+        let output = SharedOutput::default();
+        let mut terminal = output.clone();
+        let mut raw_mode_disabled = false;
+        let mut logged = false;
+
+        context.handle_panic(
+            thread::current().id(),
+            &mut terminal,
+            || {
+                raw_mode_disabled = true;
+                Ok(())
+            },
+            || {
+                io::Write::write_all(&mut output.clone(), b"panicked at boom")
+                    .unwrap_or_else(|error| panic!("write panic message: {error}"));
+            },
+            || logged = true,
+        );
+
+        let rendered = output.rendered();
+        let message = rendered
+            .find("panicked at boom")
+            .unwrap_or_else(|| panic!("panic message not delegated: {rendered:?}"));
+        let before_message = &rendered[..message];
+        assert!(before_message.contains("\u{1b}[<1u"), "{rendered:?}");
+        assert!(before_message.contains("\u{1b}[?1049l"), "{rendered:?}");
+        assert!(raw_mode_disabled);
+        assert!(!logged);
+
+        let mut status = lock_status(&context.status);
+        assert!(status.is_restored());
+        let mut later_restore = Vec::new();
+        restore_terminal(
+            &mut status,
+            &mut later_restore,
+            context.capabilities,
+            || panic!("raw mode already disabled"),
+        )
+        .unwrap_or_else(|error| panic!("later restore: {error}"));
+        assert!(later_restore.is_empty(), "{later_restore:?}");
+    }
+
+    #[test]
+    fn session_panic_on_other_thread_logs_without_touching_terminal() {
+        let context = active_panic_context();
+        let mut terminal = Vec::new();
+        let mut delegated = false;
+        let mut logged = false;
+
+        context.handle_panic(
+            other_thread_id(),
+            &mut terminal,
+            || panic!("raw mode must stay enabled"),
+            || delegated = true,
+            || logged = true,
+        );
+
+        assert!(terminal.is_empty(), "{terminal:?}");
+        assert!(logged);
+        assert!(!delegated);
+        assert!(!lock_status(&context.status).is_restored());
+    }
+
+    #[test]
+    fn session_panic_after_restore_delegates_on_any_thread() {
+        let context = active_panic_context();
+        lock_status(&context.status).mark_restored();
+        let mut terminal = Vec::new();
+        let mut delegated = false;
+        let mut logged = false;
+
+        context.handle_panic(
+            other_thread_id(),
+            &mut terminal,
+            || panic!("raw mode already disabled"),
+            || delegated = true,
+            || logged = true,
+        );
+
+        assert!(terminal.is_empty(), "{terminal:?}");
+        assert!(delegated);
+        assert!(!logged);
     }
 }
