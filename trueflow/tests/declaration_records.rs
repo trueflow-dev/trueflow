@@ -7,10 +7,10 @@ use trueflow::declaration::{DeclarationKey, DeclarationProjectionHash};
 use trueflow::hashing::BytesHash;
 use trueflow::repo_path::RepoPath;
 use trueflow::store::{
-    BlockState, CURRENT_VERSION, CommentAnchor, CommitId, DeclarationAnchorRange,
-    DeclarationCommentAnchor, DeclarationRecordLocator, FileStore, Identity, Record, RepoRef,
-    ReviewCheck, ReviewStore, ReviewTargetRef, ReviewedDeclarationSnapshot, SourceCommentAnchor,
-    VcsSystem, Verdict,
+    Attestation, AttestationKind, BlockDeletion, BlockState, CURRENT_VERSION, Canonicalization,
+    CommentAnchor, CommitId, DeclarationAnchorRange, DeclarationCommentAnchor, DeclarationDeletion,
+    DeclarationRecordLocator, FileStore, Identity, Record, RepoRef, ReviewCheck, ReviewStore,
+    ReviewTargetRef, ReviewedDeclarationSnapshot, SourceCommentAnchor, VcsSystem, Verdict,
 };
 use trueflow_test_support::temp_test_dir;
 
@@ -191,6 +191,89 @@ fn legacy_v2_v3_v4_signing_payloads_remain_byte_identical() -> Result<()> {
             legacy_record(version)?.signing_payload()?,
             expected,
             "V{version} signing bytes changed"
+        );
+    }
+
+    Ok(())
+}
+
+#[test]
+fn v5_signing_payloads_and_wire_form_remain_byte_identical() -> Result<()> {
+    let mut block = legacy_record(5)?;
+    block.id = "v5-block".to_string();
+
+    let mut block_deletion = legacy_record(5)?;
+    block_deletion.id = "v5-block-deletion".to_string();
+    block_deletion.verdict = Verdict::Approved;
+    block_deletion.note = None;
+    block_deletion.comment_scope = None;
+    block_deletion.comment_context = None;
+    block_deletion.comment_anchor = None;
+    block_deletion.tags = None;
+    block_deletion.block_deletion = Some(BlockDeletion {
+        head_revision: CommitId::new("fedcba9876543210")?,
+    });
+    // Attestations are stored on the wire but must never enter the signed
+    // bytes.
+    block_deletion.attestations = Some(vec![Attestation {
+        kind: AttestationKind::Pgp,
+        canonicalization: Canonicalization::JcsV1,
+        signature: "-----BEGIN PGP SIGNATURE-----\nsig\n-----END PGP SIGNATURE-----".to_string(),
+        public_key: "-----BEGIN PGP PUBLIC KEY BLOCK-----\nkey\n-----END PGP PUBLIC KEY BLOCK-----"
+            .to_string(),
+    }]);
+
+    let mut declaration_deletion = declaration_record()?;
+    declaration_deletion.id = "v5-declaration-deletion".to_string();
+    declaration_deletion.comment_anchor = None;
+    declaration_deletion.declaration_deletion = Some(DeclarationDeletion {
+        head_revision: CommitId::new("fedcba9876543210")?,
+    });
+
+    let cases = [
+        (
+            "block",
+            block,
+            r#"{"block_state":"committed","check":"review","comment_anchor":{"end_line":4,"path":"src/lib.rs","revision":"0123456789abcdef","start_line":2,"type":"source"},"comment_context":"ctx","comment_scope":{"end_line":4,"start_line":2},"declaration_locator":null,"id":"v5-block","identity":{"email":"dev@example.com","type":"email"},"line_hint":7,"note":"note","path_hint":"src/lib.rs","repo_ref":{"revision":"0123456789abcdef","system":"git","type":"vcs"},"tags":["signed","fixture"],"target":{"hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","kind":"block"},"timestamp":1700,"verdict":"comment","version":5}"#,
+            r#"{"id":"v5-block","version":5,"target":{"kind":"block","hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"check":"review","verdict":"comment","identity":{"type":"email","email":"dev@example.com"},"repo_ref":{"type":"vcs","system":"git","revision":"0123456789abcdef"},"block_state":"committed","timestamp":1700,"path_hint":"src/lib.rs","line_hint":7,"note":"note","comment_scope":{"start_line":2,"end_line":4},"comment_context":"ctx","comment_anchor":{"type":"source","revision":"0123456789abcdef","path":"src/lib.rs","start_line":2,"end_line":4},"tags":["signed","fixture"]}"#,
+        ),
+        (
+            "block deletion",
+            block_deletion,
+            r#"{"block_deletion":{"head_revision":"fedcba9876543210"},"block_state":"committed","check":"review","comment_anchor":null,"comment_context":null,"comment_scope":null,"declaration_locator":null,"id":"v5-block-deletion","identity":{"email":"dev@example.com","type":"email"},"line_hint":7,"note":null,"path_hint":"src/lib.rs","repo_ref":{"revision":"0123456789abcdef","system":"git","type":"vcs"},"tags":null,"target":{"hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","kind":"block"},"timestamp":1700,"verdict":"approved","version":5}"#,
+            r#"{"id":"v5-block-deletion","version":5,"target":{"kind":"block","hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"check":"review","verdict":"approved","identity":{"type":"email","email":"dev@example.com"},"repo_ref":{"type":"vcs","system":"git","revision":"0123456789abcdef"},"block_state":"committed","timestamp":1700,"path_hint":"src/lib.rs","line_hint":7,"note":null,"comment_scope":null,"comment_context":null,"block_deletion":{"head_revision":"fedcba9876543210"},"tags":null,"attestations":[{"kind":"PGP","canonicalization":"JCS_V1","signature":"-----BEGIN PGP SIGNATURE-----\nsig\n-----END PGP SIGNATURE-----","public_key":"-----BEGIN PGP PUBLIC KEY BLOCK-----\nkey\n-----END PGP PUBLIC KEY BLOCK-----"}]}"#,
+        ),
+        (
+            "declaration",
+            declaration_record()?,
+            r#"{"block_state":"committed","check":"declaration","comment_anchor":{"projection_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","ranges":[{"end_byte":16,"exact_text":"/// café","start_byte":7},{"end_byte":29,"exact_text":"pub fn run()","start_byte":17}],"reviewed_snapshot":{"content_hash":"cdbd2f4ba1e4ba6713207dd8ee04437dbd1e0b802a571d810ec7c78641745a4b","snapshot_id":"snapshot-head"},"source_len_bytes":33,"type":"declaration"},"comment_context":null,"comment_scope":null,"declaration_locator":{"declaration_key":"crate::run()","path":"src/lib.rs","projection_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","reviewed_snapshot":{"content_hash":"cdbd2f4ba1e4ba6713207dd8ee04437dbd1e0b802a571d810ec7c78641745a4b","snapshot_id":"snapshot-head"},"source_ordinal":0,"source_span":{"end":32,"start":7}},"id":"declaration-record","identity":{"email":"dev@example.com","type":"email"},"line_hint":null,"note":null,"path_hint":null,"repo_ref":{"revision":"0123456789abcdef","system":"git","type":"vcs"},"tags":null,"target":{"hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","kind":"declaration"},"timestamp":1700000000,"verdict":"approved","version":5}"#,
+            r#"{"id":"declaration-record","version":5,"target":{"kind":"declaration","hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"check":"declaration","verdict":"approved","identity":{"type":"email","email":"dev@example.com"},"repo_ref":{"type":"vcs","system":"git","revision":"0123456789abcdef"},"block_state":"committed","timestamp":1700000000,"path_hint":null,"line_hint":null,"note":null,"comment_scope":null,"comment_context":null,"comment_anchor":{"type":"declaration","reviewed_snapshot":{"snapshot_id":"snapshot-head","content_hash":"cdbd2f4ba1e4ba6713207dd8ee04437dbd1e0b802a571d810ec7c78641745a4b"},"projection_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","source_len_bytes":33,"ranges":[{"start_byte":7,"end_byte":16,"exact_text":"/// café"},{"start_byte":17,"end_byte":29,"exact_text":"pub fn run()"}]},"declaration_locator":{"path":"src/lib.rs","declaration_key":"crate::run()","source_ordinal":0,"source_span":{"start":7,"end":32},"reviewed_snapshot":{"snapshot_id":"snapshot-head","content_hash":"cdbd2f4ba1e4ba6713207dd8ee04437dbd1e0b802a571d810ec7c78641745a4b"},"projection_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"tags":null}"#,
+        ),
+        (
+            "declaration deletion",
+            declaration_deletion,
+            r#"{"block_state":"committed","check":"declaration","comment_anchor":null,"comment_context":null,"comment_scope":null,"declaration_deletion":{"head_revision":"fedcba9876543210"},"declaration_locator":{"declaration_key":"crate::run()","path":"src/lib.rs","projection_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","reviewed_snapshot":{"content_hash":"cdbd2f4ba1e4ba6713207dd8ee04437dbd1e0b802a571d810ec7c78641745a4b","snapshot_id":"snapshot-head"},"source_ordinal":0,"source_span":{"end":32,"start":7}},"id":"v5-declaration-deletion","identity":{"email":"dev@example.com","type":"email"},"line_hint":null,"note":null,"path_hint":null,"repo_ref":{"revision":"0123456789abcdef","system":"git","type":"vcs"},"tags":null,"target":{"hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","kind":"declaration"},"timestamp":1700000000,"verdict":"approved","version":5}"#,
+            r#"{"id":"v5-declaration-deletion","version":5,"target":{"kind":"declaration","hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"check":"declaration","verdict":"approved","identity":{"type":"email","email":"dev@example.com"},"repo_ref":{"type":"vcs","system":"git","revision":"0123456789abcdef"},"block_state":"committed","timestamp":1700000000,"path_hint":null,"line_hint":null,"note":null,"comment_scope":null,"comment_context":null,"declaration_locator":{"path":"src/lib.rs","declaration_key":"crate::run()","source_ordinal":0,"source_span":{"start":7,"end":32},"reviewed_snapshot":{"snapshot_id":"snapshot-head","content_hash":"cdbd2f4ba1e4ba6713207dd8ee04437dbd1e0b802a571d810ec7c78641745a4b"},"projection_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"declaration_deletion":{"head_revision":"fedcba9876543210"},"tags":null}"#,
+        ),
+    ];
+
+    for (case, record, signing, wire) in cases {
+        record.validate()?;
+        assert_eq!(
+            record.signing_payload()?,
+            signing,
+            "V5 {case} signing bytes changed"
+        );
+        assert_eq!(
+            serde_json::to_string(&record)?,
+            wire,
+            "V5 {case} JSONL wire form changed"
+        );
+        let parsed: Record = serde_json::from_str(wire)?;
+        assert_eq!(
+            parsed.signing_payload()?,
+            signing,
+            "V5 {case} wire form must parse back to the signed bytes"
         );
     }
 
