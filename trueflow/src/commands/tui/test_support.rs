@@ -263,12 +263,12 @@ where
         let repo_path = repo_path.into();
         self.state.file_diff_cache.insert(
             PathBuf::from(&repo_path),
-            vcs::FileDiff::Text {
+            Ok(vcs::FileDiff::Text {
                 changed_path: vcs::ChangedPath::identity(crate::repo_path::RepoPath::new(
                     &repo_path,
                 )?),
                 hunks,
-            },
+            }),
         );
         self.state.content_frame_cache.clear();
         Ok(())
@@ -723,13 +723,13 @@ fn build_state_with_single_rust_block_file(
         repo_root: None,
         file_cache: HashMap::from([(
             PathBuf::from(repo_path),
-            Arc::from(
+            Ok(Arc::from(
                 file_content
                     .lines()
                     .map(|line| line.to_string())
                     .collect::<Vec<_>>()
                     .into_boxed_slice(),
-            ),
+            )),
         )]),
         root_cursor: None,
         focus_block: Some(block_id),

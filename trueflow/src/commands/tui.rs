@@ -1291,7 +1291,9 @@ struct AppState {
     confirm_batch: BatchConfirmPolicy,
     repo_name: String,
     repo_root: Option<PathBuf>,
-    file_cache: HashMap<PathBuf, Arc<[String]>>,
+    /// `Err` holds a one-line read failure, cached so it is shown instead of
+    /// retried each frame.
+    file_cache: HashMap<PathBuf, Result<Arc<[String]>, Arc<str>>>,
     root_cursor: Option<TreeNodeId>,
     focus_block: Option<TreeNodeId>,
     pending_focus_scroll: bool,
@@ -1304,7 +1306,9 @@ struct AppState {
     block_diff_focus_mode: vcs::BlockDiffFocusMode,
     diff_line_numbers: TuiDiffLineNumbers,
     keybinds: TuiKeybindsConfig,
-    file_diff_cache: HashMap<PathBuf, vcs::FileDiff>,
+    /// `Err` holds a one-line load failure, cached so it is shown instead of
+    /// retried each frame.
+    file_diff_cache: HashMap<PathBuf, Result<vcs::FileDiff, Arc<str>>>,
     content_frame_cache: ContentFrameCache,
     highlighted_line_cache: HashMap<HighlightLineCacheKey, Vec<HighlightToken>>,
     speed_read: SpeedReadController,
@@ -2037,11 +2041,11 @@ pub fn run_onboarding(
 
         state.file_cache.insert(
             path,
-            content
+            Ok(content
                 .lines()
                 .map(str::to_owned)
                 .collect::<Vec<_>>()
-                .into(),
+                .into()),
         );
     }
 
@@ -7291,8 +7295,10 @@ fn source_content_guaranteed_to_overflow_viewport(
         return false;
     }
 
-    load_file_lines(state, &node.path)
-        .is_some_and(|file_lines| file_lines.len() > usize::from(viewport_height))
+    matches!(
+        load_file_lines(state, &node.path),
+        Ok(Some(file_lines)) if file_lines.len() > usize::from(viewport_height)
+    )
 }
 
 fn build_render_content(
@@ -8796,40 +8802,61 @@ fn wrapped_listing_content(lines: Vec<Line<'static>>, code_width: u16) -> BuiltC
     }
 }
 
-fn load_file_lines(state: &mut AppState, path: &RepoPath) -> Option<Arc<[String]>> {
+fn load_file_lines(
+    state: &mut AppState,
+    path: &RepoPath,
+) -> Result<Option<Arc<[String]>>, Arc<str>> {
     if path.is_root() {
-        return None;
+        return Ok(None);
     }
 
     let path_buf = PathBuf::from(path.as_str());
 
     if let Some(lines) = state.file_cache.get(&path_buf) {
-        return Some(Arc::clone(lines));
+        return lines.clone().map(Some);
     }
 
-    let contents =
-        load_file_contents_for_scope(&state.review_scope, state.repo_root.as_deref(), path)?;
-    let lines: Arc<[String]> = contents
-        .lines()
-        .map(|line| line.to_string())
-        .collect::<Vec<_>>()
-        .into();
-    state.file_cache.insert(path_buf, Arc::clone(&lines));
-    Some(lines)
+    let lines = match load_file_contents_for_scope(
+        &state.review_scope,
+        state.repo_root.as_deref(),
+        path,
+    ) {
+        Ok(None) => return Ok(None),
+        Ok(Some(contents)) => Ok(contents
+            .lines()
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+            .into()),
+        Err(error) => {
+            let reason = single_line_error(&error);
+            tracing::warn!(path = path.as_str(), error = %reason, "failed to load file contents");
+            Err(Arc::from(reason))
+        }
+    };
+    state.file_cache.insert(path_buf, lines.clone());
+    lines.map(Some)
 }
 
+/// `Ok(None)` means the scope has no text for the path (absent, or binary in a
+/// revision).
 fn load_file_contents_for_scope(
     scope: &ScopePreset,
     repo_root: Option<&Path>,
     path: &RepoPath,
-) -> Option<String> {
+) -> Result<Option<String>> {
     match scope {
         ScopePreset::All | ScopePreset::MainDiff | ScopePreset::DirtyWorktree => {
             let path = repo_root
                 .map(|repo_root| repo_root.join(path.as_str()))
                 .unwrap_or_else(|| PathBuf::from(path.as_str()));
 
-            std::fs::read_to_string(path).ok()
+            match std::fs::read_to_string(&path) {
+                Ok(contents) => Ok(Some(contents)),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(error) => {
+                    Err(error).with_context(|| format!("failed to read {}", path.display()))
+                }
+            }
         }
         ScopePreset::Commit { id, .. } => load_file_contents_from_revision(repo_root, id, path),
         ScopePreset::RevisionRange { end, .. } => {
@@ -8842,15 +8869,14 @@ fn load_file_contents_from_revision(
     repo_root: Option<&Path>,
     revision: &str,
     path: &RepoPath,
-) -> Option<String> {
-    let repo = repo_for_tui_state(repo_root).ok()?;
+) -> Result<Option<String>> {
+    let repo = repo_for_tui_state(repo_root)?;
     let workdir_prefix = repo_root
         .and_then(path_utils::current_workdir_prefix_for_repo_root)
         .or_else(workdir_prefix_from_git_root);
 
     vcs::file_text_for_path_in_revision(&repo, revision, path, workdir_prefix.as_deref())
-        .ok()
-        .flatten()
+        .with_context(|| format!("failed to read {} at {revision}", path.as_str()))
 }
 
 fn repo_for_tui_state(repo_root: Option<&Path>) -> Result<gix::Repository> {
@@ -8956,7 +8982,7 @@ fn changed_focus_line_span_for_source_node(
 
     let focus_block_line_span = focus_block_line_span_for_node(state, node, file_line_count)?;
 
-    let vcs::FileDiff::Text { hunks, .. } = cached_file_diff_for_node(state, node)? else {
+    let Ok(vcs::FileDiff::Text { hunks, .. }) = cached_file_diff_for_node(state, node)? else {
         return None;
     };
 
@@ -9043,7 +9069,12 @@ fn build_source_context_content(
 
     let language = node.language;
 
-    let Some(file_lines) = load_file_lines(state, &node.path) else {
+    let file_lines = match load_file_lines(state, &node.path) {
+        Ok(file_lines) => file_lines,
+        Err(reason) => return source_unavailable_message(&reason, palette, code_width),
+    };
+
+    let Some(file_lines) = file_lines else {
         if let Some(block) = &node.block {
             let lines = block
                 .content
@@ -9696,8 +9727,10 @@ fn build_diff_context_content(
         return build_deleted_block_diff_content(state, block, palette, code_width);
     }
 
-    let Some(file_lines) = load_file_lines(state, &node.path) else {
-        return content_message("(File missing)", None, palette, code_width);
+    let file_lines = match load_file_lines(state, &node.path) {
+        Ok(Some(file_lines)) => file_lines,
+        Ok(None) => return content_message("(File missing)", None, palette, code_width),
+        Err(reason) => return source_unavailable_message(&reason, palette, code_width),
     };
 
     let display_line_span = focus_line_span_for_node(state, node, file_lines.len());
@@ -9706,8 +9739,17 @@ fn build_diff_context_content(
     let include_added_block_insertion_context =
         should_include_added_block_insertion_context(state, node);
 
-    let Some(file_diff) = cached_file_diff_for_node(state, node) else {
-        return content_message("(No path for diff)", None, palette, code_width);
+    let file_diff = match cached_file_diff_for_node(state, node) {
+        Some(Ok(file_diff)) => file_diff,
+        Some(Err(reason)) => {
+            return content_message(
+                &format!("(Diff unavailable: {reason})"),
+                None,
+                palette,
+                code_width,
+            );
+        }
+        None => return content_message("(No path for diff)", None, palette, code_width),
     };
 
     match file_diff {
@@ -9951,19 +9993,28 @@ fn format_diff_line_number(line: Option<u32>) -> String {
     }
 }
 
+fn source_unavailable_message(reason: &str, palette: &UiPalette, code_width: u16) -> BuiltContent {
+    content_message(
+        &format!("(Source unavailable: {reason})"),
+        None,
+        palette,
+        code_width,
+    )
+}
+
 fn ensure_cached_file_diff<'a, F>(
-    cache: &'a mut HashMap<PathBuf, vcs::FileDiff>,
+    cache: &'a mut HashMap<PathBuf, Result<vcs::FileDiff, Arc<str>>>,
     path: &Path,
     load_file_diff: F,
-) -> &'a vcs::FileDiff
+) -> &'a Result<vcs::FileDiff, Arc<str>>
 where
     F: FnOnce() -> Result<vcs::FileDiff>,
 {
     cache.entry(path.to_path_buf()).or_insert_with(|| {
-        load_file_diff().unwrap_or_else(|_| vcs::FileDiff::NoTextChanges {
-            changed_path: vcs::ChangedPath::identity(
-                RepoPath::new(path.to_string_lossy().as_ref()).unwrap_or_else(|_| RepoPath::root()),
-            ),
+        load_file_diff().map_err(|error| {
+            let reason = single_line_error(&error);
+            tracing::warn!(path = %path.display(), error = %reason, "failed to load file diff");
+            Arc::from(reason)
         })
     })
 }
@@ -9971,7 +10022,7 @@ where
 fn cached_file_diff_for_node<'a>(
     state: &'a mut AppState,
     node: &ContentNodeSnapshot,
-) -> Option<&'a vcs::FileDiff> {
+) -> Option<&'a Result<vcs::FileDiff, Arc<str>>> {
     if node.path.is_root() {
         return None;
     }
@@ -11416,11 +11467,11 @@ mod diff_scope_tests {
         let (mut state, _file, ids) = onboarding_test_state();
         state.file_cache.insert(
             PathBuf::from("src/lib.rs"),
-            Arc::from(
+            Ok(Arc::from(
                 (0..80)
                     .map(|index| format!("fn block_{index}() {{}}"))
                     .collect::<Vec<_>>(),
-            ),
+            )),
         );
         let mut terminal = Terminal::new(TestBackend::new(52, 30)).unwrap();
         let render = |terminal: &mut Terminal<TestBackend>, state: &mut AppState| {
@@ -11824,7 +11875,7 @@ mod diff_scope_tests {
 
     fn build_test_state(
         review_scope: ScopePreset,
-        file_diff_cache: HashMap<PathBuf, vcs::FileDiff>,
+        file_diff_cache: HashMap<PathBuf, Result<vcs::FileDiff, Arc<str>>>,
     ) -> AppState {
         let tree = TreeBuilder::new().finalize();
         let review_order = ReviewOrder::from_tree(&tree, &HashSet::new());
@@ -12203,13 +12254,13 @@ mod diff_scope_tests {
             repo_root: None,
             file_cache: HashMap::from([(
                 PathBuf::from(&repo_path),
-                Arc::from(
+                Ok(Arc::from(
                     file_content
                         .lines()
                         .map(|line| line.to_string())
                         .collect::<Vec<_>>()
                         .into_boxed_slice(),
-                ),
+                )),
             )]),
             root_cursor: None,
             focus_block: Some(block_id),
@@ -12422,13 +12473,13 @@ mod diff_scope_tests {
             repo_root: None,
             file_cache: HashMap::from([(
                 PathBuf::from(repo_path),
-                Arc::from(
+                Ok(Arc::from(
                     file_content
                         .lines()
                         .map(|line| line.to_string())
                         .collect::<Vec<_>>()
                         .into_boxed_slice(),
-                ),
+                )),
             )]),
             root_cursor: None,
             focus_block: None,
@@ -12703,21 +12754,73 @@ mod diff_scope_tests {
     }
 
     #[test]
-    fn ensure_cached_file_diff_inserts_no_text_changes_on_loader_error() {
-        let mut cache = HashMap::new();
-        let path = PathBuf::from("src/lib.rs");
+    fn diff_load_error_renders_unavailable_reason_instead_of_no_changes() {
+        let file_path = temp_test_file_path("tui_file_diff_load_error");
+        let (mut state, file_id, _block_id) =
+            build_state_with_block_file(&file_path, "line1\nline2\n", "line1\n", 0, 1);
+        state.view_mode = ViewMode::Diff;
+        state.repo_root = Some(temp_test_dir("tui_file_diff_load_error_not_a_repo"));
+        let snapshot = ContentNodeSnapshot::from_node(state.navigator.tree.node(file_id));
 
-        let file_diff = ensure_cached_file_diff(&mut cache, &path, || {
-            Err(anyhow::anyhow!("repo unavailable"))
-        });
+        let content = build_file_lines(&mut state, &snapshot, &UiPalette::default(), 3, 200);
+        let rendered = content
+            .lines
+            .iter()
+            .map(Line::to_string)
+            .collect::<Vec<_>>()
+            .join("\n");
 
         assert!(
-            matches!(file_diff, vcs::FileDiff::NoTextChanges { .. }),
-            "expected no-text-changes fallback on load failure"
+            rendered.contains("(Diff unavailable: failed to open git repository"),
+            "expected the load failure and its cause: {rendered}"
         );
         assert!(
-            cache.contains_key(&path),
-            "failed loads should still cache a fallback diff result"
+            !rendered.contains("No diff changes"),
+            "a failed load must not claim the file is unchanged: {rendered}"
+        );
+        assert!(
+            state
+                .file_diff_cache
+                .get(Path::new("src/lib.rs"))
+                .is_some_and(Result::is_err),
+            "the failure is cached so later frames neither retry nor re-log it"
+        );
+    }
+
+    #[test]
+    fn source_read_error_renders_unavailable_reason_instead_of_missing_file() {
+        let file_path = temp_test_file_path("tui_source_read_error");
+        let (mut state, file_id, _block_id) =
+            build_state_with_block_file(&file_path, "line1\nline2\n", "line1\n", 0, 1);
+        let unreadable_root = temp_test_dir("tui_source_read_error_root");
+        fs::create_dir_all(unreadable_root.join("src/lib.rs"))
+            .unwrap_or_else(|error| panic!("failed to create fixture directory: {error}"));
+        state.repo_root = Some(unreadable_root);
+        state.file_cache.clear();
+        let snapshot = ContentNodeSnapshot::from_node(state.navigator.tree.node(file_id));
+
+        let content = build_file_lines(&mut state, &snapshot, &UiPalette::default(), 3, 200);
+        let rendered = content
+            .lines
+            .iter()
+            .map(Line::to_string)
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        assert!(
+            rendered.contains("(Source unavailable: failed to read"),
+            "expected the read failure and its cause: {rendered}"
+        );
+        assert!(
+            !rendered.contains("File missing"),
+            "a read failure must not claim the file is missing: {rendered}"
+        );
+        assert!(
+            state
+                .file_cache
+                .get(Path::new("src/lib.rs"))
+                .is_some_and(Result::is_err),
+            "the failure is cached so later frames neither retry nor re-log it"
         );
     }
 
@@ -16311,7 +16414,7 @@ mod diff_scope_tests {
         state.view_mode = ViewMode::Source;
         state.file_diff_cache.insert(
             PathBuf::from("src/lib.rs"),
-            vcs::FileDiff::Text {
+            Ok(vcs::FileDiff::Text {
                 changed_path: vcs::ChangedPath::identity(RepoPath::new("src/lib.rs").unwrap()),
                 hunks: vec![vcs::DiffHunk {
                     file_path: RepoPath::new("src/lib.rs").unwrap(),
@@ -16364,7 +16467,7 @@ mod diff_scope_tests {
                         ),
                     ],
                 }],
-            },
+            }),
         );
         let node = state.navigator.tree.node(file_id);
         let snapshot = ContentNodeSnapshot::from_node(node);
@@ -16625,7 +16728,7 @@ mod diff_scope_tests {
         state.view_mode = ViewMode::Diff;
         state.file_diff_cache.insert(
             PathBuf::from("src/lib.rs"),
-            vcs::FileDiff::Text {
+            Ok(vcs::FileDiff::Text {
                 changed_path: vcs::ChangedPath::identity(RepoPath::new("src/lib.rs").unwrap()),
                 hunks: vec![vcs::DiffHunk {
                     file_path: RepoPath::new("src/lib.rs").unwrap(),
@@ -16637,7 +16740,7 @@ mod diff_scope_tests {
                         vcs::DiffHunkLine::context("line2\n"),
                     ],
                 }],
-            },
+            }),
         );
         let node = state.navigator.tree.node(file_id);
         let snapshot = ContentNodeSnapshot::from_node(node);
@@ -16771,7 +16874,7 @@ mod diff_scope_tests {
         };
         state.file_diff_cache.insert(
             PathBuf::from("src/lib.rs"),
-            vcs::FileDiff::Text {
+            Ok(vcs::FileDiff::Text {
                 changed_path: vcs::ChangedPath::identity(RepoPath::new("src/lib.rs").unwrap()),
                 hunks: vec![vcs::DiffHunk {
                     file_path: RepoPath::new("src/lib.rs").unwrap(),
@@ -16784,7 +16887,7 @@ mod diff_scope_tests {
                         vcs::DiffHunkLine::context("post\n"),
                     ],
                 }],
-            },
+            }),
         );
         let snapshot = ContentNodeSnapshot::from_node(state.navigator.tree.node(block_id));
         let full_width_content =
@@ -16913,7 +17016,7 @@ mod diff_scope_tests {
         };
         state.file_diff_cache.insert(
             PathBuf::from("src/lib.rs"),
-            vcs::FileDiff::Text {
+            Ok(vcs::FileDiff::Text {
                 changed_path: vcs::ChangedPath::identity(RepoPath::new("src/lib.rs").unwrap()),
                 hunks: vec![vcs::DiffHunk {
                     file_path: RepoPath::new("src/lib.rs").unwrap(),
@@ -16926,7 +17029,7 @@ mod diff_scope_tests {
                         vcs::DiffHunkLine::context("post\n"),
                     ],
                 }],
-            },
+            }),
         );
         let snapshot = ContentNodeSnapshot::from_node(state.navigator.tree.node(block_id));
         let content = build_block_lines(&mut state, &snapshot, &UiPalette::default(), 5, 10);
@@ -17038,7 +17141,7 @@ mod diff_scope_tests {
         state.view_mode = ViewMode::Diff;
         state.file_diff_cache.insert(
             PathBuf::from("src/lib.rs"),
-            vcs::FileDiff::Text {
+            Ok(vcs::FileDiff::Text {
                 changed_path: vcs::ChangedPath::identity(RepoPath::new("src/lib.rs").unwrap()),
                 hunks: vec![vcs::DiffHunk {
                     file_path: RepoPath::new("src/lib.rs").unwrap(),
@@ -17049,7 +17152,7 @@ mod diff_scope_tests {
                         .map(|line| vcs::DiffHunkLine::context(format!("{line}\n")))
                         .collect::<Vec<_>>(),
                 }],
-            },
+            }),
         );
         let snapshot = ContentNodeSnapshot::from_node(state.navigator.tree.node(block_id));
         let content = build_block_lines(&mut state, &snapshot, &UiPalette::default(), 6, 80);
@@ -17471,7 +17574,7 @@ mod diff_scope_tests {
         };
         state.file_diff_cache.insert(
             PathBuf::from("src/lib.rs"),
-            vcs::FileDiff::Text {
+            Ok(vcs::FileDiff::Text {
                 changed_path: vcs::ChangedPath::identity(RepoPath::new("src/lib.rs").unwrap()),
                 hunks: vec![vcs::DiffHunk {
                     file_path: RepoPath::new("src/lib.rs").unwrap(),
@@ -17484,7 +17587,7 @@ mod diff_scope_tests {
                         vcs::DiffHunkLine::context("}\n"),
                     ],
                 }],
-            },
+            }),
         );
         let node = state.navigator.tree.node(block_id);
         let snapshot = ContentNodeSnapshot::from_node(node);
@@ -17551,7 +17654,7 @@ mod diff_scope_tests {
         state.diff_line_numbers = TuiDiffLineNumbers::OldNew;
         state.file_diff_cache.insert(
             PathBuf::from("src/lib.rs"),
-            vcs::FileDiff::Text {
+            Ok(vcs::FileDiff::Text {
                 changed_path: vcs::ChangedPath::identity(RepoPath::new("src/lib.rs").unwrap()),
                 hunks: vec![vcs::DiffHunk {
                     file_path: RepoPath::new("src/lib.rs").unwrap(),
@@ -17563,7 +17666,7 @@ mod diff_scope_tests {
                         vcs::DiffHunkLine::context("line2\n"),
                     ],
                 }],
-            },
+            }),
         );
         let node = state.navigator.tree.node(file_id);
         let snapshot = ContentNodeSnapshot::from_node(node);
@@ -17624,7 +17727,7 @@ mod diff_scope_tests {
         state.view_mode = ViewMode::Diff;
         state.file_diff_cache.insert(
             PathBuf::from("src/lib.rs"),
-            vcs::FileDiff::Text {
+            Ok(vcs::FileDiff::Text {
                 changed_path: vcs::ChangedPath::identity(RepoPath::new("src/lib.rs").unwrap()),
                 hunks: vec![vcs::DiffHunk {
                     file_path: RepoPath::new("src/lib.rs").unwrap(),
@@ -17639,7 +17742,7 @@ mod diff_scope_tests {
                         vcs::DiffHunkLine::context("}\n"),
                     ],
                 }],
-            },
+            }),
         );
         let node = state.navigator.tree.node(file_id);
         let snapshot = ContentNodeSnapshot::from_node(node);
@@ -17676,9 +17779,9 @@ mod diff_scope_tests {
         state.view_mode = ViewMode::Diff;
         state.file_diff_cache.insert(
             PathBuf::from("src/lib.rs"),
-            vcs::FileDiff::NoTextChanges {
+            Ok(vcs::FileDiff::NoTextChanges {
                 changed_path: vcs::ChangedPath::identity(RepoPath::new("src/lib.rs").unwrap()),
-            },
+            }),
         );
         let node = state.navigator.tree.node(file_id);
         let snapshot = ContentNodeSnapshot::from_node(node);
@@ -17709,9 +17812,9 @@ mod diff_scope_tests {
         state.keybinds.toggle_view = 'v';
         state.file_diff_cache.insert(
             PathBuf::from("src/lib.rs"),
-            vcs::FileDiff::NoTextChanges {
+            Ok(vcs::FileDiff::NoTextChanges {
                 changed_path: vcs::ChangedPath::identity(RepoPath::new("src/lib.rs").unwrap()),
-            },
+            }),
         );
         let node = state.navigator.tree.node(file_id);
         let snapshot = ContentNodeSnapshot::from_node(node);
@@ -17756,7 +17859,7 @@ mod diff_scope_tests {
             .insert(block_id, BlockChangeKind::Added);
         state.file_diff_cache.insert(
             PathBuf::from("src/README.md"),
-            vcs::FileDiff::Text {
+            Ok(vcs::FileDiff::Text {
                 changed_path: vcs::ChangedPath::identity(RepoPath::new("src/README.md").unwrap()),
                 hunks: vec![vcs::DiffHunk {
                     file_path: RepoPath::new("src/README.md").unwrap(),
@@ -17768,7 +17871,7 @@ mod diff_scope_tests {
                         vcs::DiffHunkLine::added("\n"),
                     ],
                 }],
-            },
+            }),
         );
         let node = state.navigator.tree.node(block_id);
         let snapshot = ContentNodeSnapshot::from_node(node);
@@ -17816,9 +17919,9 @@ mod diff_scope_tests {
             build_state_with_block_file(&file_path, file_content, block_content, 0, 1);
         state.file_diff_cache.insert(
             PathBuf::from("src/lib.rs"),
-            vcs::FileDiff::NoTextChanges {
+            Ok(vcs::FileDiff::NoTextChanges {
                 changed_path: vcs::ChangedPath::identity(RepoPath::new("src/lib.rs").unwrap()),
-            },
+            }),
         );
         let node = state.navigator.tree.node(block_id);
         let snapshot = ContentNodeSnapshot::from_node(node);
@@ -17860,7 +17963,7 @@ mod diff_scope_tests {
         state.view_mode = ViewMode::Diff;
         state.file_diff_cache.insert(
             PathBuf::from("src/lib.rs"),
-            vcs::FileDiff::Text {
+            Ok(vcs::FileDiff::Text {
                 changed_path: vcs::ChangedPath::identity(RepoPath::new("src/lib.rs").unwrap()),
                 hunks: vec![vcs::DiffHunk {
                     file_path: RepoPath::new("src/lib.rs").unwrap(),
@@ -17880,7 +17983,7 @@ mod diff_scope_tests {
                         vcs::DiffHunkLine::context("line10\n"),
                     ],
                 }],
-            },
+            }),
         );
         let node = state.navigator.tree.node(block_id);
         let snapshot = ContentNodeSnapshot::from_node(node);
@@ -17929,7 +18032,7 @@ mod diff_scope_tests {
         state.view_mode = ViewMode::Diff;
         state.file_diff_cache.insert(
             PathBuf::from("src/lib.rs"),
-            vcs::FileDiff::Text {
+            Ok(vcs::FileDiff::Text {
                 changed_path: vcs::ChangedPath::identity(RepoPath::new("src/lib.rs").unwrap()),
                 hunks: vec![vcs::DiffHunk {
                     file_path: RepoPath::new("src/lib.rs").unwrap(),
@@ -17949,7 +18052,7 @@ mod diff_scope_tests {
                         vcs::DiffHunkLine::context("line10\n"),
                     ],
                 }],
-            },
+            }),
         );
         let node = state.navigator.tree.node(file_id);
         let snapshot = ContentNodeSnapshot::from_node(node);
@@ -17977,7 +18080,7 @@ mod diff_scope_tests {
         state.view_mode = ViewMode::Diff;
         state.file_diff_cache.insert(
             PathBuf::from("src/lib.rs"),
-            vcs::FileDiff::Text {
+            Ok(vcs::FileDiff::Text {
                 changed_path: vcs::ChangedPath::identity(RepoPath::new("src/lib.rs").unwrap()),
                 hunks: vec![vcs::DiffHunk {
                     file_path: RepoPath::new("src/lib.rs").unwrap(),
@@ -17994,7 +18097,7 @@ mod diff_scope_tests {
                         vcs::DiffHunkLine::context("}\n"),
                     ],
                 }],
-            },
+            }),
         );
         let node = state.navigator.tree.node(block_id);
         let snapshot = ContentNodeSnapshot::from_node(node);
@@ -18045,7 +18148,7 @@ mod diff_scope_tests {
         );
         state.file_diff_cache.insert(
             PathBuf::from("src/lib.rs"),
-            vcs::FileDiff::Text {
+            Ok(vcs::FileDiff::Text {
                 changed_path: vcs::ChangedPath::identity(RepoPath::new("src/lib.rs").unwrap()),
                 hunks: vec![vcs::DiffHunk {
                     file_path: RepoPath::new("src/lib.rs").unwrap(),
@@ -18060,7 +18163,7 @@ mod diff_scope_tests {
                         vcs::DiffHunkLine::context("}\n"),
                     ],
                 }],
-            },
+            }),
         );
         let node = state.navigator.tree.node(block_id);
         let snapshot = ContentNodeSnapshot::from_node(node);
@@ -20138,7 +20241,8 @@ mod diff_scope_tests {
             &ScopePreset::MainDiff,
             Some(&repo_root),
             &RepoPath::new("src/lib.rs").unwrap(),
-        );
+        )
+        .unwrap_or_else(|error| panic!("failed to load file contents: {error:#}"));
 
         assert_eq!(
             contents.as_deref(),
@@ -20191,12 +20295,12 @@ mod diff_scope_tests {
             },
             HashMap::from([(
                 PathBuf::from("pkg/src/lib.rs"),
-                vcs::FileDiff::Text {
+                Ok(vcs::FileDiff::Text {
                     changed_path: vcs::ChangedPath::identity(
                         RepoPath::new("pkg/src/lib.rs").unwrap(),
                     ),
                     hunks,
-                },
+                }),
             )]),
         );
 
