@@ -31,7 +31,6 @@ fn test_mark_uncommitted_state() -> Result<()> {
         "approved",
         "--path",
         "src/main.rs",
-        "--quiet",
     ])?;
 
     // 5. Check DB
@@ -62,7 +61,6 @@ fn mark_staged_only_change_is_uncommitted() -> Result<()> {
         "approved",
         "--path",
         "src/main.rs",
-        "--quiet",
     ])?;
 
     let records = read_repo_review_records(&repo.path)?;
@@ -92,7 +90,6 @@ fn test_mark_committed_state_normalizes_subdir_relative_path_hint() -> Result<()
             "approved",
             "--path",
             "src/lib.rs",
-            "--quiet",
         ],
         &package_dir,
     )?;
@@ -115,14 +112,7 @@ fn narrowing_review_scope_does_not_transfer_another_files_approval() -> Result<(
     repo.write("src/b.rs", "pub fn same() {}\n")?;
     repo.commit_all("Identical occurrences")?;
     let hash = first_block_hash(&repo.run(&["review", "--target", "file:src/a.rs", "--json"])?)?;
-    repo.run(&[
-        "mark",
-        "--fingerprint",
-        &hash,
-        "--path",
-        "src/a.rs",
-        "--quiet",
-    ])?;
+    repo.run(&["mark", "--fingerprint", &hash, "--path", "src/a.rs"])?;
     let all: serde_json::Value = serde_json::from_str(&repo.run(&["review", "--all", "--json"])?)?;
     let scoped: serde_json::Value =
         serde_json::from_str(&repo.run(&["review", "--target", "file:src/b.rs", "--json"])?)?;
@@ -137,14 +127,7 @@ fn test_mark_unknown_state_no_path() -> Result<()> {
 
     // Just mark arbitrary hash without path
     let hash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-    repo.run(&[
-        "mark",
-        "--fingerprint",
-        hash,
-        "--verdict",
-        "approved",
-        "--quiet",
-    ])?;
+    repo.run(&["mark", "--fingerprint", hash, "--verdict", "approved"])?;
 
     let records = read_repo_review_records(&repo.path)?;
     assert_eq!(records.len(), 1);
@@ -224,7 +207,6 @@ fn test_mark_diff_block_hash_records_block_target() -> Result<()> {
         &fingerprint,
         "--verdict",
         "approved",
-        "--quiet",
     ])?;
 
     let records = read_repo_review_records(&repo.path)?;
@@ -256,14 +238,7 @@ fn ignored_log_repo(name: &str) -> Result<(TestRepo, String)> {
 fn mark_infers_directory_target_with_configured_scan_options() -> Result<()> {
     let (repo, dir_hash) = ignored_log_repo("mark_dir_scan_options")?;
 
-    repo.run(&[
-        "mark",
-        "--fingerprint",
-        &dir_hash,
-        "--path",
-        "src",
-        "--quiet",
-    ])?;
+    repo.run(&["mark", "--fingerprint", &dir_hash, "--path", "src"])?;
 
     let records = read_repo_review_records(&repo.path)?;
     assert_eq!(records.len(), 1);
@@ -282,7 +257,7 @@ fn mark_rejects_fingerprint_that_does_not_match_its_directory_path() -> Result<(
     let (repo, _) = ignored_log_repo("mark_dir_stale_fingerprint")?;
     let stale = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
 
-    let error = repo.run_err(&["mark", "--fingerprint", stale, "--path", "src", "--quiet"])?;
+    let error = repo.run_err(&["mark", "--fingerprint", stale, "--path", "src"])?;
 
     assert!(
         error.contains("does not match directory `src`"),
@@ -317,7 +292,6 @@ fn mark_block_approved(repo: &TestRepo, block: &Block) -> Result<()> {
         "src/lib.rs",
         "--line",
         &line,
-        "--quiet",
     ])?;
 
     Ok(())
@@ -382,14 +356,7 @@ fn test_store_subdirectory_discovery() -> Result<()> {
 
     // Run mark from subdir
     repo.run_in(
-        &[
-            "mark",
-            "--fingerprint",
-            hash,
-            "--verdict",
-            "approved",
-            "--quiet",
-        ],
+        &["mark", "--fingerprint", hash, "--verdict", "approved"],
         &subdir,
     )?;
 
@@ -418,14 +385,7 @@ fn test_mark_signing_failure() -> Result<()> {
     let hash = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
 
     // Attempt mark, expect failure
-    let output = repo.run_err(&[
-        "mark",
-        "--fingerprint",
-        hash,
-        "--verdict",
-        "approved",
-        "--quiet",
-    ])?;
+    let output = repo.run_err(&["mark", "--fingerprint", hash, "--verdict", "approved"])?;
 
     // The error message varies by environment (GPG version, locale, whether GPG
     // is installed). We just verify:
@@ -461,14 +421,7 @@ fn test_store_parent_discovery_no_git() -> Result<()> {
     let hash = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
 
     let output = Command::new(bin)
-        .args([
-            "mark",
-            "--fingerprint",
-            hash,
-            "--verdict",
-            "approved",
-            "--quiet",
-        ])
+        .args(["mark", "--fingerprint", hash, "--verdict", "approved"])
         .current_dir(&subdir)
         .output()?;
 
@@ -501,14 +454,7 @@ fn store_discovery_outside_git_ignores_home_cache_dir() -> Result<()> {
 
     let hash = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
     let output = Command::new(env!("CARGO_BIN_EXE_trueflow"))
-        .args([
-            "mark",
-            "--fingerprint",
-            hash,
-            "--verdict",
-            "approved",
-            "--quiet",
-        ])
+        .args(["mark", "--fingerprint", hash, "--verdict", "approved"])
         .env("HOME", &home)
         .current_dir(&project)
         .output()?;
@@ -725,14 +671,7 @@ fn store_discovery_outside_git_ignores_cache_only_ancestor_dir() -> Result<()> {
 
     let hash = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff";
     let output = Command::new(env!("CARGO_BIN_EXE_trueflow"))
-        .args([
-            "mark",
-            "--fingerprint",
-            hash,
-            "--verdict",
-            "approved",
-            "--quiet",
-        ])
+        .args(["mark", "--fingerprint", hash, "--verdict", "approved"])
         .env("HOME", &home)
         .current_dir(&project)
         .output()?;

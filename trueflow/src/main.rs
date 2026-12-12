@@ -32,7 +32,6 @@ fn main() -> Result<()> {
             comment_context,
             comment_anchor_json,
             deleted_in,
-            quiet: _,
         } => commands::mark::run(
             &context,
             commands::mark::MarkParams {

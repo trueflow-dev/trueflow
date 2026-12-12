@@ -143,7 +143,6 @@ impl FeedbackScenario {
             path,
             "--line",
             &start_line,
-            "--quiet",
         ];
 
         if let Some(check) = overrides.check {

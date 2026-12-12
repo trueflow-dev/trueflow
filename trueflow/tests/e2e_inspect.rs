@@ -70,7 +70,6 @@ fn inspect_full_hash_with_duplicate_content_is_resolvable() -> Result<()> {
         "src/b.rs",
         "--line",
         &start_line,
-        "--quiet",
     ])?;
 
     let direct_verdict = |path: &str| -> Result<Value> {
@@ -112,7 +111,6 @@ fn inspect_path_from_subdirectory_resolves_like_mark_path() -> Result<()> {
             "approved",
             "--path",
             "src/b.rs",
-            "--quiet",
         ],
         &subdir,
     )?;
@@ -235,7 +233,6 @@ fn test_inspect_coverage_reports_direct_and_effective_review_facts() -> Result<(
         "approved",
         "--path",
         "src/lib.rs",
-        "--quiet",
     ])?;
     repo.run(&[
         "mark",
@@ -249,7 +246,6 @@ fn test_inspect_coverage_reports_direct_and_effective_review_facts() -> Result<(
         "src/lib.rs",
         "--line",
         &start_line,
-        "--quiet",
     ])?;
 
     let output = repo.run(&["inspect", "--fingerprint", block_hash, "--coverage"])?;

@@ -119,14 +119,7 @@ fn test_mark_flow() -> Result<()> {
     let hash = first_block_hash(&output)?;
 
     // 3. Mark Approved
-    repo.run(&[
-        "mark",
-        "--fingerprint",
-        &hash,
-        "--verdict",
-        "approved",
-        "--quiet",
-    ])?;
+    repo.run(&["mark", "--fingerprint", &hash, "--verdict", "approved"])?;
 
     // 4. Verify gone
     let output = repo.run(&["review", "--all", "--json"])?;
@@ -134,14 +127,7 @@ fn test_mark_flow() -> Result<()> {
     assert!(files.is_empty(), "Should have no unreviewed files");
 
     // 5. Mark Rejected
-    repo.run(&[
-        "mark",
-        "--fingerprint",
-        &hash,
-        "--verdict",
-        "rejected",
-        "--quiet",
-    ])?;
+    repo.run(&["mark", "--fingerprint", &hash, "--verdict", "rejected"])?;
 
     // 6. Verify back
     let output = repo.run(&["review", "--all", "--json"])?;
@@ -199,7 +185,6 @@ fn test_feedback_export() -> Result<()> {
         "rejected",
         "--note",
         "Needs optimization",
-        "--quiet",
     ])?;
 
     // 4. Run Feedback
@@ -234,7 +219,6 @@ fn test_feedback_json_includes_non_review_check() -> Result<()> {
         "rejected",
         "--check",
         "security",
-        "--quiet",
     ])?;
 
     let output = repo.run(&["feedback", "--format", "json"])?;
@@ -283,7 +267,6 @@ fn test_half_reviewed_blocks() -> Result<()> {
         approved_hash,
         "--verdict",
         "approved",
-        "--quiet",
     ])?;
 
     let output = repo.run(&["review", "--all", "--json"])?;
@@ -310,14 +293,7 @@ fn test_file_hash_approval_hides_blocks() -> Result<()> {
     let output = repo.run(&["scan", "--json"])?;
     let file_hash = first_file_tree_hash(&output)?;
 
-    repo.run(&[
-        "mark",
-        "--fingerprint",
-        &file_hash,
-        "--verdict",
-        "approved",
-        "--quiet",
-    ])?;
+    repo.run(&["mark", "--fingerprint", &file_hash, "--verdict", "approved"])?;
 
     let output = repo.run(&["review", "--all", "--json"])?;
     let files = json_array(&output)?;
@@ -338,14 +314,7 @@ fn test_directory_hash_approval_hides_blocks() -> Result<()> {
     let tree = json(&output)?;
     let dir_hash = find_tree_hash(&tree, "src")?;
 
-    repo.run(&[
-        "mark",
-        "--fingerprint",
-        &dir_hash,
-        "--verdict",
-        "approved",
-        "--quiet",
-    ])?;
+    repo.run(&["mark", "--fingerprint", &dir_hash, "--verdict", "approved"])?;
 
     let output = repo.run(&["review", "--all", "--json"])?;
     let files = json_array(&output)?;

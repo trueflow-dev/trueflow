@@ -422,7 +422,6 @@ fn test_review_ignores_non_review_checks() -> Result<()> {
         "approved",
         "--check",
         "security",
-        "--quiet",
     ])?;
 
     // THEN: the block is still present in review output
@@ -1720,7 +1719,6 @@ fn test_review_uses_precise_block_approval_for_duplicate_hashes() -> Result<()> 
         "src/lib.rs",
         "--line",
         &first_start_line.to_string(),
-        "--quiet",
     ])?;
 
     let summary = review_all(&repo)?;
@@ -2347,14 +2345,7 @@ fn test_feedback_uses_precise_block_lookup_for_coverage() -> Result<()> {
 
     assert_ne!(function_start_line, method_start_line);
 
-    repo.run(&[
-        "mark",
-        "--fingerprint",
-        &impl_hash,
-        "--verdict",
-        "approved",
-        "--quiet",
-    ])?;
+    repo.run(&["mark", "--fingerprint", &impl_hash, "--verdict", "approved"])?;
     repo.run(&[
         "mark",
         "--fingerprint",
@@ -2363,7 +2354,6 @@ fn test_feedback_uses_precise_block_lookup_for_coverage() -> Result<()> {
         "question",
         "--note",
         "Investigate duplicate block",
-        "--quiet",
     ])?;
 
     let feedback_output = repo.run(&["feedback", "--format", "json"])?;
@@ -2402,7 +2392,6 @@ fn test_filestore_uses_repo_root_from_subdir() -> Result<()> {
             "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
             "--verdict",
             "approved",
-            "--quiet",
         ],
         &nested,
     )?;
@@ -2830,7 +2819,6 @@ fn changed_container_header_is_not_hidden_by_approved_child() -> Result<()> {
         method.as_str(),
         "--verdict",
         "approved",
-        "--quiet",
     ])?;
 
     let after = review_main(&repo)?;
@@ -3090,7 +3078,6 @@ fn approve_every_block(repo: &TestRepo) -> Result<()> {
                 path,
                 "--line",
                 &line.to_string(),
-                "--quiet",
             ])?;
         }
     }
@@ -3148,7 +3135,6 @@ fn mark_block(repo: &TestRepo, block: &Value, path: &str, extra: &[&str]) -> Res
         path,
         "--line",
         &line,
-        "--quiet",
     ];
     args.extend_from_slice(extra);
     repo.run(&args).map(drop)

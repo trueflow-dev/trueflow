@@ -164,26 +164,12 @@ fn test_main_review_and_mark_flow_uses_block_reviews() -> Result<()> {
     assert!(output.contains("File: src/lib.rs"));
     assert!(output.contains("[Unreviewed]"));
 
-    repo.run(&[
-        "mark",
-        "--fingerprint",
-        &hash,
-        "--verdict",
-        "approved",
-        "--quiet",
-    ])?;
+    repo.run(&["mark", "--fingerprint", &hash, "--verdict", "approved"])?;
 
     let changes = get_main_review_json(&repo)?;
     assert!(changes.is_empty());
 
-    repo.run(&[
-        "mark",
-        "--fingerprint",
-        &hash,
-        "--verdict",
-        "rejected",
-        "--quiet",
-    ])?;
+    repo.run(&["mark", "--fingerprint", &hash, "--verdict", "rejected"])?;
 
     let changes = get_main_review_json(&repo)?;
     assert_eq!(changes.len(), 1);
@@ -223,14 +209,7 @@ fn test_check_command_gates_semantic_main_diff_blocks() -> Result<()> {
     assert!(review_output.contains("File: src/lib.rs"));
 
     let fp = first_main_review_block_hash(&repo)?;
-    repo.run(&[
-        "mark",
-        "--fingerprint",
-        &fp,
-        "--verdict",
-        "approved",
-        "--quiet",
-    ])?;
+    repo.run(&["mark", "--fingerprint", &fp, "--verdict", "approved"])?;
 
     let output = repo.run(&["check"])?;
     assert!(
@@ -262,7 +241,6 @@ fn test_check_ignores_legacy_diff_like_fingerprint_marks() -> Result<()> {
         fake_diff_like_fingerprint,
         "--verdict",
         "approved",
-        "--quiet",
     ])?;
 
     let output = repo.run_raw(&["check"])?;
@@ -296,7 +274,6 @@ fn test_main_review_ignores_non_review_checks() -> Result<()> {
         "approved",
         "--check",
         "security",
-        "--quiet",
     ])?;
 
     let changes = get_main_review_json(&repo)?;
@@ -770,7 +747,6 @@ fn test_deleted_block_approval_round_trip_unblocks_check() -> Result<()> {
         "HEAD",
         "--verdict",
         "approved",
-        "--quiet",
     ])?;
 
     // THEN: check succeeds and the deleted block disappears from review output

@@ -105,10 +105,6 @@ pub enum Commands {
         /// `"change": "deleted"`.
         #[arg(long, value_name = "REVISION")]
         deleted_in: Option<String>,
-
-        /// Suppress output for UI usage
-        #[arg(long)]
-        quiet: bool,
     },
     /// Fail if any block changed against main is unreviewed (for CI); lists
     /// them on stderr

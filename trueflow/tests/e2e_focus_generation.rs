@@ -357,7 +357,6 @@ fn focus_generation_rejects_source_and_approval_drift_after_evidence_capture() -
                     "src/lib.rs",
                     "--verdict",
                     "approved",
-                    "--quiet",
                 ],
                 &[("HOME", repo.path.to_str().context("home")?)],
             )?;

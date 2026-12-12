@@ -55,7 +55,6 @@ fn approved_repo_with_backend(name: &str, backend: StoreBackendKind) -> Result<T
         "approved",
         "--path",
         &path,
-        "--quiet",
     ])?;
 
     let output = repo.run(&["review", "--all", "--json"])?;
@@ -246,7 +245,6 @@ fn dual_backend_e2e_parity_mark_review_log_feedback_reset_verify() -> Result<()>
             "src/lib.rs",
             "--line",
             &alpha_line,
-            "--quiet",
         ])?;
         repo.run(&[
             "mark",
@@ -260,7 +258,6 @@ fn dual_backend_e2e_parity_mark_review_log_feedback_reset_verify() -> Result<()>
             &beta_line,
             "--note",
             "check beta overflow",
-            "--quiet",
         ])?;
 
         let unreviewed_after_approve = json_array(&repo.run(&["review", "--all", "--json"])?)?;
@@ -308,7 +305,6 @@ fn dual_backend_e2e_parity_mark_review_log_feedback_reset_verify() -> Result<()>
             &beta2_line,
             "--note",
             "bob survives reset",
-            "--quiet",
         ])?;
 
         repo.git(&["config", "user.email", "alice@example.com"])?;
@@ -324,7 +320,6 @@ fn dual_backend_e2e_parity_mark_review_log_feedback_reset_verify() -> Result<()>
             &beta2_line,
             "--note",
             "alice removed on reset",
-            "--quiet",
         ])?;
 
         let reset_json: serde_json::Value = serde_json::from_str(&repo.run(&["reset", "--json"])?)?;
@@ -402,28 +397,14 @@ fn store_backend_and_path_precedence_cli_over_env_over_config() -> Result<()> {
     let hash_cli = "3333333333333333333333333333333333333333333333333333333333333333";
 
     // 1. Config selects JSONL at custom-stores/from-config.jsonl.
-    repo.run(&[
-        "mark",
-        "--fingerprint",
-        hash_cfg,
-        "--verdict",
-        "approved",
-        "--quiet",
-    ])?;
+    repo.run(&["mark", "--fingerprint", hash_cfg, "--verdict", "approved"])?;
     assert!(config_db.is_file());
     assert_eq!(read_review_records(&config_db)?.len(), 1);
 
     // 2. Env overrides config to Turso at from-env.db.
     let env_db_str = env_db.to_str().context("env_db utf-8")?;
     repo.run_with_env(
-        &[
-            "mark",
-            "--fingerprint",
-            hash_env,
-            "--verdict",
-            "approved",
-            "--quiet",
-        ],
+        &["mark", "--fingerprint", hash_env, "--verdict", "approved"],
         &[
             ("TRUEFLOW_STORE_BACKEND", "turso"),
             ("TRUEFLOW_STORE_PATH", env_db_str),
@@ -453,7 +434,6 @@ fn store_backend_and_path_precedence_cli_over_env_over_config() -> Result<()> {
             hash_cli,
             "--verdict",
             "approved",
-            "--quiet",
         ],
         &[
             ("TRUEFLOW_STORE_BACKEND", "jsonl"),
@@ -494,14 +474,7 @@ fn turso_store_concurrent_multiprocess_marks_preserve_every_record() -> Result<(
             let repo = &repo;
             handles.push(scope.spawn(move || -> Result<()> {
                 barrier.wait();
-                repo.run(&[
-                    "mark",
-                    "--fingerprint",
-                    hash,
-                    "--verdict",
-                    "approved",
-                    "--quiet",
-                ])?;
+                repo.run(&["mark", "--fingerprint", hash, "--verdict", "approved"])?;
 
                 Ok(())
             }));

@@ -4,14 +4,7 @@ use serde_json::Value;
 use trueflow_test_support::{TestRepo, first_block_hash, json_array};
 
 fn mark(repo: &TestRepo, hash: &str) -> Result<()> {
-    repo.run(&[
-        "mark",
-        "--fingerprint",
-        hash,
-        "--verdict",
-        "approved",
-        "--quiet",
-    ])?;
+    repo.run(&["mark", "--fingerprint", hash, "--verdict", "approved"])?;
 
     Ok(())
 }
@@ -47,7 +40,6 @@ fn mark_at_path(repo: &TestRepo, hash: &str, line: Option<u64>) -> Result<()> {
         args.extend(["--line", line]);
     }
 
-    args.push("--quiet");
     repo.run(&args)?;
     Ok(())
 }

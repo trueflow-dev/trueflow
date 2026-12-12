@@ -40,7 +40,6 @@ fn candidates_exclude_approved_content_and_include_changed_content() -> Result<(
         path,
         "--verdict",
         "approved",
-        "--quiet",
     ])?;
     let after = candidates(&repo)?;
     assert!(

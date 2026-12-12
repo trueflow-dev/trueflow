@@ -85,8 +85,7 @@ impl MarkActionRunner for CliMarkActionRunner {
             .arg("--verdict")
             .arg(action.verdict.as_str())
             .arg("--check")
-            .arg(&action.check)
-            .arg("--quiet");
+            .arg(&action.check);
 
         if let Some(note) = &action.note {
             command.arg("--note").arg(note);

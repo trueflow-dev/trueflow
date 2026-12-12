@@ -53,7 +53,6 @@ pub fn gamma() {
         beta_hash.as_str(),
         "--verdict",
         "approved",
-        "--quiet",
     ])?;
 
     let summary_after = repo.review_summary(

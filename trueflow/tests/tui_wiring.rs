@@ -17,14 +17,7 @@ fn test_review_json_output_filters_marked_blocks() -> Result<()> {
 
     // Approve the first block and ensure it disappears
     let first_hash = blocks[0]["hash"].as_str().context("hash")?;
-    fixture.run(&[
-        "mark",
-        "--fingerprint",
-        first_hash,
-        "--verdict",
-        "approved",
-        "--quiet",
-    ])?;
+    fixture.run(&["mark", "--fingerprint", first_hash, "--verdict", "approved"])?;
 
     let output = fixture.run(&["review", "--all", "--json"])?;
     let blocks_after = first_file_blocks(&output)?;

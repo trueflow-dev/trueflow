@@ -120,7 +120,6 @@ fn focus_loaded_plan_resumes_without_approving_unselected_content() -> Result<()
         "src/lib.rs",
         "--verdict",
         "approved",
-        "--quiet",
     ])?;
     repo.run(&["focus", "--plan", "plan.json", "--json"])?;
     let pending = inventory(&repo)?;
@@ -209,7 +208,6 @@ fn focus_plan_survives_comments_and_unrelated_commits() -> Result<()> {
         "comment",
         "--note",
         "Check the underflow before release.",
-        "--quiet",
     ])?;
     repo.write("NOTES.txt", "unrelated\n")?;
     repo.commit_all("unrelated change")?;
@@ -272,7 +270,6 @@ fn focus_reports_an_empty_scope_before_checking_for_an_llm() -> Result<()> {
             candidate["target"]["path"].as_str().context("path")?,
             "--verdict",
             "approved",
-            "--quiet",
         ])?;
     }
 
