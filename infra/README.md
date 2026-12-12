@@ -12,6 +12,16 @@ This directory is the operator/developer entrypoint for:
 - release/download artifact deployment
 - Terraform/OpenTofu infrastructure docs
 
+## GitHub Releases
+
+Pushing a `v*` tag starts the release workflow. The tag must match the version
+in `trueflow/Cargo.toml` prefixed with `v`. The workflow builds and smoke tests
+both native archives, then publishes a draft once both archives and their
+combined checksum file have uploaded successfully.
+
+GitHub Releases leave the website and `trueflow.dev/download/` unchanged.
+Use the separate receipt-bound deployment below to update them.
+
 ## Safe website and download publication
 
 From the repo root, use the full orchestrator for every public download release:

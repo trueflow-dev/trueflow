@@ -49,11 +49,21 @@ Known rough edge:
 
 ## Install
 
-For current install instructions and release downloads, see:
+We recommend the prebuilt binaries for Apple Silicon macOS and Linux x86_64.
+Run the [installer](https://trueflow.dev/install.sh) or follow the
+[installation guide](https://trueflow.dev/install/).
 
-- <https://trueflow.dev/install/>
+```sh
+curl -fsSL https://trueflow.dev/install.sh | sh
+```
 
-Current website-distributed binary support: Apple Silicon macOS and Linux x86_64.
+For a manual install, download your archive and the shared checksum file from
+[GitHub Releases](https://github.com/trueflow-dev/trueflow/releases).
+Replace `vX.Y.Z` with the release tag.
+
+- Apple Silicon macOS uses `trueflow-vX.Y.Z-aarch64-apple-darwin.tar.gz`
+- Linux x86_64 uses `trueflow-vX.Y.Z-x86_64-unknown-linux-musl.tar.gz`
+- Both archives have checksums in `trueflow-vX.Y.Z-SHA256SUMS.txt`
 
 ### Alternative install paths
 
