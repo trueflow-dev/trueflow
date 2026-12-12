@@ -900,6 +900,13 @@ impl TursoStoreBackend {
 
         let total_payload_i64 = i64::try_from(total_payload_bytes).unwrap_or(i64::MAX);
         let format_version = i64::from(write.format_version);
+        let scan_started_unix_ms =
+            i64::try_from(write.scan_started_unix_ms).with_context(|| {
+                format!(
+                    "scan cache start {} exceeds SQLite integer range",
+                    write.scan_started_unix_ms
+                )
+            })?;
         let snapshot_key = write.snapshot_key;
         let root_hash = write.root_hash;
         let options_fingerprint = write.options_fingerprint;

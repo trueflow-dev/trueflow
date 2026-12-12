@@ -542,6 +542,7 @@ fn load_scan_cache_for_read(
     match load_result {
         Ok(Some(entry)) => {
             cache.read = ScanCacheReadStatus::Hit;
+
             Some(LoadedScanCache {
                 scan_started_unix_ms: entry.scan_started_unix_ms,
                 files: index_cached_files(entry.files),
@@ -2176,6 +2177,7 @@ mod tests {
 
     fn load_snapshot(root: &Path, options: &ScanOptions) -> CacheEntry {
         let root = canonicalize_or_original(root);
+
         match &options.cache_storage {
             ScanCacheStorage::Turso { db_path } => {
                 load_cache_entry_from_turso(db_path, &root, options)
@@ -2225,6 +2227,103 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[test]
+    fn scan_reuses_entries_unchanged_since_cached_scan_without_reading_them() {
+        for storage in ["json", "turso"] {
+            let repo = temp_test_dir("scanner_trusted_reuse");
+            let cache_dir = temp_test_dir("scanner_trusted_reuse_store");
+            fs::create_dir_all(&repo).unwrap_or_else(|error| panic!("create repo: {error}"));
+            fs::write(repo.join("a.rs"), "fn a() {}\n")
+                .unwrap_or_else(|error| panic!("write: {error}"));
+            fs::write(repo.join("b.rs"), "fn b() {}\n")
+                .unwrap_or_else(|error| panic!("write: {error}"));
+            let options = ScanOptions {
+                cache_storage: match storage {
+                    "turso" => ScanCacheStorage::Turso {
+                        db_path: cache_dir.join("scan-cache.db"),
+                    },
+                    _ => ScanCacheStorage::JsonFiles,
+                },
+                cache_dir: Some(cache_dir),
+                ..ScanOptions::default()
+            };
+            let paths = HashSet::from([
+                RepoPath::new("a.rs").unwrap(),
+                RepoPath::new("b.rs").unwrap(),
+            ]);
+            let initial = scan_directory(&repo, &options)
+                .unwrap_or_else(|error| panic!("{storage}: initial scan failed: {error}"));
+            assert_eq!(reuse_counts(&initial), (0, 0, 2), "{storage}");
+            let changes = [
+                ctime_unix_ms(&repo.join("a.rs")),
+                ctime_unix_ms(&repo.join("b.rs")),
+            ];
+            let first_change = changes.iter().copied().min().unwrap();
+            let last_change = changes.iter().copied().max().unwrap();
+
+            set_cached_scan_start(&repo, &options, last_change + RACY_CTIME_SLACK_MS + 1);
+            let settled_dir = scan_directory(&repo, &options)
+                .unwrap_or_else(|error| panic!("{storage}: settled scan failed: {error}"));
+            let settled_paths = scan_paths(&repo, &paths, &options)
+                .unwrap_or_else(|error| panic!("{storage}: settled scan failed: {error}"));
+
+            assert_eq!(reuse_counts(&settled_dir), (2, 0, 0), "{storage}");
+            assert_eq!(reuse_counts(&settled_paths), (2, 0, 0), "{storage}");
+
+            set_cached_scan_start(&repo, &options, first_change + RACY_CTIME_SLACK_MS);
+            let racy_dir = scan_directory(&repo, &options)
+                .unwrap_or_else(|error| panic!("{storage}: racy scan failed: {error}"));
+            let racy_paths = scan_paths(&repo, &paths, &options)
+                .unwrap_or_else(|error| panic!("{storage}: racy scan failed: {error}"));
+
+            assert_eq!(reuse_counts(&racy_dir), (2, 2, 0), "{storage}");
+            assert_eq!(reuse_counts(&racy_paths), (2, 2, 0), "{storage}");
+        }
+    }
+
+    #[test]
+    fn scan_paths_snapshot_keeps_cached_scan_start_for_unchecked_entries() {
+        let repo = temp_test_dir("scanner_paths_snapshot_start");
+        let cache_dir = temp_test_dir("scanner_paths_snapshot_start_store");
+        fs::create_dir_all(&repo).unwrap_or_else(|error| panic!("create repo: {error}"));
+        fs::write(repo.join("a.rs"), "fn a() {}\n")
+            .unwrap_or_else(|error| panic!("write: {error}"));
+        fs::write(repo.join("b.rs"), "fn b() {}\n")
+            .unwrap_or_else(|error| panic!("write: {error}"));
+        let options = ScanOptions {
+            cache_dir: Some(cache_dir),
+            ..ScanOptions::default()
+        };
+        scan_directory(&repo, &options)
+            .unwrap_or_else(|error| panic!("initial scan failed: {error}"));
+        set_cached_scan_start(&repo, &options, 1_000);
+
+        fs::write(repo.join("b.rs"), "fn b() { 2 }\n")
+            .unwrap_or_else(|error| panic!("rewrite: {error}"));
+        let only_b = scan_paths(
+            &repo,
+            &HashSet::from([RepoPath::new("b.rs").unwrap()]),
+            &options,
+        )
+        .unwrap_or_else(|error| panic!("scan b failed: {error}"));
+
+        assert_eq!(only_b.cache.write, ScanCacheWriteStatus::Wrote);
+        assert_eq!(load_snapshot(&repo, &options).scan_started_unix_ms, 1_000);
+
+        let before_full_scan = unix_ms(SystemTime::now());
+        fs::write(repo.join("b.rs"), "fn b() { 33 }\n")
+            .unwrap_or_else(|error| panic!("rewrite: {error}"));
+        let all_paths = HashSet::from([
+            RepoPath::new("a.rs").unwrap(),
+            RepoPath::new("b.rs").unwrap(),
+        ]);
+        let all = scan_paths(&repo, &all_paths, &options)
+            .unwrap_or_else(|error| panic!("scan all failed: {error}"));
+
+        assert_eq!(all.cache.write, ScanCacheWriteStatus::Wrote);
+        assert!(load_snapshot(&repo, &options).scan_started_unix_ms >= before_full_scan);
+    }
+
     #[test]
     fn scan_cache_rejects_included_file_state_with_mismatched_path() {
         let repo = temp_test_dir("scanner_cache_mismatched_payload_path");
