@@ -573,10 +573,10 @@ fn exact_synchronization(
     }
 }
 
-/// Which language-server session may serve a request. One session holds every
-/// URI at a single byte generation, so a target whose URI was captured with
-/// conflicting bytes needs a session bound to its own generation; every other
-/// target shares one session.
+/// Which language-server session may serve a request. A session holds one
+/// version (document hash) of each URI, so a target whose URI was also
+/// captured with different content needs a session pinned to its own
+/// version; every other target shares one session.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum SessionGeneration {
     Shared,
@@ -1104,8 +1104,7 @@ impl BackgroundRelationshipProvider {
         )
     }
 
-    /// `kill_switch` must be the switch every session `launcher` starts is
-    /// bound to.
+    /// Every session `launcher` starts must be bound to `kill_switch`.
     fn with_launcher<L: SessionLauncher + Send + 'static>(
         launcher: L,
         kill_switch: ProviderKillSwitch,
@@ -1379,9 +1378,10 @@ fn execute_provider_request<L: SessionLauncher>(
 }
 
 /// A language-server session plus the documents the worker opened in it, least
-/// recently used first. Sessions hold a bounded number of documents, so the
-/// request target is always opened (evicting older documents when full) while
-/// companions only fill the remaining room.
+/// recently used first. Sessions cap open documents by count and total bytes,
+/// so the worker evicts least recently used documents until the target fits
+/// (failing only when it cannot fit alone); companions only fill the remaining
+/// room.
 struct OpenSession<S> {
     session: S,
     documents: Vec<Url>,

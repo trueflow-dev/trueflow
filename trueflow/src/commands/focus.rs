@@ -17,11 +17,11 @@ use crate::repo_path::RepoPath;
 
 #[derive(Debug, Args)]
 pub struct FocusArgs {
-    /// Requested reading estimate, e.g. 5m or 10m (interactive prompt if
-    /// omitted)
+    /// Reading budget, e.g. 5m or 10m; prompted for in a terminal if omitted
     #[arg(long)]
     pub duration: Option<ReviewDuration>,
-    /// Load and revalidate a portable focus specification without an LLM
+    /// Review a plan saved from `focus --json`, re-checked against the current
+    /// code, instead of asking an LLM
     #[arg(long, value_name = "FILE", conflicts_with_all = ["candidates", "path"])]
     pub plan: Option<PathBuf>,
     /// Print a validated specification without opening the TUI
@@ -33,12 +33,14 @@ pub struct FocusArgs {
     /// Restrict discovery to a repository-relative file or directory
     #[arg(long)]
     pub path: Option<RepoPath>,
+    /// Skip this many candidates (use `next_offset` from the previous page)
     #[arg(long, requires = "candidates", default_value_t = 0)]
     pub offset: usize,
-    /// Candidate page size (default 64)
+    /// Candidate page size, 1 to 256
     #[arg(long, requires = "candidates", default_value_t = 64, value_parser = clap::value_parser!(u16).range(1..=256))]
     pub limit: u16,
-    /// Total generation deadline in seconds, across all selection passes
+    /// Seconds the LLM may take to pick the review, in total across all its
+    /// calls
     #[arg(long, default_value_t = 120, value_parser = clap::value_parser!(u64).range(1..=600))]
     pub timeout: u64,
 }
@@ -159,8 +161,8 @@ pub fn run(context: &TrueflowContext, args: &FocusArgs) -> Result<()> {
     let (specification, collected, inventory) = match loaded {
         Some(plan) => (plan, collected, inventory),
         None => {
-            // An empty scope or budget is the answer; don't ask for an LLM
-            // first.
+            // Fail on an empty scope, or a duration no block fits, before
+            // requiring an LLM.
             crate::focus::eligible_candidates(&inventory, duration)?;
             let mut ai = config.ai.clone();
             ai.mode = AiMode::ReviewPlan;

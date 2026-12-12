@@ -94,9 +94,9 @@ const SCOPE_SELECTOR_STATUS_WORKER_COUNT: usize = 1;
 const SCOPE_SELECTOR_STATUS_WORKER_STACK_BYTES: usize = 16 * 1024 * 1024;
 /// Commits added to the scope selector per history page.
 const SCOPE_SELECTOR_COMMIT_PAGE_SIZE: usize = 50;
-/// Bounds the first-parent walk per page when a workdir prefix filters commits,
-/// so loading a page cannot stall on history that rarely touches the
-/// subdirectory.
+/// Caps each page's first-parent walk when a workdir prefix filters commits,
+/// so a subdirectory that history rarely touches cannot force a walk of the
+/// whole history.
 const SCOPE_SELECTOR_MAX_COMMITS_SCANNED_PER_PAGE: usize = 10 * SCOPE_SELECTOR_COMMIT_PAGE_SIZE;
 /// Load the next page once the selection is this close to the last loaded row.
 const SCOPE_SELECTOR_HISTORY_LOAD_AHEAD_ROWS: usize = 10;
@@ -2724,7 +2724,7 @@ fn ai_review_plan_provider_for_availability(
 }
 
 fn ai_review_plan_blocks_for_state(state: &AppState) -> Vec<(TreeNodeId, AiReviewPlanBlock)> {
-    // The same estimates a focused pass charges, so the plan can fit its
+    // Use the estimates a focused pass charges, so the AI plan fits the same
     // budget.
     let scope = pass_scope(state);
     let canonical_order = ReviewOrder::from_tree(&state.navigator.tree, &state.reviewable_nodes);
@@ -3729,7 +3729,8 @@ fn load_scope_selector(
         store_overrides.clone(),
         ReviewCoverageStatusCacheStore::load_for_overrides(store_overrides),
     );
-    // Outside a git repository there is simply no commit history to offer.
+    // Without an openable git repository (none, or one that fails to open) the
+    // selector offers no commit history.
     let mut history = vcs::repo_from_workdir()
         .ok()
         .map(|repo| CommitHistoryPager::open(repo, workdir_prefix));
@@ -5407,8 +5408,6 @@ fn recap_action_for_key_code(
         .then_some(RecapAction::ReviewSomethingElse)
 }
 
-// ... helper functions for actions ...
-
 fn usize_to_u16_saturating(value: usize) -> u16 {
     u16::try_from(value).unwrap_or(u16::MAX)
 }
@@ -5479,11 +5478,10 @@ fn handle_child(state: &mut AppState) {
     }
 }
 
-/// Splits `node_id` into its child-navigation blocks and inserts them as tree
-/// children. Blocks the tree already has as nodes (members a scanner emits as
-/// siblings of a non-container parent, such as a Zig union's fields and
-/// methods) are not inserted again; with nothing new the node is left as it
-/// was and `false` is returned.
+/// Splits `node_id` into its child-navigation blocks, inserts the new ones as
+/// tree children, and returns whether it inserted any. It skips blocks the
+/// tree already has as nodes, such as members a scanner emits as siblings of
+/// a non-container parent (a Zig union's fields and methods).
 fn expand_current_node_children(state: &mut AppState, node_id: TreeNodeId) -> bool {
     let node = state.navigator.tree.node(node_id);
 
@@ -5885,7 +5883,7 @@ fn scroll_offset_to_keep_rows_visible(
     usize_to_u16_saturating(next_top.min(max_scroll))
 }
 
-/// Rows a listing renders as in a `code_width` pane: like `ui`, a listing
+/// The rows a listing occupies in a `code_width` pane. Like `ui`, a listing
 /// taller than the viewport gives up one column to the scrollbar.
 fn listing_rows(lines: Vec<Line<'static>>, code_width: u16, viewport_height: u16) -> WrappedRows {
     let full_width = code_width.max(1);
@@ -6338,8 +6336,6 @@ fn node_mark_params(
     let node = state.navigator.tree.node(node_id);
     let (fingerprint, target_kind) = fingerprint_and_target_kind_for_node(node);
 
-    // For root/dir, path might be empty or a dir path.
-    // For file/block, it's the file path.
     let path_hint = if node.path.is_root() {
         None
     } else {
@@ -6692,14 +6688,13 @@ fn handle_advance_review_target(state: &mut AppState) {
 }
 
 fn detect_repo_name(context: &TrueflowContext) -> String {
-    if let Ok(path) = context.trueflow_dir() {
-        // Try to get parent of .trueflow
-        if let Some(parent) = path.parent() {
-            return parent
-                .file_name()
-                .map(|s| s.to_string_lossy().to_string())
-                .unwrap_or_else(|| "repo".to_string());
-        }
+    if let Ok(path) = context.trueflow_dir()
+        && let Some(parent) = path.parent()
+    {
+        return parent
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| "repo".to_string());
     }
 
     "repo".to_string()
@@ -7330,9 +7325,10 @@ impl WrappedRows {
     }
 }
 
-/// Word-wraps `lines` into rows at most `width` cells wide. Every row fits,
-/// so a `Paragraph` draws each as exactly one row and `rows.len()` is the
-/// rendered height (ratatui's own wrapper cannot report its row count).
+/// Word-wraps `lines` into rows at most `width` cells wide. Every row fits, so
+/// a `Paragraph` draws each as exactly one row and `rows.len()` is the rendered
+/// height (ratatui reports a wrapped paragraph's row count only through the
+/// unstable Paragraph::line_count, which trueflow does not enable).
 fn wrap_lines_into_rows(lines: Vec<Line<'static>>, width: u16) -> WrappedRows {
     let mut rows = Vec::with_capacity(lines.len());
     let mut line_row_prefixes = Vec::with_capacity(lines.len().saturating_add(1));
@@ -8164,8 +8160,8 @@ fn header_change_kind_for_node(
     }
 }
 
-/// UI mode precedence matters here: recap overrides everything, then speed read
-/// for the current block, then root navigation, then diff/source review.
+/// Picks the UI mode by precedence: recap, then speed read for the current
+/// block, then root navigation, then diff/source review.
 fn current_ui_mode(state: &AppState) -> UiMode {
     if is_recap_mode(state) {
         UiMode::Recap

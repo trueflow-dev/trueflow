@@ -1574,12 +1574,11 @@ struct SubblockCoverage<'a, 'tree> {
 }
 
 impl SubblockCoverage<'_, '_> {
-    /// Whether `block` is covered: skipped by the filters, approved itself, or
-    /// split into review units that are all covered by approvals newer than
-    /// the block's own comment or rejection, so approving every child expanded
-    /// in the TUI after commenting on their parent covers the parent. Verdicts
-    /// not newer than `after` (an enclosing block's comment or rejection) are
-    /// ignored.
+    /// Whether `block` is covered: the filters skip it, it is approved itself,
+    /// or it splits into review units that approvals newer than its own comment
+    /// or rejection all cover. So approving every child expanded in the TUI
+    /// after commenting on the parent covers the parent. Ignores verdicts not
+    /// newer than `after` (an enclosing block's comment or rejection).
     fn is_covered(
         &self,
         block: &Block,
@@ -1685,14 +1684,14 @@ impl SubblockCoverage<'_, '_> {
         units.peek().is_some() && units.all(|unit| self.is_span_covered(unit, parent, after))
     }
 
-    /// Whether `block` splits into review units that are all covered. Records
-    /// bound strictly inside the block (for example, approvals of children
-    /// expanded with the TUI's `C`, also of short blocks and of children of
-    /// children) select the TUI's child-navigation split, so coverage agrees
-    /// with the units the TUI showed; otherwise the default review-unit split
-    /// applies, reusing the units coverage indexing already cut from tree
-    /// block `node_id`. Structural children never cover their parent, since
-    /// they omit its header.
+    /// Whether `block` splits into review units that are all covered. When
+    /// records bind strictly inside the block (for example, approvals of
+    /// children or grandchildren expanded with the TUI's `C`, even of short
+    /// blocks), coverage uses the TUI's child-navigation units without gaps, so
+    /// it agrees with what the TUI showed. Otherwise the default review-unit
+    /// split applies. Both paths first reuse the units coverage indexing
+    /// already cut from tree block `node_id`. Structural children never cover
+    /// their parent, since they omit its header.
     fn are_review_units_covered(
         &self,
         block: &Block,
@@ -1795,14 +1794,15 @@ fn collect_diff_review_blocks_for_file(
     let changed_lines = vcs::DiffChangedLineIndex::from_hunks(hunks, language);
     let mut unmatched_base = vec![true; base_blocks.len()];
     let mut unmatched_head = vec![true; head_blocks.len()];
-    // Reserve semantic survivors before positional evidence can consume them.
+    // Pair blocks with the same unique (kind, identifier) on both sides first,
+    // so positional matching cannot claim them.
     let mut matched = reserve_unique_semantic_matches(
         base_blocks,
         head_blocks,
         &mut unmatched_base,
         &mut unmatched_head,
     );
-    // Remaining survivors require real unchanged old/head coordinate overlap.
+    // Then pair remaining blocks that share unchanged base/head lines.
     let unchanged_lines = UnchangedLineIndex::from_hunks(hunks);
     matched.extend(reserve_unique_unchanged_line_matches(
         base_blocks,

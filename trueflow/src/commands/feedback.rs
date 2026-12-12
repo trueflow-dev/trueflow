@@ -1408,9 +1408,10 @@ fn select_pull_request_feedback_delivery(
     Ok(PullRequestFeedbackDelivery::CreatePendingReview)
 }
 
-/// GitHub allows one pending review per user per pull request, so a create
-/// beside any other viewer-authored pending review would be rejected after the
-/// intent is already InFlight.
+/// GitHub allows one pending review per user per pull request. Refuse to
+/// create one while the viewer already has a pending review; otherwise
+/// GitHub would reject the create only after the delivery intent is
+/// InFlight.
 fn ensure_viewer_has_no_pending_review(snapshot: &GitHubPullRequestDeliverySnapshot) -> Result<()> {
     match snapshot
         .reviews

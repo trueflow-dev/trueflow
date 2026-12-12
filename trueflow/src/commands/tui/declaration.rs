@@ -1,8 +1,8 @@
-//! Dedicated Declaration Review controller and renderer.
+//! Declaration Review controller and renderer.
 //!
-//! This module deliberately consumes only explicit projection fragments. It
-//! never derives display or comment text from the enclosing declaration span,
-//! which may include a body.
+//! It renders text only from each row's `display_range` and anchors comments
+//! only to its `anchor_ranges`. It never derives either from the enclosing
+//! declaration span, which may include a body.
 
 pub mod graph;
 mod relationship_bridge;
@@ -402,8 +402,8 @@ pub enum DeclarationReviewActionKind {
     Reject,
 }
 
-/// Structured intent emitted by the reducer. Persistence remains the launch
-/// integration's job.
+/// A review action `DeclarationController` queues for `take_actions`. The
+/// controller never saves it; `DeclarationAppRuntime` persists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeclarationReviewAction {
     pub kind: DeclarationReviewActionKind,

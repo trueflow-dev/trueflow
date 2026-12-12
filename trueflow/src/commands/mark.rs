@@ -207,8 +207,10 @@ pub fn run(context: &TrueflowContext, params: MarkParams) -> Result<()> {
     run_batch(context, vec![params])
 }
 
-/// Records every mark in `batch`, all or none: each record is built and
-/// signed before any is appended.
+/// Records every mark in `batch`, or none if building or signing any record
+/// fails: each record is built and signed before any is appended. Turso
+/// appends the batch in one transaction; a JSONL write error can leave a
+/// partial batch.
 pub(crate) fn run_batch(context: &TrueflowContext, batch: Vec<MarkParams>) -> Result<()> {
     run_batch_with_signing_mode(context, batch, SigningMode::Interactive)
 }

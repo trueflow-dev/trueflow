@@ -15,13 +15,13 @@ use crate::context::TrueflowContext;
 use crate::onboarding::{ReviewSpecification, candidate_page, generation_prompt};
 use crate::repo_path::RepoPath;
 
-/// The agent explores the repository and pages candidates; its event stream is
-/// verbose.
+/// Cap on captured agent output; large because the exploring agent pages
+/// candidates and its event stream is verbose.
 const GENERATION_OUTPUT_BYTE_LIMIT: usize = 16 * 1024 * 1024;
 
 #[derive(Debug, Args)]
 pub struct OnboardArgs {
-    /// Open a portable JSON review specification instead of generating one
+    /// Review a plan saved from `onboard --json` instead of generating one
     #[arg(long, value_name = "FILE", conflicts_with = "candidates")]
     pub plan: Option<PathBuf>,
 
@@ -41,7 +41,7 @@ pub struct OnboardArgs {
     #[arg(long, requires = "candidates")]
     pub offset: Option<usize>,
 
-    /// Candidate page size (1..=64; default 64)
+    /// Candidate page size, 1 to 64 (default 64)
     #[arg(long, requires = "candidates", value_parser = clap::value_parser!(u8).range(1..=64))]
     pub limit: Option<u8>,
 

@@ -113,8 +113,9 @@ impl TerminalCapabilities {
 }
 
 /// Kitty-protocol flags pushed on entry. `REPORT_ALTERNATE_KEYS` makes the
-/// terminal send the shifted character (`C`, `!`) with SHIFT cleared; without
-/// it, Shift+c arrives as `Char('c')` + SHIFT and matches lowercase bindings.
+/// terminal include the shifted character, which crossterm reports as
+/// `Char('C')` (or `!`) with SHIFT cleared; without it, Shift+c arrives as
+/// `Char('c')` + SHIFT and matches lowercase bindings.
 pub(crate) fn tui_keyboard_enhancement_flags() -> KeyboardEnhancementFlags {
     KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
         | KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES

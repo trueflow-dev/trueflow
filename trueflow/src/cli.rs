@@ -29,11 +29,13 @@ pub struct Cli {
     #[command(subcommand)]
     pub command: Commands,
 
-    /// Storage backend adapter (`turso` default, or `jsonl`)
+    /// Storage backend (`turso` or `jsonl`); defaults to [store].backend, else
+    /// `turso`
     #[arg(long, value_enum, env = "TRUEFLOW_STORE_BACKEND", global = true)]
     pub store_backend: Option<StoreBackendKind>,
 
-    /// Explicit path to the review store file (overrides backend default path)
+    /// Review store file path; overrides [store].path and the backend's default
+    /// path
     #[arg(long, value_name = "PATH", env = "TRUEFLOW_STORE_PATH", global = true)]
     pub store_path: Option<PathBuf>,
 
@@ -54,8 +56,8 @@ pub struct Cli {
 pub enum Commands {
     /// Mark a review target with a verdict
     Mark {
-        /// Current CLI field name for the review-target identifier
-        /// (typically a content-addressed semantic review hash)
+        /// Hash of the block, file, or directory to mark (`hash` in
+        /// `scan --json`; directory hashes come from `scan --json --tree`)
         #[arg(long)]
         fingerprint: String,
 
@@ -67,16 +69,17 @@ pub enum Commands {
         #[arg(long, default_value_t = ReviewCheck::review())]
         check: ReviewCheck,
 
-        /// Optional note
+        /// Free-text note stored with the verdict
         #[arg(long)]
         note: Option<String>,
 
-        /// Path identifying the reviewed occurrence; coverage never moves to
-        /// another file
+        /// File or directory the hash belongs to; the mark covers that path
+        /// only
         #[arg(long)]
         path: Option<RepoPath>,
 
-        /// Line number hint
+        /// With `--path`, the block's 0-indexed `start_line` (as in
+        /// `review --json`); picks one of several identical blocks in the file
         #[arg(long)]
         line: Option<u32>,
 
@@ -96,10 +99,10 @@ pub enum Commands {
         #[arg(long, hide = true)]
         comment_anchor_json: Option<String>,
 
-        /// Review the block's deletion rather than its content: the block is
-        /// deleted by the reviewed comparison, whose head is REVISION (`HEAD`
-        /// for `--target main` and worktree reviews). `review --json` marks
-        /// such blocks `"change": "deleted"`.
+        /// Mark the block's deletion, not its content. REVISION is the head of
+        /// the comparison that removed the block (`HEAD` for `--target main`
+        /// and worktree reviews). `review --json` marks such blocks
+        /// `"change": "deleted"`.
         #[arg(long, value_name = "REVISION")]
         deleted_in: Option<String>,
 
@@ -107,9 +110,10 @@ pub enum Commands {
         #[arg(long)]
         quiet: bool,
     },
-    /// CI gate check
+    /// Fail if any block changed against main is unreviewed (for CI); lists
+    /// them on stderr
     Check,
-    /// Scan the directory and build the Merkle tree (Audit mode)
+    /// Scan the current directory and print each file's blocks and hashes
     Scan {
         /// Output JSON
         #[arg(long)]
@@ -119,18 +123,19 @@ pub enum Commands {
         #[arg(long, requires = "json")]
         tree: bool,
     },
-    /// Interactive review of unreviewed blocks
+    /// List unreviewed blocks (use `tui` to review them interactively)
     Review {
-        /// Output format (default is text, use --json for machine parsing)
+        /// Print JSON instead of text
         #[arg(long)]
         json: bool,
 
-        /// Review everything (Audit mode), ignoring git status
+        /// Review every block under the current directory, ignoring git status
         #[arg(long)]
         all: bool,
 
-        /// Review targets such as `dirty`, `main`, `file:src/lib.rs`,
-        /// `dir:src`, `rev:abc1234..def5678`, or `pr:11`
+        /// Review targets such as `dirty` (default), `main`, `file:src/lib.rs`,
+        /// `dir:src`, or `rev:abc1234..def5678`; pull requests (`pr:11`) need
+        /// `tui`
         #[arg(long, value_name = "TARGET", conflicts_with = "all")]
         target: Vec<ReviewTarget>,
 
@@ -147,8 +152,8 @@ pub enum Commands {
         #[arg(long)]
         exclude: Vec<BlockKind>,
 
-        /// List every pending block (`full`) or only a reading-budgeted,
-        /// explained subset (`focused`, heuristic)
+        /// List every pending block (`full`) or a heuristically chosen subset
+        /// that fits `--budget`, each with why it was picked (`focused`)
         #[arg(long, value_enum, default_value_t = ReviewPass::Full)]
         pass: ReviewPass,
 
@@ -157,7 +162,8 @@ pub enum Commands {
         #[arg(long, value_name = "DURATION")]
         budget: Option<ReviewDuration>,
     },
-    /// Export feedback for LLM/Agent consumption
+    /// Export review feedback as XML or JSON for an LLM agent, or post it to a
+    /// GitHub pull request (`--pr`)
     Feedback {
         /// Output format (xml or json)
         #[arg(
@@ -168,13 +174,15 @@ pub enum Commands {
         )]
         format: FeedbackFormat,
 
-        /// Only include records since this point ("all", "last", relative
-        /// durations like "1h", unix ts, or RFC3339)
+        /// Only include records since this point: `all`, `last` (since the
+        /// previous `--since last` export), a duration like `1h`, a Unix
+        /// timestamp, or an RFC 3339 time; defaults to [feedback].default_since
         #[arg(long)]
         since: Option<FeedbackSinceExpr>,
 
         /// Post feedback to a pull request such as `pr:11` or
-        /// `https://github.com/owner/repo/pull/11`
+        /// `https://github.com/owner/repo/pull/11`, as a pending review only
+        /// you see until `--submit`
         #[arg(long, value_name = "PR", conflicts_with = "target")]
         pr: Option<PullRequestRef>,
 
@@ -188,8 +196,8 @@ pub enum Commands {
         #[arg(long, requires = "pr", conflicts_with = "dry_run")]
         open: bool,
 
-        /// Submit the current trueflow-owned pending review as a COMMENT
-        /// review. Requires `--pr`.
+        /// Submit the pending review that an earlier `feedback --pr` created,
+        /// as a COMMENT review. Requires `--pr`.
         #[arg(
             long,
             requires = "pr",
@@ -198,8 +206,8 @@ pub enum Commands {
         submit: bool,
 
         /// Feedback export targets such as `dirty`, `main`, `file:src/lib.rs`,
-        /// `dir:src`, or `rev:abc1234..def5678`; use `--pr` for pull request
-        /// posting
+        /// `dir:src`, or `rev:abc1234..def5678`; to post to a pull request, use
+        /// `--pr` instead
         #[arg(long, value_name = "TARGET")]
         target: Vec<ReviewTarget>,
 
@@ -217,8 +225,8 @@ pub enum Commands {
     },
     /// Inspect a block review target (and optionally split it)
     Inspect {
-        /// Current CLI field name for the block identifier
-        /// (content-addressed block hash)
+        /// Block hash, or a unique prefix of it (`hash` in `scan --json` or
+        /// `review --json`)
         #[arg(long)]
         fingerprint: String,
 
@@ -235,12 +243,12 @@ pub enum Commands {
         #[arg(long)]
         path: Option<RepoPath>,
 
-        /// Only match blocks starting at this line (`start_line` in JSON
-        /// output); selects among identical blocks in one file
+        /// Only match blocks whose 0-indexed `start_line` (as in JSON output)
+        /// is this value; selects among identical blocks in one file
         #[arg(long)]
         line: Option<u32>,
     },
-    /// Verify record attestations
+    /// Check the GPG signatures on review records
     #[command(group(
         ArgGroup::new("verify_selection")
             .required(true)
@@ -252,18 +260,20 @@ pub enum Commands {
         #[arg(long)]
         all: bool,
 
-        /// Verify a specific record id
+        /// Verify one record, by its `id` from `log --json`
         #[arg(long)]
         id: Option<String>,
     },
     /// List review records in reverse-chronological order
     Log(crate::commands::log::LogArgs),
-    /// Reset review records for the current user at the current HEAD revision
+    /// Delete the current user's review records made at the current HEAD
+    /// revision
     Reset(crate::commands::reset::ResetArgs),
-    /// Select a time-budgeted, evidence-grounded review of unreviewed code
+    /// Have an LLM pick unreviewed code that fits a reading budget, then review
+    /// it in the TUI
     Focus(crate::commands::focus::FocusArgs),
-    /// Generate a focused first-pass review of the repository's fundamental
-    /// code
+    /// Have an LLM agent pick the repository's core code for a first-pass
+    /// review, then open it in the TUI
     Onboard(crate::commands::onboard::OnboardArgs),
     /// Launch the TUI
     Tui {
@@ -271,12 +281,12 @@ pub enum Commands {
         #[arg(long, value_enum)]
         mode: Option<TuiReviewMode>,
 
-        /// Trust the current workspace when declaration review uses language
-        /// servers
+        /// Let declaration review start language servers in this workspace;
+        /// without it no language server runs
         #[arg(long)]
         trust_lsp_workspace: bool,
 
-        /// Review everything (Audit mode), ignoring git status
+        /// Review every block under the current directory, ignoring git status
         #[arg(long)]
         all: bool,
 
@@ -298,8 +308,8 @@ pub enum Commands {
         #[arg(long)]
         exclude: Vec<BlockKind>,
 
-        /// Walk every pending block (`full`) or a reading-budgeted subset
-        /// (`focused`); defaults to [tui].pass
+        /// Block review only: walk every pending block (`full`) or a
+        /// reading-budgeted subset (`focused`); defaults to [tui].pass
         #[arg(long, value_enum)]
         pass: Option<ReviewPass>,
 
@@ -367,15 +377,15 @@ mod tests {
         let feedback_help = subcommand_long_help(&mut command, "feedback");
 
         assert!(
-            review_help.contains("rev:abc1234..def5678`, or `pr:11"),
-            "review target help should document PR targets:\n{review_help}"
+            review_help.contains("pull requests (`pr:11`) need `tui`"),
+            "review target help should point PR targets to tui:\n{review_help}"
         );
         assert!(
             tui_help.contains("rev:abc1234..def5678`, or `pr:11"),
             "TUI target help should document PR targets:\n{tui_help}"
         );
         assert!(
-            feedback_help.contains("use `--pr` for pull request posting"),
+            feedback_help.contains("to post to a pull request, use `--pr` instead"),
             "feedback target help should point PR posting to --pr:\n{feedback_help}"
         );
         assert!(
