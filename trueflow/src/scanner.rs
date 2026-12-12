@@ -19,13 +19,20 @@ use tracing::{debug, warn};
 
 const DEFAULT_IGNORE_NAMES: &[&str] =
     &[".git", ".trueflow", "target", "node_modules", "mutants.out"];
-const SCAN_CACHE_FORMAT_VERSION: u32 = 5;
+const SCAN_CACHE_FORMAT_VERSION: u32 = 6;
 pub(crate) const SCAN_CACHE_DIR_ENV: &str = "TRUEFLOW_CACHE_DIR";
 const MAX_SCAN_CACHE_FILES: usize = 128;
 const MAX_SCAN_CACHE_BYTES: u64 = 256 * 1024 * 1024;
 const STALE_SCAN_CACHE_TMP_AGE: Duration = Duration::from_secs(60 * 60);
 const SCAN_WORKER_STACK_BYTES: usize = 16 * 1024 * 1024;
 const SCAN_WORKER_BATCH_SIZE: usize = 4;
+/// A cached entry is reused without reading its file only when the file's
+/// ctime predates the scan that cached it by more than this. Filesystem
+/// timestamps can be coarser than the clock the scan start is read from
+/// (seconds on FAT/HFS+ and some network filesystems, a scheduler tick on
+/// Linux), so a write landing just after that scan read the file can carry a
+/// ctime that does not postdate the scan start.
+const RACY_CTIME_SLACK_MS: u64 = 2_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScanCacheMode {
@@ -141,6 +148,9 @@ pub struct ScanCacheReport {
     pub read: ScanCacheReadStatus,
     pub write: ScanCacheWriteStatus,
     pub reused_files: usize,
+    /// Stamp-matched files whose bytes were re-hashed before reuse because
+    /// their ctime was too close to, or after, the scan that cached them.
+    pub verified_files: usize,
     pub rescanned_files: usize,
 }
 
@@ -152,6 +162,7 @@ pub struct ScanResult {
 }
 
 pub fn scan_directory<P: AsRef<Path>>(root: P, options: &ScanOptions) -> Result<ScanResult> {
+    let scan_started_unix_ms = unix_ms(SystemTime::now());
     let root = canonicalize_or_original(root.as_ref());
     let repo_path_base = repo_path_base_for_scan_root(&root);
     let mut diagnostics = Vec::new();
@@ -159,16 +170,21 @@ pub fn scan_directory<P: AsRef<Path>>(root: P, options: &ScanOptions) -> Result<
         read: ScanCacheReadStatus::Disabled,
         write: ScanCacheWriteStatus::Disabled,
         reused_files: 0,
+        verified_files: 0,
         rescanned_files: 0,
     };
 
     let mut cached_entry = load_scan_cache_for_read(&root, options, &mut cache, &mut diagnostics);
-    let cached_entry_count = cached_entry.as_ref().map(HashMap::len);
+    let cached_entry_count = cached_entry.as_ref().map(|loaded| loaded.files.len());
+    let cached_scan_started_unix_ms = cached_entry
+        .as_ref()
+        .map(|loaded| loaded.scan_started_unix_ms);
 
     let inventory = collect_scan_inventory(&root, &repo_path_base, options, &mut diagnostics)?;
 
     let mut files = Vec::new();
     let mut cache_files = Vec::with_capacity(inventory.len());
+    let mut trusted = Vec::new();
     let mut candidates = Vec::new();
     let mut misses = Vec::new();
 
@@ -177,20 +193,27 @@ pub fn scan_directory<P: AsRef<Path>>(root: P, options: &ScanOptions) -> Result<
         // once.
         let stamp_match = cached_entry
             .as_mut()
-            .and_then(|entries| entries.remove(&scan_input.path))
+            .and_then(|loaded| loaded.files.remove(&scan_input.path))
             .filter(|entry| entry.stamp == scan_input.stamp);
 
         match stamp_match {
+            Some(entry)
+                if cached_scan_started_unix_ms
+                    .is_some_and(|started| unchanged_since(&scan_input, started)) =>
+            {
+                trusted.push(entry);
+            }
             Some(entry) => candidates.push((scan_input, entry)),
             None => misses.push(scan_input),
         }
     }
 
-    let reused = verify_cache_candidates(candidates, &mut misses);
-    cache.reused_files = reused.len();
+    cache.verified_files = candidates.len();
+    let verified = verify_cache_candidates(candidates, &mut misses);
+    cache.reused_files = trusted.len() + verified.len();
     cache.rescanned_files = misses.len();
 
-    for entry in reused {
+    for entry in trusted.into_iter().chain(verified) {
         append_cached_outcome(&entry.outcome, &mut files, &mut diagnostics);
         cache_files.push(entry);
     }
@@ -218,7 +241,10 @@ pub fn scan_directory<P: AsRef<Path>>(root: P, options: &ScanOptions) -> Result<
         &mut cache,
         &mut diagnostics,
         cached_entry_count,
-        cache_files,
+        CacheSnapshot {
+            scan_started_unix_ms,
+            files: cache_files,
+        },
     );
 
     Ok(ScanResult {
@@ -255,7 +281,7 @@ fn finalize_scan_cache_write(
     cache: &mut ScanCacheReport,
     diagnostics: &mut Vec<ScanDiagnostic>,
     cached_entry_count: Option<usize>,
-    cache_files: Vec<CachedFileEntry>,
+    snapshot: CacheSnapshot,
 ) {
     if !options.cache_mode.writes_enabled() {
         return;
@@ -263,7 +289,7 @@ fn finalize_scan_cache_write(
 
     let write_result = match &options.cache_storage {
         ScanCacheStorage::Turso { db_path } => {
-            if !should_write_scan_cache(options, cache, cached_entry_count, cache_files.len()) {
+            if !should_write_scan_cache(options, cache, cached_entry_count, snapshot.files.len()) {
                 cache.write = ScanCacheWriteStatus::Skipped;
                 return;
             }
@@ -272,7 +298,7 @@ fn finalize_scan_cache_write(
                 db_path,
                 root,
                 options,
-                cache_files,
+                snapshot,
                 MAX_SCAN_CACHE_FILES,
                 MAX_SCAN_CACHE_BYTES,
             )
@@ -282,12 +308,12 @@ fn finalize_scan_cache_write(
                 return;
             };
 
-            if !should_write_scan_cache(options, cache, cached_entry_count, cache_files.len()) {
+            if !should_write_scan_cache(options, cache, cached_entry_count, snapshot.files.len()) {
                 cache.write = ScanCacheWriteStatus::Skipped;
                 return;
             }
 
-            write_cache_to_path(&cache_file_path, root, options, cache_files)
+            write_cache_to_path(&cache_file_path, root, options, snapshot)
         }
     };
 
@@ -310,6 +336,7 @@ pub fn scan_paths<P: AsRef<Path>>(
     paths: &HashSet<RepoPath>,
     options: &ScanOptions,
 ) -> Result<ScanResult> {
+    let scan_started_unix_ms = unix_ms(SystemTime::now());
     let root = canonicalize_or_original(root.as_ref());
     let repo_path_base = repo_path_base_for_scan_root(&root);
     let mut diagnostics = Vec::new();
@@ -317,16 +344,29 @@ pub fn scan_paths<P: AsRef<Path>>(
         read: ScanCacheReadStatus::Disabled,
         write: ScanCacheWriteStatus::Disabled,
         reused_files: 0,
+        verified_files: 0,
         rescanned_files: 0,
     };
-    let mut cache_files =
-        load_scan_cache_for_read(&root, options, &mut cache, &mut diagnostics).unwrap_or_default();
+    let (cached_scan_started_unix_ms, mut cache_files) =
+        match load_scan_cache_for_read(&root, options, &mut cache, &mut diagnostics) {
+            Some(loaded) => (Some(loaded.scan_started_unix_ms), loaded.files),
+            None => (None, HashMap::new()),
+        };
     let cached_entry_count = (cache.read == ScanCacheReadStatus::Hit).then_some(cache_files.len());
+    // Entries this scan does not check are only known good as of the scan
+    // that cached them, so the rewritten snapshot cannot claim a later time.
+    let snapshot_started_unix_ms = match cached_scan_started_unix_ms {
+        Some(cached) if cache_files.keys().any(|path| !paths.contains(path)) => {
+            cached.min(scan_started_unix_ms)
+        }
+        Some(_) | None => scan_started_unix_ms,
+    };
     let mut files = Vec::new();
     let mut ordered_paths = paths.iter().collect::<Vec<_>>();
     ordered_paths.sort();
     let ignore_matcher = DirectScanPathIgnoreMatcher::new(options)?;
     let mut dir_cache = HashMap::new();
+    let mut trusted = Vec::new();
     let mut candidates = Vec::new();
     let mut misses = Vec::new();
 
@@ -340,11 +380,13 @@ pub fn scan_paths<P: AsRef<Path>>(
             Ok(ScanPathAdmission::Regular {
                 full_path,
                 stamp,
+                status_changed_unix_ms,
                 file_id,
             }) => ScanInput {
                 path: path.clone(),
                 full_path,
                 stamp,
+                status_changed_unix_ms,
                 file_id,
             },
             Ok(ScanPathAdmission::Link { component }) => {
@@ -373,16 +415,23 @@ pub fn scan_paths<P: AsRef<Path>>(
             .remove(&input.path)
             .filter(|entry| entry.stamp == input.stamp)
         {
+            Some(entry)
+                if cached_scan_started_unix_ms
+                    .is_some_and(|started| unchanged_since(&input, started)) =>
+            {
+                trusted.push(entry);
+            }
             Some(entry) => candidates.push((input, entry)),
             None => misses.push(input),
         }
     }
 
-    let reused = verify_cache_candidates(candidates, &mut misses);
-    cache.reused_files = reused.len();
+    cache.verified_files = candidates.len();
+    let verified = verify_cache_candidates(candidates, &mut misses);
+    cache.reused_files = trusted.len() + verified.len();
     cache.rescanned_files = misses.len();
 
-    for entry in reused {
+    for entry in trusted.into_iter().chain(verified) {
         append_cached_outcome(&entry.outcome, &mut files, &mut diagnostics);
         cache_files.insert(entry.path.clone(), entry);
     }
@@ -410,7 +459,10 @@ pub fn scan_paths<P: AsRef<Path>>(
         &mut cache,
         &mut diagnostics,
         cached_entry_count,
-        cache_files.into_values().collect(),
+        CacheSnapshot {
+            scan_started_unix_ms: snapshot_started_unix_ms,
+            files: cache_files.into_values().collect(),
+        },
     );
 
     Ok(ScanResult {
@@ -474,7 +526,7 @@ fn load_scan_cache_for_read(
     options: &ScanOptions,
     cache: &mut ScanCacheReport,
     diagnostics: &mut Vec<ScanDiagnostic>,
-) -> Option<HashMap<RepoPath, CachedFileEntry>> {
+) -> Option<LoadedScanCache> {
     if !options.cache_mode.reads_enabled() {
         return None;
     }
@@ -490,7 +542,10 @@ fn load_scan_cache_for_read(
     match load_result {
         Ok(Some(entry)) => {
             cache.read = ScanCacheReadStatus::Hit;
-            Some(index_cached_files(entry))
+            Some(LoadedScanCache {
+                scan_started_unix_ms: entry.scan_started_unix_ms,
+                files: index_cached_files(entry.files),
+            })
         }
         Ok(None) => {
             cache.read = ScanCacheReadStatus::Miss;
@@ -596,7 +651,21 @@ struct CacheEntry {
     format_version: u32,
     root_hash: String,
     options_fingerprint: String,
+    scan_started_unix_ms: u64,
     files: Vec<CachedFileEntry>,
+}
+
+/// Cache entries to persist, with the start of the earliest scan that
+/// checked any of them: every entry reflects its file's bytes at some point
+/// at or after `scan_started_unix_ms`.
+struct CacheSnapshot {
+    scan_started_unix_ms: u64,
+    files: Vec<CachedFileEntry>,
+}
+
+struct LoadedScanCache {
+    scan_started_unix_ms: u64,
+    files: HashMap<RepoPath, CachedFileEntry>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -647,6 +716,7 @@ struct ScanInput {
     path: RepoPath,
     full_path: PathBuf,
     stamp: FileStamp,
+    status_changed_unix_ms: Option<u64>,
     file_id: Option<(u64, u64)>,
 }
 
@@ -660,6 +730,7 @@ enum ScanPathAdmission {
     Regular {
         full_path: PathBuf,
         stamp: FileStamp,
+        status_changed_unix_ms: Option<u64>,
         file_id: Option<(u64, u64)>,
     },
     Link {
@@ -684,6 +755,31 @@ fn file_identity(metadata: &fs::Metadata) -> Option<(u64, u64)> {
 #[cfg(not(unix))]
 fn file_identity(_metadata: &fs::Metadata) -> Option<(u64, u64)> {
     None
+}
+
+/// The file's ctime, or `None` where the platform does not expose it, which
+/// leaves every stamp-matched entry to byte verification.
+#[cfg(unix)]
+fn status_changed_unix_ms(metadata: &fs::Metadata) -> Option<u64> {
+    use std::os::unix::fs::MetadataExt;
+    let secs = u64::try_from(metadata.ctime()).ok()?;
+    let millis = u64::try_from(metadata.ctime_nsec()).ok()? / 1_000_000;
+    secs.checked_mul(1_000)?.checked_add(millis)
+}
+
+#[cfg(not(unix))]
+fn status_changed_unix_ms(_metadata: &fs::Metadata) -> Option<u64> {
+    None
+}
+
+/// Whether a stamp-matched cache entry can be reused without reading the
+/// file. ctime moves on every content write and on utimes (`touch -r`,
+/// `cp -p`, `rsync -t`) and users cannot set it, so a file whose ctime
+/// predates the scan that cached it is unchanged since that scan read it.
+fn unchanged_since(input: &ScanInput, cached_scan_started_unix_ms: u64) -> bool {
+    input.status_changed_unix_ms.is_some_and(|changed| {
+        changed.saturating_add(RACY_CTIME_SLACK_MS) < cached_scan_started_unix_ms
+    })
 }
 
 /// Keeps the stamp-matched cache entries whose file bytes still hash to the
@@ -826,11 +922,11 @@ fn load_cache_entry(root: &Path, options: &ScanOptions) -> Result<Option<CacheEn
 }
 
 #[cfg(test)]
-fn write_cache(root: &Path, options: &ScanOptions, files: Vec<CachedFileEntry>) -> Result<()> {
+fn write_cache(root: &Path, options: &ScanOptions, snapshot: CacheSnapshot) -> Result<()> {
     let cache_file_path =
         cache_path(root, options).ok_or_else(|| anyhow!("scan cache path disabled"))?;
 
-    write_cache_to_path(&cache_file_path, root, options, files)
+    write_cache_to_path(&cache_file_path, root, options, snapshot)
 }
 
 fn load_cache_entry_from_turso(
@@ -871,6 +967,7 @@ fn load_cache_entry_from_turso(
         format_version: snapshot.format_version,
         root_hash: snapshot.root_hash,
         options_fingerprint: snapshot.options_fingerprint,
+        scan_started_unix_ms: snapshot.scan_started_unix_ms,
         files,
     };
     validate_cache_entry(&entry)?;
@@ -881,10 +978,11 @@ fn write_cache_to_turso(
     db_path: &Path,
     root: &Path,
     options: &ScanOptions,
-    mut files: Vec<CachedFileEntry>,
+    snapshot: CacheSnapshot,
     max_snapshots: usize,
     max_bytes: u64,
 ) -> Result<()> {
+    let mut files = snapshot.files;
     files.sort_by(|a, b| a.path.cmp(&b.path));
     let root_hash = cache_root_hash(root);
     let options_fingerprint = scan_options_fingerprint(options);
@@ -908,6 +1006,7 @@ fn write_cache_to_turso(
         format_version: SCAN_CACHE_FORMAT_VERSION,
         root_hash,
         options_fingerprint,
+        scan_started_unix_ms: snapshot.scan_started_unix_ms,
         files: rows,
         max_snapshots,
         max_bytes,
@@ -969,9 +1068,8 @@ fn validate_cache_entry(entry: &CacheEntry) -> Result<()> {
     Ok(())
 }
 
-fn index_cached_files(entry: CacheEntry) -> HashMap<RepoPath, CachedFileEntry> {
-    entry
-        .files
+fn index_cached_files(files: Vec<CachedFileEntry>) -> HashMap<RepoPath, CachedFileEntry> {
+    files
         .into_iter()
         .map(|file| (file.path.clone(), file))
         .collect()
@@ -981,18 +1079,19 @@ fn write_cache_to_path(
     cache_path: &Path,
     root: &Path,
     options: &ScanOptions,
-    files: Vec<CachedFileEntry>,
+    snapshot: CacheSnapshot,
 ) -> Result<()> {
     if let Some(parent) = cache_path.parent() {
         fs::create_dir_all(parent)?;
     }
 
-    let mut files = files;
+    let mut files = snapshot.files;
     files.sort_by(|a, b| a.path.cmp(&b.path));
     let entry = CacheEntry {
         format_version: SCAN_CACHE_FORMAT_VERSION,
         root_hash: cache_root_hash(root),
         options_fingerprint: scan_options_fingerprint(options),
+        scan_started_unix_ms: snapshot.scan_started_unix_ms,
         files,
     };
 
@@ -1309,12 +1408,14 @@ fn collect_scan_inventory(
             Ok(ScanPathAdmission::Regular {
                 full_path,
                 stamp,
+                status_changed_unix_ms,
                 file_id,
             }) => {
                 inputs.push(ScanInput {
                     path,
                     full_path,
                     stamp,
+                    status_changed_unix_ms,
                     file_id,
                 });
             }
@@ -1415,11 +1516,13 @@ fn append_gitignored_tracked_inputs(
             Ok(ScanPathAdmission::Regular {
                 full_path,
                 stamp,
+                status_changed_unix_ms,
                 file_id,
             }) => inputs.push(ScanInput {
                 path,
                 full_path,
                 stamp,
+                status_changed_unix_ms,
                 file_id,
             }),
             // Deleted, replaced or reached through a link: the walk would not
@@ -1632,6 +1735,7 @@ fn admit_scan_path_cached(
             Ok(ScanPathAdmission::Regular {
                 full_path,
                 stamp: file_stamp(&metadata)?,
+                status_changed_unix_ms: status_changed_unix_ms(&metadata),
                 file_id: file_identity(&metadata),
             })
         } else {
@@ -1709,6 +1813,18 @@ fn normalize_cache_key(repo_path_base: &Path, path: &Path) -> Result<RepoPath> {
 fn system_time_to_epoch(time: SystemTime) -> u64 {
     match time.duration_since(UNIX_EPOCH) {
         Ok(duration) => u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX),
+        Err(_) => 0,
+    }
+}
+
+/// A clock before the epoch yields 0, under which no cached entry is trusted
+/// without verification.
+fn unix_ms(time: SystemTime) -> u64 {
+    match time.duration_since(UNIX_EPOCH) {
+        Ok(duration) => duration
+            .as_secs()
+            .saturating_mul(1_000)
+            .saturating_add(u64::from(duration.subsec_millis())),
         Err(_) => 0,
     }
 }
@@ -2058,6 +2174,57 @@ mod tests {
         assert_eq!(rescanned.cache.rescanned_files, 1);
     }
 
+    fn load_snapshot(root: &Path, options: &ScanOptions) -> CacheEntry {
+        let root = canonicalize_or_original(root);
+        match &options.cache_storage {
+            ScanCacheStorage::Turso { db_path } => {
+                load_cache_entry_from_turso(db_path, &root, options)
+            }
+            ScanCacheStorage::JsonFiles => load_cache_entry(&root, options),
+        }
+        .unwrap_or_else(|error| panic!("load scan cache: {error}"))
+        .unwrap_or_else(|| panic!("scan cache missing"))
+    }
+
+    /// Rewrites the persisted snapshot as if the scan that cached its
+    /// entries had started at `scan_started_unix_ms`.
+    fn set_cached_scan_start(root: &Path, options: &ScanOptions, scan_started_unix_ms: u64) {
+        let snapshot = CacheSnapshot {
+            scan_started_unix_ms,
+            files: load_snapshot(root, options).files,
+        };
+        let root = canonicalize_or_original(root);
+        match &options.cache_storage {
+            ScanCacheStorage::Turso { db_path } => write_cache_to_turso(
+                db_path,
+                &root,
+                options,
+                snapshot,
+                MAX_SCAN_CACHE_FILES,
+                MAX_SCAN_CACHE_BYTES,
+            ),
+            ScanCacheStorage::JsonFiles => write_cache(&root, options, snapshot),
+        }
+        .unwrap_or_else(|error| panic!("rewrite scan cache: {error}"));
+    }
+
+    #[cfg(unix)]
+    fn ctime_unix_ms(path: &Path) -> u64 {
+        let metadata = fs::metadata(path).unwrap_or_else(|error| panic!("metadata: {error}"));
+        status_changed_unix_ms(&metadata).unwrap_or_else(|| panic!("ctime unavailable"))
+    }
+
+    #[cfg(unix)]
+    /// (reused, verified, rescanned)
+    fn reuse_counts(result: &ScanResult) -> (usize, usize, usize) {
+        (
+            result.cache.reused_files,
+            result.cache.verified_files,
+            result.cache.rescanned_files,
+        )
+    }
+
+    #[cfg(unix)]
     #[test]
     fn scan_cache_rejects_included_file_state_with_mismatched_path() {
         let repo = temp_test_dir("scanner_cache_mismatched_payload_path");
@@ -2088,21 +2255,24 @@ mod tests {
         write_cache(
             &repo,
             &options,
-            vec![CachedFileEntry {
-                path: cache_path,
-                stamp: FileStamp {
-                    modified_at: system_time_to_epoch(
-                        metadata
-                            .modified()
-                            .unwrap_or_else(|error| panic!("modified time: {error}")),
-                    ),
-                    size: metadata.len(),
-                },
-                outcome: CachedFileOutcome::Included {
-                    file_state: mismatched_file_state,
-                    diagnostics: Vec::new(),
-                },
-            }],
+            CacheSnapshot {
+                scan_started_unix_ms: 0,
+                files: vec![CachedFileEntry {
+                    path: cache_path,
+                    stamp: FileStamp {
+                        modified_at: system_time_to_epoch(
+                            metadata
+                                .modified()
+                                .unwrap_or_else(|error| panic!("modified time: {error}")),
+                        ),
+                        size: metadata.len(),
+                    },
+                    outcome: CachedFileOutcome::Included {
+                        file_state: mismatched_file_state,
+                        diagnostics: Vec::new(),
+                    },
+                }],
+            },
         )
         .unwrap_or_else(|error| panic!("write mismatched cache: {error}"));
 
@@ -2533,11 +2703,13 @@ mod tests {
             ScanPathAdmission::Regular {
                 full_path,
                 stamp,
+                status_changed_unix_ms,
                 file_id,
             } => ScanInput {
                 path: path.clone(),
                 full_path,
                 stamp,
+                status_changed_unix_ms,
                 file_id,
             },
             admission => panic!("expected regular admission, got {admission:?}"),
@@ -2594,6 +2766,7 @@ mod tests {
             format_version: PRE_FIX_SCAN_CACHE_FORMAT_VERSION,
             root_hash: cache_root_hash(&repo),
             options_fingerprint: scan_options_fingerprint(&options),
+            scan_started_unix_ms: 0,
             files: vec![CachedFileEntry {
                 path: path.clone(),
                 stamp: file_stamp(&metadata).unwrap(),
@@ -2650,6 +2823,7 @@ mod tests {
             format_version: PRE_SOURCE_INTEGRITY_FORMAT_VERSION,
             root_hash: cache_root_hash(&repo),
             options_fingerprint: scan_options_fingerprint(&options),
+            scan_started_unix_ms: 0,
             files: vec![CachedFileEntry {
                 path: path.clone(),
                 stamp: file_stamp(&metadata).unwrap(),
@@ -2719,6 +2893,7 @@ mod tests {
                 format_version: SCAN_CACHE_FORMAT_VERSION,
                 root_hash: cache_root_hash(&repo),
                 options_fingerprint: cache_fingerprint(&options, producer),
+                scan_started_unix_ms: 0,
                 files: vec![CachedFileEntry {
                     path: path.clone(),
                     stamp: file_stamp(&metadata).unwrap(),
@@ -2972,14 +3147,19 @@ mod tests {
         let db_path = dir.join("scan-cache.db");
         let backend = crate::store::turso::TursoStoreBackend::new(db_path);
 
+        // Eviction orders snapshots by scan start, so each write starts later.
+        let next_scan_started = std::cell::Cell::new(1_u64);
         let write_snapshot =
             |key: &str, payload_len: usize, max_snapshots: usize, max_bytes: u64| {
+                let scan_started_unix_ms = next_scan_started.get();
+                next_scan_started.set(scan_started_unix_ms + 1);
                 backend
                     .write_scan_cache_snapshot(crate::store::turso::TursoScanCacheWrite {
                         snapshot_key: key.to_string(),
                         format_version: SCAN_CACHE_FORMAT_VERSION,
                         root_hash: key.to_string(),
                         options_fingerprint: "fp".to_string(),
+                        scan_started_unix_ms,
                         files: vec![crate::store::turso::TursoScanCacheFileRow {
                             path: "src/lib.rs".to_string(),
                             file_len: 10,

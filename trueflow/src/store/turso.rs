@@ -777,7 +777,7 @@ impl TursoStoreBackend {
         let Some(snapshot) = self.with_existing_read(move |conn| async move {
             let mut rows = conn
                 .query(
-                    "SELECT format_version, root_hash, options_fingerprint
+                    "SELECT format_version, root_hash, options_fingerprint, updated_unix_ms
                      FROM scan_cache_snapshots WHERE snapshot_key = ?1",
                     vec![Value::Text(snapshot_key.clone())],
                 )
@@ -800,6 +800,10 @@ impl TursoStoreBackend {
             })?;
             let root_hash = get_required_text(&row, 1, "root_hash")?;
             let options_fingerprint = get_required_text(&row, 2, "options_fingerprint")?;
+            let scan_started_i64 = get_required_i64(&row, 3, "updated_unix_ms")?;
+            let scan_started_unix_ms = u64::try_from(scan_started_i64).with_context(|| {
+                format!("invalid scan cache updated_unix_ms {scan_started_i64}")
+            })?;
 
             if format_version != expected_format_version
                 || root_hash != expected_root_hash
@@ -851,6 +855,7 @@ impl TursoStoreBackend {
                 format_version,
                 root_hash,
                 options_fingerprint,
+                scan_started_unix_ms,
                 files,
             }))
         })?
@@ -907,29 +912,6 @@ impl TursoStoreBackend {
                 .await
                 .context("failed to start TursoDB scan cache transaction")?;
 
-            let mut max_ts_rows = tx
-                .query(
-                    "SELECT COALESCE(MAX(updated_unix_ms), 0) FROM scan_cache_snapshots",
-                    (),
-                )
-                .await
-                .context("failed to query scan_cache_snapshots max timestamp")?;
-            let max_existing_ts = match max_ts_rows
-                .next()
-                .await
-                .context("failed to read scan_cache_snapshots max timestamp")?
-            {
-                Some(row) => get_required_i64(&row, 0, "max_updated_unix_ms")?,
-                None => 0,
-            };
-            drop(max_ts_rows);
-            let now_ms = current_unix_ms_i64();
-            let updated_unix_ms = if max_existing_ts > 0 {
-                now_ms.max(max_existing_ts.saturating_add(1))
-            } else {
-                now_ms
-            };
-
             tx.execute(
                 "DELETE FROM scan_cache_files WHERE snapshot_key = ?1",
                 vec![Value::Text(snapshot_key.clone())],
@@ -937,6 +919,8 @@ impl TursoStoreBackend {
             .await
             .context("failed to clear existing scan_cache_files rows in TursoDB")?;
 
+            // updated_unix_ms holds the scan start: the scanner trusts cached
+            // entries against it, and eviction orders snapshots by it.
             tx.execute(
                 "INSERT OR REPLACE INTO scan_cache_snapshots (
                     snapshot_key,
@@ -951,7 +935,7 @@ impl TursoStoreBackend {
                     Value::Integer(format_version),
                     Value::Text(root_hash),
                     Value::Text(options_fingerprint),
-                    Value::Integer(updated_unix_ms),
+                    Value::Integer(scan_started_unix_ms),
                     Value::Integer(total_payload_i64),
                 ],
             )
@@ -1014,6 +998,8 @@ pub(crate) struct TursoScanCacheSnapshot {
     pub(crate) format_version: u32,
     pub(crate) root_hash: String,
     pub(crate) options_fingerprint: String,
+    /// Start of the scan the snapshot's entries are known good as of.
+    pub(crate) scan_started_unix_ms: u64,
     pub(crate) files: Vec<TursoScanCacheFileRow>,
 }
 
@@ -1023,6 +1009,7 @@ pub(crate) struct TursoScanCacheWrite {
     pub(crate) format_version: u32,
     pub(crate) root_hash: String,
     pub(crate) options_fingerprint: String,
+    pub(crate) scan_started_unix_ms: u64,
     pub(crate) files: Vec<TursoScanCacheFileRow>,
     pub(crate) max_snapshots: usize,
     pub(crate) max_bytes: u64,
