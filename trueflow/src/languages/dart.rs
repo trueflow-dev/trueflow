@@ -944,7 +944,8 @@ mod tests {
             Block::from_file_range(source, BlockKind::Class, ByteSpan::new(0, source.len()))
                 .unwrap();
 
-        let blocks = split_type_like_review_units(&ParentBlock::new(&block)).unwrap();
+        let blocks =
+            split_type_like_review_units(&ParentBlock::new(&block, Language::Dart)).unwrap();
         let rebuilt = blocks
             .iter()
             .map(|block| block.content.as_str())

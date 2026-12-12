@@ -211,7 +211,7 @@ fn split_result_with_options(
         block.hash,
         options.force_expand_children
     );
-    let parent = &ParentBlock::new(block);
+    let parent = &ParentBlock::new(block, lang);
 
     if let Some(language_registration) = languages::registration(lang) {
         let registration = (language_registration.sub_split)(block.kind);
@@ -465,6 +465,7 @@ fn determine_split_plan(kind: BlockKind, lang: Language) -> SplitPlan {
 
 pub(crate) fn split_code_review_units(block: &ParentBlock<'_>) -> Result<Vec<Block>> {
     let content = &block.content;
+    let syntax = CommentSyntax::of(block.language());
     let mut tracker = code_comments::BlockCommentTracker::new();
 
     Ok(collect_valid_paragraph_blocks(
@@ -473,8 +474,7 @@ pub(crate) fn split_code_review_units(block: &ParentBlock<'_>) -> Result<Vec<Blo
             let block_kind = if is_gap {
                 BlockKind::Gap
             } else {
-                // Language-agnostic default splitter: keep `#` comments.
-                classify_code_chunk_tracked(chunk, CommentSyntax::CStyleOrHash, &mut tracker)
+                classify_code_chunk_tracked(chunk, syntax, &mut tracker)
             };
 
             create_sub_block_with_kind(block, chunk, start, end, block_kind).ok()
@@ -2989,5 +2989,47 @@ mod tests {
                 "{language:?} code labelled as comment: {comments:?}"
             );
         }
+    }
+
+    #[test]
+    fn csharp_region_paragraph_in_long_namespace_is_code() {
+        let csharp_namespace = format!(
+            "namespace Demo {{\n{}\n#region Helpers\n\n{}}}\n",
+            "    class A { }\n".repeat(20),
+            "    class B { }\n".repeat(20)
+        );
+        let csharp = make_block(&csharp_namespace, BlockKind::Namespace);
+        assert!(csharp.line_span().len() > MAX_REVIEW_UNIT_SPAN_LINES);
+        let csharp_units = split(&csharp, Language::CSharp).unwrap();
+        assert_eq!(merge_blocks(csharp_units.clone()), csharp_namespace);
+        let region = csharp_units
+            .iter()
+            .find(|unit| unit.content.trim() == "#region Helpers")
+            .unwrap();
+        assert_eq!(region.kind, BlockKind::CodeParagraph);
+    }
+
+    #[test]
+    fn cpp_define_paragraph_in_code_block_is_code() {
+        let cpp_source = "#include <vector>\n#define LIMIT 4\n\nint limit() { return LIMIT; }\n";
+        let cpp = make_block(cpp_source, BlockKind::Code);
+        let cpp_units = split_result_for_child_navigation(&cpp, Language::Cpp)
+            .unwrap()
+            .blocks;
+        assert_eq!(merge_blocks(cpp_units.clone()), cpp_source);
+        assert_eq!(cpp_units[0].content, "#include <vector>\n#define LIMIT 4");
+        assert_eq!(cpp_units[0].kind, BlockKind::CodeParagraph);
+    }
+
+    #[test]
+    fn python_hash_comment_paragraph_stays_comment() {
+        let python_source = "# Explains the limit.\n# Kept small on purpose.\n\nLIMIT = 4\n";
+        let python = make_block(python_source, BlockKind::Code);
+        let python_units = split_result_for_child_navigation(&python, Language::Python)
+            .unwrap()
+            .blocks;
+        assert_eq!(merge_blocks(python_units.clone()), python_source);
+        assert_eq!(python_units[0].kind, BlockKind::Comment);
+        assert_eq!(python_units[2].kind, BlockKind::CodeParagraph);
     }
 }

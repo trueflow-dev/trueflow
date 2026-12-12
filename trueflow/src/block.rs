@@ -434,23 +434,30 @@ impl Deref for SourceText<'_> {
 
 /// A source-backed block that children are cut from by parent-relative byte
 /// range. It indexes the parent's content once, like [`SourceText`], and
-/// dereferences to the parent block.
+/// dereferences to the parent block. It carries the source language so
+/// splitters classify comments with that language's syntax.
 #[derive(Debug)]
 pub(crate) struct ParentBlock<'a> {
     block: &'a Block,
+    language: Language,
     content: SourceText<'a>,
 }
 
 impl<'a> ParentBlock<'a> {
-    pub(crate) fn new(block: &'a Block) -> Self {
+    pub(crate) fn new(block: &'a Block, language: Language) -> Self {
         Self {
             block,
+            language,
             content: SourceText::new(&block.content),
         }
     }
 
     pub(crate) fn block(&self) -> &'a Block {
         self.block
+    }
+
+    pub(crate) fn language(&self) -> Language {
+        self.language
     }
 
     /// Cuts a child block from a range relative to the parent's content and
@@ -837,7 +844,7 @@ mod tests {
         .unwrap();
         let child_start = parent.content.find("let β").unwrap();
         let child_end = child_start + "let β = 1;".len();
-        let child = ParentBlock::new(&parent)
+        let child = ParentBlock::new(&parent, Language::Rust)
             .child(
                 BlockKind::CodeParagraph,
                 ByteSpan::new(child_start, child_end),
@@ -849,7 +856,7 @@ mod tests {
         assert_eq!(child.byte_span().start_byte, parent_start + child_start);
         assert!(Block::from_file_range(source, BlockKind::Code, ByteSpan::new(1, 2)).is_err());
         assert!(
-            ParentBlock::new(&parent)
+            ParentBlock::new(&parent, Language::Rust)
                 .child(
                     BlockKind::Code,
                     ByteSpan::new(parent.content.len(), parent.content.len() + 1),
@@ -873,13 +880,13 @@ mod tests {
             let parent =
                 Block::from_file_range(text, BlockKind::Code, ByteSpan::new(0, text.len()))
                     .unwrap();
-            let parent = ParentBlock::new(&parent);
+            let parent = ParentBlock::new(&parent, Language::Text);
             let full = format!("{PREFIX}{text}");
             let full_source = SourceText::new(&full);
             let offset_parent = full_source
                 .block(BlockKind::Code, ByteSpan::new(PREFIX.len(), full.len()))
                 .unwrap();
-            let offset_parent = ParentBlock::new(&offset_parent);
+            let offset_parent = ParentBlock::new(&offset_parent, Language::Text);
             let boundaries = (0..=text.len()).filter(|&offset| text.is_char_boundary(offset));
 
             for start in boundaries.clone() {

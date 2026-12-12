@@ -735,7 +735,7 @@ mod tests {
             Block::from_file_range(source, BlockKind::Namespace, ByteSpan::new(0, source.len()))
                 .unwrap();
 
-        let blocks = split_module_like(&ParentBlock::new(&block)).unwrap();
+        let blocks = split_module_like(&ParentBlock::new(&block, Language::Lua)).unwrap();
         let rebuilt = blocks
             .iter()
             .map(|block| block.content.as_str())

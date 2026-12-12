@@ -632,7 +632,8 @@ mod tests {
             Block::from_file_range(source, BlockKind::Module, ByteSpan::new(0, source.len()))
                 .unwrap();
 
-        let blocks = split_container_like_block(&ParentBlock::new(&block)).unwrap();
+        let blocks =
+            split_container_like_block(&ParentBlock::new(&block, Language::Clojure)).unwrap();
 
         let Some(import) = blocks.iter().find(|block| block.kind == BlockKind::Import) else {
             panic!("expected import block");

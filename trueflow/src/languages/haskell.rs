@@ -1021,7 +1021,7 @@ mod tests {
                 block.kind == BlockKind::Function && block.content.contains("render :: Text")
             })
             .unwrap_or_else(|| panic!("missing pragma-adjacent render block: {blocks:#?}"));
-        let split = split_function_like_review_units(&ParentBlock::new(render))
+        let split = split_function_like_review_units(&ParentBlock::new(render, Language::Haskell))
             .unwrap_or_else(|error| panic!("split render with pragma: {error}"));
         assert_eq!(
             split.first().map(|block| block.kind),
@@ -1058,7 +1058,7 @@ mod tests {
             Block::from_file_range(source, BlockKind::Function, ByteSpan::new(0, source.len()))
                 .unwrap();
 
-        let split = split_function_like_review_units(&ParentBlock::new(&block))
+        let split = split_function_like_review_units(&ParentBlock::new(&block, Language::Haskell))
             .unwrap_or_else(|error| panic!("split pragma-bearing function block: {error}"));
         assert_eq!(
             split.first().map(|block| block.kind),
@@ -1079,7 +1079,7 @@ mod tests {
             Block::from_file_range(source, BlockKind::Function, ByteSpan::new(0, source.len()))
                 .unwrap();
 
-        let split = split_function_like_review_units(&ParentBlock::new(&block))
+        let split = split_function_like_review_units(&ParentBlock::new(&block, Language::Haskell))
             .unwrap_or_else(|error| panic!("split no-signature function block: {error}"));
         assert_eq!(
             split.first().map(|block| block.kind),
