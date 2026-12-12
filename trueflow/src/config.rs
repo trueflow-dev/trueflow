@@ -942,6 +942,28 @@ impl BlockFilters {
     pub fn has_explicit_excludes(&self) -> bool {
         !self.exclude.is_empty()
     }
+
+    /// Process-independent identity of these filters, for persisted cache
+    /// keys. The kinds are sorted because `HashSet` iteration order is
+    /// randomly seeded per instance.
+    pub fn cache_key(&self) -> String {
+        let only = self
+            .only
+            .as_ref()
+            .map_or_else(|| "*".to_string(), sorted_kind_list);
+
+        format!(
+            "only={only};exclude={};default_exclude={}",
+            sorted_kind_list(&self.exclude),
+            sorted_kind_list(&self.default_exclude)
+        )
+    }
+}
+
+fn sorted_kind_list(kinds: &HashSet<BlockKind>) -> String {
+    let mut names: Vec<_> = kinds.iter().map(|kind| kind.as_str()).collect();
+    names.sort_unstable();
+    names.join(",")
 }
 
 pub fn load() -> Result<TrueflowConfig> {

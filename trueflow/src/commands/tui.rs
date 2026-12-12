@@ -948,10 +948,20 @@ fn review_coverage_status_cache_key(
         ScopePreset::Commit { id, .. } => format!("commit:{id}"),
         ScopePreset::RevisionRange { start, end } => format!("revision-range:{start}..{end}"),
     };
-    let fingerprint = hash_str(&format!(
-        "filters={filters:?}|scan_options={scan_options:?}|workdir_prefix={}",
-        workdir_prefix.unwrap_or_default()
-    ));
+    // The key is persisted, so it is built from ordered data only. Of the
+    // scan options, only the ignore rules change scan results.
+    let fingerprint_input = serde_json::Value::Array(vec![
+        filters.cache_key().into(),
+        scan_options.ignore_names.as_slice().into(),
+        scan_options.ignore_globs.as_slice().into(),
+        scan_options
+            .ignore_path_prefixes
+            .iter()
+            .map(RepoPath::as_str)
+            .collect(),
+        workdir_prefix.into(),
+    ]);
+    let fingerprint = hash_str(&fingerprint_input.to_string());
 
     format!("{scope_key}:{fingerprint}")
 }
@@ -13346,6 +13356,96 @@ mod diff_scope_tests {
 
     fn unused_status_loader(_: ScopePreset) -> ScopeSelectorStatus {
         panic!("status loader should not run")
+    }
+
+    fn commit_status_cache_key(filters: &BlockFilters, scan_options: &ScanOptions) -> String {
+        review_coverage_status_cache_key(
+            &commit_scope("abc1234").scope,
+            filters,
+            scan_options,
+            None,
+        )
+    }
+
+    #[test]
+    fn status_cache_key_does_not_depend_on_filter_kind_set_order() {
+        let only = [BlockKind::Function, BlockKind::Struct, BlockKind::Enum];
+        let exclude = [BlockKind::Comment, BlockKind::Import, BlockKind::Gap];
+        let scan_options = ScanOptions::default();
+        let expected =
+            commit_status_cache_key(&BlockFilters::from_lists(&only, &exclude), &scan_options);
+
+        // Every `HashSet` gets its own random iteration order, so many
+        // instances built in both orders cover any order-dependent key.
+        for round in 0..32 {
+            let mut only = only;
+            let mut exclude = exclude;
+
+            if round % 2 == 1 {
+                only.reverse();
+                exclude.reverse();
+            }
+
+            let filters = BlockFilters::from_lists(&only, &exclude);
+            assert_eq!(commit_status_cache_key(&filters, &scan_options), expected);
+        }
+    }
+
+    #[test]
+    fn status_cache_key_changes_only_with_result_affecting_inputs() {
+        let filters = BlockFilters::from_lists(&[BlockKind::Function], &[BlockKind::Comment]);
+        let scan_options = ScanOptions::default();
+        let base = commit_status_cache_key(&filters, &scan_options);
+
+        let changed_filters = [
+            BlockFilters::from_lists(&[BlockKind::Struct], &[BlockKind::Comment]),
+            BlockFilters::from_lists(&[BlockKind::Function], &[BlockKind::Import]),
+            BlockFilters::from_lists(&[], &[BlockKind::Comment]),
+        ];
+
+        for changed in &changed_filters {
+            assert_ne!(commit_status_cache_key(changed, &scan_options), base);
+        }
+
+        let changed_scan_options = [
+            ScanOptions {
+                ignore_names: vec!["vendor".to_string()],
+                ..ScanOptions::default()
+            },
+            ScanOptions {
+                ignore_globs: vec!["*.lock".to_string()],
+                ..ScanOptions::default()
+            },
+            ScanOptions {
+                ignore_path_prefixes: vec![RepoPath::new("generated").unwrap()],
+                ..ScanOptions::default()
+            },
+        ];
+
+        for changed in &changed_scan_options {
+            assert_ne!(commit_status_cache_key(&filters, changed), base);
+        }
+
+        let cache_only_scan_options = [
+            ScanOptions {
+                cache_mode: crate::scanner::ScanCacheMode::Disabled,
+                ..ScanOptions::default()
+            },
+            ScanOptions {
+                cache_dir: Some(PathBuf::from("/tmp/trueflow-scan-cache")),
+                ..ScanOptions::default()
+            },
+            ScanOptions {
+                cache_storage: crate::scanner::ScanCacheStorage::Turso {
+                    db_path: PathBuf::from("/tmp/trueflow-scan-cache.db"),
+                },
+                ..ScanOptions::default()
+            },
+        ];
+
+        for unchanged in &cache_only_scan_options {
+            assert_eq!(commit_status_cache_key(&filters, unchanged), base);
+        }
     }
 
     #[test]
