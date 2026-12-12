@@ -59,73 +59,11 @@ startup, so the repo dev shell intentionally relies on your existing ambient
 
 ## Safe public release workflow
 
-From the repo root, use the full orchestrator for every public download release:
+Release publication is documented in `../README.md`; it is the only supported path.
 
-```sh
-nix develop
-./scripts/deploy-public-site.sh
-```
-
-It is the only supported download publication path. It packages the macOS
-artifact, requires the versioned artifact directory to contain the exact macOS
-and Linux archives plus their checksum manifest, then:
-
-1. freezes and validates a private exact snapshot;
-2. begins a receipt-bound publication while old and new download sets coexist;
-3. switches and invalidates the website using that receipt; and
-4. finalizes old-download cleanup only after the website switch.
-
-The Linux archive must be prepared on native Linux before the final publication:
-
-```sh
-./scripts/package-linux-release.sh
-./scripts/smoke-test-release.sh .trueflow/release-artifacts/vX.Y.Z/trueflow-vX.Y.Z-x86_64-unknown-linux-musl.tar.gz
-```
-
-For a supplied macOS binary, keep the same full publication workflow:
-
-```sh
-./scripts/deploy-public-site.sh --macos-binary path/to/aarch64-apple-darwin/trueflow
-```
-
-The fast path preserves the same release protocol and skips only `tofu apply`:
-
-```sh
-./scripts/deploy-public-site-fast.sh
-```
-
-If infrastructure is applied manually, finish with the safe full workflow
-without a second apply:
-
-```sh
-cd infra/terraform
-tofu init
-tofu fmt -check
-tofu plan
-# inspect the plan carefully
-tofu apply
-cd ../..
-./scripts/deploy-public-site.sh --skip-infra-apply
-```
-
-`./scripts/deploy-website.sh` without a receipt is a standalone website-only
-deployment. It takes the same release lock, verifies the website release
-against its immutable ledger, and preserves both `download/` and
-`.trueflow-release/`; it never cleans downloads.
-
-Snapshots and receipts are private by default under
-`.trueflow/release-snapshots/<version>-<nonce>` and
-`.trueflow/release-receipts/<version>-<nonce>.receipt` (or their corresponding
-`TRUEFLOW_RELEASE_SNAPSHOT_BASE` and `TRUEFLOW_RELEASE_RECEIPT_BASE`
-overrides). Keep both for recovery. Abort is permitted only before the
-receipt-bound website switch and never cleans downloads. A failure after the
-switch leaves the lock for manual, phase-aware recovery. Stale receipt/phase
-data or a competing lock fails closed—never delete a lock manually. Normal
-unlock uses an ETag-conditional current-key delete marker, never a version-ID
-deletion.
 ## State
 
-This repo now commits its S3 backend config directly in `backend.tf`.
+The S3 backend config is committed in `backend.tf`.
 
 Backend:
 
@@ -134,7 +72,7 @@ Backend:
 - region: `us-west-2`
 - encryption: enabled
 
-So on fresh machine, no extra backend config file needed. Run:
+A fresh machine needs no extra backend config file. Run:
 
 ```sh
 nix develop
@@ -148,5 +86,5 @@ nix develop
 tofu -chdir=infra/terraform init -migrate-state -force-copy
 ```
 
-AWS provider for website infra still targets `us-east-1`; backend region is
-region of S3 state bucket.
+The AWS provider targets `us-east-1` because CloudFront requires its ACM
+certificate there; the backend region is the state bucket's region.

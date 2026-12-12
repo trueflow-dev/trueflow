@@ -79,9 +79,8 @@ data or a competing lock fails closed—never delete a lock manually. Normal
 unlock uses an ETag-conditional current-key delete marker, never a version-ID
 deletion.
 
-Note: on local Darwin right now, the flake-pinned Nix `aws` binary hangs
-during startup, so the dev shell intentionally relies on your existing ambient
-`aws` instead of shadowing it.
+Note: on macOS the dev shell does not provide `aws`, because the flake-pinned
+Nix build hung at startup there; install `aws` yourself and keep it on `PATH`.
 ## More detail
 
 - `terraform/README.md` — Terraform/OpenTofu resource model, safety notes, prerequisites, and state/backend details

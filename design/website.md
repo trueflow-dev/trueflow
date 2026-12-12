@@ -56,7 +56,7 @@
 - Blurb: "Trueflow turns files and diffs into semantic review blocks so you can move faster and spend less time fighting noisy hunks."
 - Primary hero action: show `curl -fsSL https://trueflow.dev/install.sh | sh`
 - Secondary CTAs: "Install details" and "Read the docs"
-- Current support note: Apple Silicon macOS first; other targets later.
+- Current support note: Apple Silicon macOS and Linux x86_64.
 
 ## Hero Media
 - Placeholder: static frame or low-framerate loop (replace later).
@@ -90,6 +90,6 @@
 - Lazy load hero media; preload critical fonts.
 
 ## Project Management
-- Status: static v1 implementation underway.
+- Status (as of 2026-04-15): static v1 implementation underway.
 - Completed: initial design brief, layout and palette guidance, static repo layout decision, initial same-domain install/download contract.
 - Next: plan/review the OpenTofu stack locally, wire deployment, and publish the first Apple Silicon macOS binary artifact set.

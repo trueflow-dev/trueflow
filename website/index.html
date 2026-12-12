@@ -69,7 +69,7 @@
             <li>Diff review for pull requests and local changes</li>
             <li>Optional AI review briefings and targeted review order, explicit opt-in only</li>
             <li>GitHub PR feedback support when you want local review context in pull requests</li>
-            <li>Review records that survive refactors and file motion</li>
+            <li>Review records keyed to content, so moving code within a file keeps its approval</li>
           </ul>
           <p class="install-note">
             See the <a href="https://github.com/trueflow-dev/trueflow/blob/main/README.md#official-language-support">official language support matrix</a>
@@ -110,16 +110,18 @@
             <h3>Use the workflow that fits your loop</h3>
             <p>
               Move through a calm TUI, or use Declaration Review to inspect only
-              documentation, signatures, and data-structure shape. Machine-readable
-              CLI output. Optional kickoff review plans remain available when needed.
+              documentation, signatures, and data-structure shape. Script it with
+              JSON CLI output, or run <code>trueflow onboard</code> for an LLM-picked
+              first pass through an unfamiliar repository.
             </p>
           </article>
 
           <article class="benefit-card">
             <h3>Keep review state attached to content</h3>
             <p>
-              Store approvals, rejections, and notes as append-only review
-              records so useful context survives refactors and file motion.
+              Store approvals, rejections, and notes as review records keyed to
+              each block's content and path, so an approval survives unrelated
+              edits and moves within its file.
             </p>
           </article>
         </div>
@@ -148,7 +150,7 @@
           </li>
           <li>
             <strong>Keep context.</strong>
-            Store review records in append-only state outside the patch itself.
+            Store review records locally, outside the patch itself.
           </li>
         </ol>
       </section>
@@ -158,9 +160,9 @@
           <p class="eyebrow">Editors</p>
           <h2 id="emacs-title">Emacs support is there if you want it.</h2>
           <p>
-            Trueflow also includes an Emacs workflow for people who want review
-            controls inside their editor, without making that the center of the
-            main product story.
+            Trueflow also includes an Emacs frontend with a Magit-style status
+            view for approving, rejecting, and commenting on blocks without
+            leaving your editor.
           </p>
         </div>
       </section>

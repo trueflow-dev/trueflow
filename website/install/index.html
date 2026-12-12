@@ -87,12 +87,14 @@ ARCHIVE=trueflow-v0.1.1-x86_64-unknown-linux-musl.tar.gz
 
 curl -fsSLO "https://trueflow.dev/download/${ARCHIVE}"
 curl -fsSLO https://trueflow.dev/download/trueflow-v0.1.1-SHA256SUMS.txt
+grep " ${ARCHIVE}\$" trueflow-v0.1.1-SHA256SUMS.txt > "${ARCHIVE}.sha256"
 if command -v shasum >/dev/null 2>&1; then
-  shasum -a 256 -c trueflow-v0.1.1-SHA256SUMS.txt
+  shasum -a 256 -c "${ARCHIVE}.sha256"
 else
-  sha256sum -c trueflow-v0.1.1-SHA256SUMS.txt
+  sha256sum -c "${ARCHIVE}.sha256"
 fi
-tar -xzf "${ARCHIVE}"
+tar -xzf "${ARCHIVE}" trueflow
+mkdir -p ~/.local/bin
 install -m 0755 trueflow ~/.local/bin/trueflow</code></pre>
           <p class="install-note">
             The latest published artifacts and checksums live under <span class="inline-code">/download/</span>.
@@ -111,8 +113,8 @@ trueflow tui
 # Review one subtree from the CLI.
 trueflow review --target dir:src --json
 
-# Review a historical range.
-trueflow tui --target rev:main..HEAD</code></pre>
+# Review your branch's changes since it forked from main.
+trueflow tui --target rev:main...HEAD</code></pre>
         </article>
 
         <article class="install-panel">

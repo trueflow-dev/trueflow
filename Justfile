@@ -2,7 +2,7 @@
 default:
     @just --list
 
-# Run the default local gate (tests, lint, fmt)
+# Run the default local gate (tests, lint, fmt, release and installer safety tests)
 check: test lint fmt-check test-release-publication test-installer
 
 # Run the faster no-test local gate (lint, fmt)
@@ -37,11 +37,11 @@ measure-check-code:
 measure-check-packaging:
     ./scripts/measure-checks.sh --profile check-packaging
 
-# Measure the legacy local developer alias
+# Measure profile local-dev, the legacy name for check
 measure-local-dev:
     ./scripts/measure-checks.sh --profile local-dev
 
-# Measure the legacy minimum local correctness alias
+# Measure profile local-minimum, the legacy name for check-fast
 measure-local-minimum:
     ./scripts/measure-checks.sh --profile local-minimum
 
@@ -108,7 +108,7 @@ audit:
 doc:
     cd trueflow && cargo doc --features tui-test-support --no-deps
 
-# Enforce minimum test coverage (line coverage) for the main crate target set.
+# Fail if line coverage of lib, bins and tests drops below 80% (src/commands/tui.rs excluded)
 coverage-check:
     cd trueflow && cargo llvm-cov --features tui-test-support --lib --bins --tests --summary-only --ignore-filename-regex "src/commands/tui.rs" --fail-under-lines 80
 
@@ -120,7 +120,7 @@ nix-check:
 nix-check-native:
     nix build --no-link .#native
 
-# Verify only the default flake package builds
+# Same as nix-check: verify the default flake package builds
 nix-check-default:
     nix build --no-link .#default
 
@@ -140,7 +140,7 @@ nix-check-with-tests:
 nix-check-native-with-tests:
     nix build --no-link .#native-with-tests
 
-# Explicitly rerun package-build tests for the default flake package
+# Same as nix-check-with-tests
 nix-check-default-with-tests:
     nix build --no-link .#default-with-tests
 

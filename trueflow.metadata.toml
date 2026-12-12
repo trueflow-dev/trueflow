@@ -7,8 +7,8 @@ brand_name = "Trueflow"
 domain = "trueflow.dev"
 
 [typography]
-# "Space Grotesk": Sci-fi industrial, structural. Use for headlines.
-prose_font = "Space Grotesk"
+# "Space Grotesk": Sci-fi industrial, structural. Headlines only; body prose uses Source Serif 4.
+headline_font = "Space Grotesk"
 # "JetBrains Mono": Functional, supports ligatures (->) to reinforce flow.
 code_font = "JetBrains Mono"
 

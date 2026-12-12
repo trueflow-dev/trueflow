@@ -9,10 +9,9 @@ Trueflow is a semantic local code review tool.
 Website: <https://trueflow.dev>
 
 It lets you review existing repository content and diffs as semantic **blocks**
-instead of raw diff hunks. It is built for local CLI/TUI/Emacs workflows and
-stores review state in an embedded TursoDB database at
-`.trueflow/cache/trueflow.db` by default (with an optional flat-file JSONL
-adapter at `.trueflow/reviews.jsonl`).
+instead of raw diff hunks. It records each verdict, so you can see which code is
+still unreviewed, and runs locally as a CLI, a TUI, and an Emacs frontend.
+Review state stays in the repository's `.trueflow/` directory.
 
 ## What it does
 
@@ -31,24 +30,22 @@ adapter at `.trueflow/reviews.jsonl`).
 ## Current model and status
 
 - The canonical review unit is a **block**, not a textual diff hunk.
-- Canonical review order is deterministic: tests before library code before main
-  entrypoints, with higher-priority block kinds first within a file.
-- An optional session-local AI review plan can add a priority prefix. It never
-  removes or duplicates targets; every omitted block remains in canonical
-  relative order.
+- Canonical review order is deterministic: tests first; then files under a
+  top-level `src/` (except `src/main.rs` and `src/bin/`) or `Sources/`; then
+  everything else. Within a file, higher-priority block kinds come first.
+- An optional AI review plan can move chosen blocks to the front of the queue
+  for the current session. It never removes or duplicates targets; the
+  remaining blocks follow in canonical order.
 - In a full review, pressing Esc on the AI briefing preserves canonical order;
   in a focused pass, Esc switches to the heuristic picks.
 - A focused pass reviews a reading-budgeted subset first; everything it leaves
   out stays pending until a full review.
 - Runtime config lives in `trueflow.toml`.
-- Current website-distributed binary support is Apple Silicon macOS and Linux x86_64.
 
+Known rough edge:
 
-Still some rough edges.
-
-- The current public CLI field name is still `fingerprint`.
-- Diff fingerprints and content-addressed block identities both exist today and
-  are not fully unified yet.
+- `--fingerprint` takes the value that `review --json` and `scan --json` print
+  as `hash`; the two names are not unified yet.
 
 ## Install
 
@@ -78,12 +75,68 @@ cargo install --path trueflow --locked
 `cargo install` usually puts the `trueflow` binary in `~/.cargo/bin`, so make
 sure that directory is on your `PATH`.
 
+## Quick start
+
+```sh
+# Launch the TUI. The main way to use trueflow.
+trueflow tui
+
+# Review a heuristic or AI-picked subset that fits a 5-minute reading estimate.
+trueflow tui --target main --pass focused
+
+# Start a short, LLM-generated first-pass review of this repository
+trueflow onboard
+
+# Review a GitHub pull request in the TUI
+trueflow tui --target pr:11
+
+# Review only documentation, signatures, and data-structure shapes.
+trueflow tui --mode declarations
+
+# Let declaration review start a language server to show callers, callees, and type uses.
+trueflow tui --mode declarations --trust-lsp-workspace
+
+# Review current changes as JSON. Machine-readable, suitable for integrations.
+trueflow review --json
+
+
+# Inspect and split a block. <hash> is a block's `hash` from `review --json` or `scan --json`.
+trueflow inspect --fingerprint <hash> --split
+
+# Pick one of several blocks with identical content (same hash). As for `mark`,
+# --path is repository-relative or relative to the current directory.
+# <start_line> is the 0-based `start_line` from the same JSON.
+trueflow inspect --fingerprint <hash> --path src/lib.rs --line <start_line> --coverage
+
+# Export review feedback
+trueflow feedback --format xml
+
+# Show which comments would be staged on a GitHub pull request (posts nothing)
+trueflow feedback --pr pr:11 --dry-run
+
+# Export recent feedback for one subtree
+trueflow feedback --format json --since 1h --target dir:trueflow/src
+
+# CI gate: exit non-zero if the diff against main has unreviewed blocks
+trueflow check
+
+# Inspect the 16 most recent review records in reverse-chronological order
+trueflow log
+
+# Filter review log by verdict, check, or path, or emit full JSON history
+trueflow log --verdict comment --path src
+trueflow log --all --json
+
+# Reset review records recorded by the current Git user at the current HEAD commit
+trueflow reset --dry-run
+trueflow reset
+```
+
 ## Official language support
 
-Trueflow always falls back to semi-smart text processing when official
-semantic/AST blocking is not available yet. That fallback still gives you
-usable review units via paragraphs, sentences, code chunks, comments, and the
-usual review-priority heuristics.
+For languages without a semantic splitter, Trueflow splits files into
+paragraphs, sentences, code chunks, and comments. Files that are not valid
+UTF-8, and symbolic links, are skipped and reported as scan diagnostics.
 
 In the matrix below:
 
@@ -151,63 +204,6 @@ Worktree files and Git revision blobs share byte-based language detection,
 semantic splitting, hashing, and parser diagnostics. Extensionless shell scripts
 are recognized by their shebang in either source.
 
-## Operator docs
-
-Website/deployment/infrastructure docs live in `infra/README.md`.
-
-## Quick start
-
-```sh
-# Launch the TUI. The main way to use trueflow.
-trueflow tui
-
-# Review only the most consequential slice of a change in about five minutes.
-trueflow tui --target main --pass focused
-
-# Start a short, LLM-generated first-pass review of this repository
-trueflow onboard
-
-# Review a GitHub pull request in the TUI
-trueflow tui --target pr:11
-
-# Review only documentation, signatures, and data-structure shapes.
-trueflow tui --mode declarations
-
-# Explicitly trust the workspace before requesting callers, callees, or type uses.
-trueflow tui --mode declarations --trust-lsp-workspace
-
-# Review current changes as JSON. Machine-readable, suitable for integrations.
-trueflow review --json
-
-
-# Inspect and split a block
-trueflow inspect --fingerprint <fp> --split
-
-# Pick one of several blocks with identical content (same hash). As for `mark`,
-# --path is repository-relative or relative to the current directory.
-trueflow inspect --fingerprint <fp> --path src/lib.rs --line <start_line> --coverage
-
-# Export review feedback
-trueflow feedback --format xml
-
-# Stage review feedback on a GitHub pull request without submitting it
-trueflow feedback --pr pr:11 --dry-run
-
-# Export recent feedback for one subtree
-trueflow feedback --format json --since 1h --target dir:trueflow/src
-
-# Inspect the 16 most recent review records in reverse-chronological order
-trueflow log
-
-# Filter review log by verdict, check, or path, or emit full JSON history
-trueflow log --verdict comment --path src
-trueflow log --all --json
-
-# Reset review records recorded by the current Git user at the current HEAD commit
-trueflow reset --dry-run
-trueflow reset
-```
-
 ### Onboard a repository
 
 `trueflow onboard` asks an LLM CLI to identify foundational abstractions,
@@ -219,7 +215,7 @@ or second AI briefing.
 The default is **Codex CLI, `gpt-6`, high reasoning**. Install and authenticate
 `codex` first (`codex login`). Explicit `[ai].provider` and `[ai].model` settings
 still apply; onboarding requires a CLI provider (`codex_cli` or `claude_cli`).
-Invoking onboarding requests generation even when ordinary TUI AI is off.
+`trueflow onboard` calls the LLM even when `[ai] mode = "off"`.
 Generation sends selected repository context to the configured provider and
 allows its CLI to inspect the repository; Codex runs in its read-only sandbox.
 Because the agent explores the repository, generation has a 600-second deadline
@@ -227,10 +223,12 @@ by default (`--timeout 1..3600` seconds); a provider that exceeds it is stopped
 and no plan is generated.
 
 The model is asked to aim for 8–24 cards, with a hard maximum of 64. Trueflow
-also enforces a 14-minute **reading estimate**: two seconds per source line plus
+rejects any plan whose **reading estimate** exceeds 14 minutes. The estimate uses
+fixed constants, not measured reading speeds: two seconds per source line plus
 ten seconds per card. Actual review time depends on complexity and reading pace.
 This is a focused first pass, not an exhaustive review or a security assessment.
-Scan diagnostics remain visible; unsupported or omitted content is not certified.
+Scan diagnostics remain visible; onboarding never marks unsupported or omitted
+content as reviewed.
 
 Use `a` to approve, `c` to comment, `l` or Space to skip/advance, `h` for a
 previous pending card, and `q` to quit (configured action keys still apply).
@@ -241,8 +239,9 @@ The final recap ends this pass rather than opening the repository scope picker.
 
 #### Portable review specifications
 
-The same versioned JSON format can be generated, shared, edited, or authored by
-another tool. It does not depend on a particular LLM:
+`onboard` saves its selection as a *review specification*: versioned JSON
+listing the cards. You can generate, share, edit, or hand-write one. It does not
+depend on a particular LLM:
 
 ```sh
 # Generate without launching the TUI; save stdout wherever you keep review plans.
@@ -286,11 +285,17 @@ review `fingerprint`, `kind`, `estimated_seconds`, and a bounded source `excerpt
 Pages use stable path/source order, not importance order; the LLM can query
 different paths and read full source before selecting. Queries always cover the
 repository root, even when invoked from a subdirectory, and honor scan/review
-filters and existing approval coverage. Pagination reflects current worktree and
-review state; final target resolution is authoritative. A `--path` that matches
-no scanned source file is an error naming the path, not an empty page.
+filters and existing approval coverage. Each page reflects the worktree and
+review state when you query it, so pages can shift between queries; Trueflow
+checks every target again when the plan runs. A `--path` that matches no scanned
+source file is an error naming the path, not an empty page.
 
 ### Focus a short review on consequential code
+
+`trueflow focus` asks an LLM to choose cards within `--duration` and makes every
+card cite evidence. It is separate from a [focused pass](#focused-passes)
+(`tui --pass focused`, length set by `--budget`), which uses the AI review plan
+or heuristics over one scope and cites no evidence.
 
 ```sh
 trueflow focus --duration 5m
@@ -326,12 +331,13 @@ related-test diagnostics) are counted by kind; prompts, cards, and warnings list
 at most three of each kind. `--candidates` returns every one as `{kind, message}`.
 
 Every model-selected card must cite evidence IDs for its exact target and include
-a reason, uncertainty, and concrete inspection questions. Bounded multi-pass
-selection visits every in-budget candidate before reducing model-selected
-shortlists; it does not silently take the first files. Each pass selects at most
-eight cards. Generation has a shared 120-second deadline (`--timeout 1..600`) and
-at most 32 calls with 64 KiB prompts. Excessive scope fails explicitly; narrow
-`--path`. No partial or heuristic fallback queue is substituted on failure.
+a reason, uncertainty, and concrete inspection questions. Selection runs in
+bounded passes: the model sees every in-budget candidate before later passes
+narrow its shortlists, so Trueflow never just takes the first files. Each pass
+selects at most eight cards. Generation has a shared 120-second deadline
+(`--timeout 1..600`) and at most 32 calls with 64 KiB prompts. If the scope is
+too large, `focus` fails; narrow it with `--path`. No partial or heuristic
+fallback queue is substituted on failure.
 
 The application enforces a **reading estimate**, not a timer: two seconds per
 source line plus ten seconds per complete card. Oversized blocks are reported,
@@ -340,10 +346,10 @@ review can take longer. Source, review state, and evidence are rechecked after
 generation; stale/invented references fail. Saved plans revalidate their remaining
 cards and omit already-approved cards. Reopening a plan gathers evidence only for
 the files it targets, so `--plan` takes no `--path` and still opens in repositories
-whose whole inventory exceeds the candidate limits. References to a target's
-human-review state or to the recent-history window name that state, not its
-text, so comments and unrelated commits keep them valid; cards then show the
-current observation. Source changes still invalidate every reference.
+whose whole inventory exceeds the candidate limits. Evidence that cites a
+target's review state or its recent Git history stays valid after new comments
+or unrelated commits; the card shows the current state. Source changes still
+invalidate every reference.
 
 In the TUI, `F1` opens full reasons, uncertainty, questions, and cited evidence.
 Use arrows, `j`/`k`, or PageUp/PageDown to scroll; Escape/F1 closes the panel.
@@ -358,7 +364,7 @@ allow at most 64 cards within the declared estimate. Inspect `--candidates` for
 the current evidence catalogue and estimates; its pages use stable source order,
 not a risk ranking.
 
-Focus uses the configured CLI provider even when ordinary TUI AI is off.
+Focus uses the configured CLI provider even when `[ai] mode = "off"`.
 **Codex uses a read-only sandbox with supported tool features disabled**, ignores
 user configuration/rules, and disables web search. This is weaker than tool-free
 generation and is not a confidentiality boundary. Claude disables tools, MCP,
@@ -372,11 +378,11 @@ cargo build --manifest-path trueflow/Cargo.toml --bin trueflow --example evaluat
 cargo run --manifest-path trueflow/Cargo.toml --example evaluate_focus -- --provider claude_cli
 ```
 
-It compares real 5m/10m focus selections against ordinary `ReviewOrder`, including
-planted consequential paths and noisy controls. The JSON report measures concern
-spans *selected*, not bugs discovered or demonstrated human productivity. It
-requires provider authentication and may incur charges; CI uses isolated fake
-providers and actual PTY/persistence regressions instead.
+It compares real 5m/10m focus selections against the canonical review order,
+including planted consequential paths and noisy controls. The JSON report
+measures concern spans *selected*, not bugs discovered or demonstrated human
+productivity. It requires provider authentication and may incur charges; CI uses
+isolated fake providers and actual PTY/persistence regressions instead.
 
 ## Filter and scope review
 
@@ -408,6 +414,17 @@ trueflow tui --target https://github.com/owner/repo/pull/11
 Block kinds are case-insensitive and match the semantic kinds shown in JSON
 output.
 
+`--target` (repeatable) accepts:
+
+- `dirty`: uncommitted working-tree changes (the default)
+- `main`: committed changes since the branch left the mainline
+- `file:PATH`, `dir:PATH`: one file or directory subtree
+- `rev:A`, `rev:A..B`, `rev:A...B`: Git revisions (below)
+- `pr:N` or a GitHub pull request URL (`tui` only)
+
+`review`/`tui --since COMMIT` is shorthand for `--target rev:COMMIT..HEAD`.
+(`feedback --since` instead takes a time window such as `1h` or `last`.)
+
 `main` reviews committed changes from the mainline merge base to the HEAD
 captured when the review starts. Uncommitted edits are excluded; use `dirty`
 to review the working tree. Historical comparisons cannot be mixed with `dirty`
@@ -437,9 +454,10 @@ access check is as consequential as writing one. Diff scopes (`dirty`,
 and `review --json` marks those blocks `"change": "deleted"`. A review of a
 deletion is its own decision: approving code when it was added (or approving
 the same content again) never covers its later deletion, and approving a
-deletion never covers the code if it returns. Only reviews of other deleted
-blocks that enclose it (for example the deleted `impl` around a deleted
-method) cover a deleted block; a file or directory approval does not.
+deletion never covers the code if it returns. A deleted block is covered only
+by its own deletion review or by a deletion review of an enclosing deleted block
+(for example, the deleted `impl` around a deleted method). A file or directory
+approval never covers it.
 
 The TUI records a deletion review whenever you approve, reject, or comment on
 a deleted block. From the command line, pass the comparison's head revision:
@@ -448,8 +466,9 @@ a deleted block. From the command line, pass the comparison's head revision:
 trueflow mark --fingerprint <hash> --path src/lib.rs --line <start_line> --deleted-in HEAD
 ```
 
-The record carries a signed `block_deletion` marker naming that head; records
-without it review content only. Like other verdicts it is
+The record carries a `block_deletion` marker naming that head (covered by the
+record's signature when a Git signing key is configured); records without it
+review content only. Like other verdicts it is
 revision-independent, so an approved deletion stays reviewed wherever the
 same block is deleted from the same path, and `feedback --target` selects
 deletion comments by the revision that deleted the block. Only a deletion
@@ -536,6 +555,13 @@ default_chunk_words = 2
 
 See `trueflow.example.toml` for the default settings.
 
+Adjusting the speed-read speed or chunk size in the TUI saves `default_wpm` and
+`default_chunk_words` to the closest project `trueflow.toml` that already sets
+either, otherwise to the repository root's `trueflow.toml`; `~/.trueflow.toml`
+is never rewritten. The update is checked against all merged config files. A
+save that fails is shown in the footer and the session continues; pressing the
+exit key again leaves without saving.
+
 ### Storage adapters
 
 By default (`[store] backend = "turso"`), Trueflow stores review records, the
@@ -561,21 +587,17 @@ TRUEFLOW_STORE_BACKEND=jsonl trueflow review --json
 TRUEFLOW_STORE_PATH=/tmp/repo.db trueflow log --all
 ```
 
-Adjusting the speed-read speed or chunk size in the TUI saves `default_wpm` and
-`default_chunk_words` to the closest project `trueflow.toml` that already sets
-either, otherwise to the repository root's `trueflow.toml`; `~/.trueflow.toml`
-is never rewritten. The update is checked against all merged config files. A
-save that fails is shown in the footer and the session continues; pressing the
-exit key again leaves without saving.
+### AI providers
 
-Ordinary AI review plans distribute their bounded manifest across files and
-source/test groups, share excerpt space, and retain changed-head context.
-Clipped source is labeled partial; priorities only reorder the ordinary queue.
-CLI provider execution has a 120-second default timeout and bounded output.
-Leaving the AI-plan loading screen cancels its provider process group.
-Ctrl-C, SIGTERM, or SIGHUP while a provider runs (for example during `focus` or
-`onboard` generation) first stops the provider's process group and removes its
-temporary files, then exits as the signal would; a second signal exits at once.
+An AI review plan sees source excerpts from up to 120 blocks, spread across
+files and between source and tests; all excerpts share the `max_context_lines`
+budget, and excerpts cut short are marked partial. Priorities only reorder the
+ordinary queue. CLI provider execution has a 120-second default timeout and
+bounded output. Leaving the AI-plan loading screen cancels its provider process
+group. Ctrl-C, SIGTERM, or SIGHUP while a provider runs (for example during
+`focus` or `onboard` generation) first stops the provider's process group and
+removes its temporary files, then exits as the signal would; a second signal
+exits at once.
 
 ## Interfaces
 
@@ -598,12 +620,11 @@ Main review actions:
 - `PageUp`, `PageDown`, `Space`, `Home`, and `End` scroll by page or jump to the top/bottom of the current code view
 - Outside the root view, `h`/`l` and Left/Right move to the previous/next semantic sibling
 - `P`/`C` move to the semantic parent/child
-- `a` approve. On a file, directory, container, or the root it approves the
-  pending blocks shown under it and records exactly those: one approval per
-  block in a diff or `--only`/`--exclude` scope, or whenever a block under the
-  node is not pending, so unchanged, filtered, and earlier-reviewed blocks are
-  never covered by it. Only an unfiltered all-files review in which every block
-  under the node is pending records the node itself.
+- `a` approve. On a file, directory, container, or the root, `a` approves only
+  the pending blocks shown under it, one record per block, so unchanged,
+  filtered, or already-reviewed blocks are never covered. It records a single
+  approval of the node itself only in an unfiltered all-files review where
+  every block under the node is pending.
 - `c` add a comment (`Enter` submits, `Ctrl+J` inserts a newline, and the TUI requires comment text before submit)
 - `m` toggle diff/source
   - diff-mode line numbers are disabled by default; set `[tui] diff_line_numbers = "old_new"` to restore the old/new gutter
@@ -677,7 +698,7 @@ surfaces, so a body-only change produces no Declaration Review targets.
 Complete projectors support Rust, TypeScript, Python, Go, C, and C++. Shell
 function declarations are also supported. Partial projectors cover root Nix
 let/output bindings and Just recipes/aliases; their limits remain visible as
-capability diagnostics. All source-visible visibilities are included.
+capability diagnostics. Public and private declarations are both included.
 Approvals, comments, and rejections are stored as declaration-specific records
 and remain separate from ordinary block-review coverage. A verdict applies to
 the surface (path, semantic key, and projection) in any later session, so a
@@ -699,16 +720,20 @@ Declaration Review keys are intentionally fixed to its two-pane model:
 - `a` approves, `c` comments, `r` rejects, and Space skips the current declaration
 - `q` quits
 
-Actions on a relationship detour apply to the inspected declaration, then return
-to the pending review queue. The original queue item remains pending, and the
-completed detour is skipped when the queue later reaches it. Space skips the
-queue item rather than marking the inspected declaration.
+When you act during a relationship detour, the verdict applies to the inspected
+declaration and the TUI returns to the pending review queue. The original queue
+item remains pending, and the completed detour is skipped when the queue later
+reaches it. Space skips the queue item rather than marking the inspected
+declaration.
 
 Relationship expansion is advisory and on demand. It never changes review
 order or creates review targets. Trueflow launches only the fixed language
 server profile for the declaration's language, and only when the current
 invocation includes `--trust-lsp-workspace`; without that flag, the graph shows
-an explicit unavailable state. There is no name-matching or lexical fallback.
+an explicit unavailable state. The server must be on your `PATH`:
+`rust-analyzer` (Rust), `typescript-language-server` (JavaScript/TypeScript),
+`pylsp` (Python), `gopls` (Go), or `clangd` (C/C++). Other languages have no
+relationship graph. There is no name-matching or lexical fallback.
 
 Supported declarations remain reviewable when the same scope also contains an
 unsupported language, a projection diagnostic, or a source file that is not
@@ -749,8 +774,11 @@ quit = "x"
 
 ### Emacs
 
-The Emacs frontend provides a Magit-like status view and focused review flow.
-Key actions include approve/reject/comment/split/refresh/review-start.
+Load `emacs/trueflow.el` (needs Emacs 26.1+, `magit-section`, and `transient`)
+and run `M-x trueflow-status` for a Magit-style status buffer. There, `a`
+approves, `x` rejects, `c` comments, `s` splits the block at point, `g`
+refreshes, `r` starts a one-block-at-a-time review, and `?` opens the command
+menu. Set `trueflow-executable` if `trueflow` is not on `PATH`.
 
 ## Feedback and metadata
 
@@ -761,11 +789,10 @@ syntax as review commands (for example `file:src/lib.rs`, `dir:trueflow/src`,
 and `rev:abc1234..def5678`).
 
 The current public CLI/API field name for a review target is still
-`fingerprint`. That currently coexists with separate diff fingerprints, so the
-identity surface is not fully unified yet.
+`fingerprint`.
 
-Review records can also carry metadata such as reviewer identity and review
-labels.
+Each record also stores the reviewer's identity and can carry `tags` and signed
+`attestations`.
 
 Records with a path bind only to that repository path and matching content.
 Moving lines within the same file can preserve coverage; narrowing review scope
@@ -836,6 +863,10 @@ submit or discard on GitHub first.
 After resuming an interrupted feedback operation, Trueflow reloads and validates
 the remote PR state before further delivery or submission. Recovered feedback
 is preserved when new notes are appended in the same invocation.
+
+## Operator docs
+
+Website/deployment/infrastructure docs live in `infra/README.md`.
 
 ## Contributing
 
