@@ -1,6 +1,6 @@
 use crate::analysis;
 use crate::block::FileState;
-use crate::hashing::hash_str;
+use crate::hashing::{BytesHash, hash_str};
 use crate::repo_path::RepoPath;
 use anyhow::{Result, anyhow};
 use dirs::cache_dir;
@@ -19,7 +19,7 @@ use tracing::{debug, warn};
 
 const DEFAULT_IGNORE_NAMES: &[&str] =
     &[".git", ".trueflow", "target", "node_modules", "mutants.out"];
-const SCAN_CACHE_FORMAT_VERSION: u32 = 4;
+const SCAN_CACHE_FORMAT_VERSION: u32 = 5;
 pub(crate) const SCAN_CACHE_DIR_ENV: &str = "TRUEFLOW_CACHE_DIR";
 const MAX_SCAN_CACHE_FILES: usize = 128;
 const MAX_SCAN_CACHE_BYTES: u64 = 256 * 1024 * 1024;
@@ -169,30 +169,35 @@ pub fn scan_directory<P: AsRef<Path>>(root: P, options: &ScanOptions) -> Result<
 
     let mut files = Vec::new();
     let mut cache_files = Vec::with_capacity(inventory.len());
+    let mut candidates = Vec::new();
     let mut misses = Vec::new();
 
     for scan_input in inventory {
         // Inventory paths are unique, so each cached entry is taken at most
         // once.
-        let reused_entry = cached_entry
+        let stamp_match = cached_entry
             .as_mut()
             .and_then(|entries| entries.remove(&scan_input.path))
             .filter(|entry| entry.stamp == scan_input.stamp);
 
-        match reused_entry {
-            Some(entry) => {
-                cache.reused_files += 1;
-                append_cached_outcome(&entry.outcome, &mut files, &mut diagnostics);
-                cache_files.push(entry);
-            }
-            None => {
-                cache.rescanned_files += 1;
-                misses.push(scan_input);
-            }
+        match stamp_match {
+            Some(entry) => candidates.push((scan_input, entry)),
+            None => misses.push(scan_input),
         }
     }
 
-    for attempt in scan_inputs_parallel(&repo_path_base, &misses) {
+    let reused = verify_cache_candidates(candidates, &mut misses);
+    cache.reused_files = reused.len();
+    cache.rescanned_files = misses.len();
+
+    for entry in reused {
+        append_cached_outcome(&entry.outcome, &mut files, &mut diagnostics);
+        cache_files.push(entry);
+    }
+
+    let attempts = map_parallel(&misses, |input| scan_file(&repo_path_base, input));
+
+    for attempt in attempts {
         match attempt {
             ScanAttempt::Cache(cache_file) => {
                 append_cached_outcome(&cache_file.outcome, &mut files, &mut diagnostics);
@@ -322,6 +327,7 @@ pub fn scan_paths<P: AsRef<Path>>(
     ordered_paths.sort();
     let ignore_matcher = DirectScanPathIgnoreMatcher::new(options)?;
     let mut dir_cache = HashMap::new();
+    let mut candidates = Vec::new();
     let mut misses = Vec::new();
 
     for path in ordered_paths {
@@ -363,23 +369,25 @@ pub fn scan_paths<P: AsRef<Path>>(
             }
         };
 
-        let cached_file = cache_files.remove(&input.path);
-        let reused_entry = cached_file.filter(|entry| entry.stamp == input.stamp);
-
-        match reused_entry {
-            Some(entry) => {
-                cache.reused_files += 1;
-                append_cached_outcome(&entry.outcome, &mut files, &mut diagnostics);
-                cache_files.insert(input.path, entry);
-            }
-            None => {
-                cache.rescanned_files += 1;
-                misses.push(input);
-            }
+        match cache_files
+            .remove(&input.path)
+            .filter(|entry| entry.stamp == input.stamp)
+        {
+            Some(entry) => candidates.push((input, entry)),
+            None => misses.push(input),
         }
     }
 
-    let attempts = scan_inputs_parallel(&repo_path_base, &misses);
+    let reused = verify_cache_candidates(candidates, &mut misses);
+    cache.reused_files = reused.len();
+    cache.rescanned_files = misses.len();
+
+    for entry in reused {
+        append_cached_outcome(&entry.outcome, &mut files, &mut diagnostics);
+        cache_files.insert(entry.path.clone(), entry);
+    }
+
+    let attempts = map_parallel(&misses, |input| scan_file(&repo_path_base, input));
 
     for (input, attempt) in misses.into_iter().zip(attempts) {
         match attempt {
@@ -606,8 +614,19 @@ enum CachedFileOutcome {
         diagnostics: Vec<ScanDiagnostic>,
     },
     Skipped {
+        bytes_hash: BytesHash,
         diagnostics: Vec<ScanDiagnostic>,
     },
+}
+
+impl CachedFileOutcome {
+    /// Digest of the file bytes this outcome was computed from.
+    fn bytes_hash(&self) -> &BytesHash {
+        match self {
+            Self::Included { file_state, .. } => &file_state.bytes_hash,
+            Self::Skipped { bytes_hash, .. } => bytes_hash,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -667,7 +686,63 @@ fn file_identity(_metadata: &fs::Metadata) -> Option<(u64, u64)> {
     None
 }
 
-fn scan_inputs_parallel(repo_path_base: &Path, inputs: &[ScanInput]) -> Vec<ScanAttempt> {
+/// Keeps the stamp-matched cache entries whose file bytes still hash to the
+/// cached digest and moves the rest to `misses`. A matching (mtime, size)
+/// stamp does not prove the bytes are unchanged: `cp -p`, `rsync -t` and
+/// same-tick rewrites keep it, and reusing on the stamp alone would serve
+/// stale blocks. A verified hit skips only the parse.
+fn verify_cache_candidates(
+    candidates: Vec<(ScanInput, CachedFileEntry)>,
+    misses: &mut Vec<ScanInput>,
+) -> Vec<CachedFileEntry> {
+    let verdicts = map_parallel(&candidates, |(input, entry)| {
+        cached_bytes_match(input, entry.outcome.bytes_hash())
+    });
+    let mut reused = Vec::with_capacity(candidates.len());
+
+    for ((input, entry), bytes_match) in candidates.into_iter().zip(verdicts) {
+        if bytes_match {
+            reused.push(entry);
+        } else {
+            misses.push(input);
+        }
+    }
+
+    reused
+}
+
+fn cached_bytes_match(input: &ScanInput, expected: &BytesHash) -> bool {
+    match current_bytes_hash(input) {
+        Ok(actual) => actual.as_ref() == Some(expected),
+        // The rescan of a failed verification reports the error.
+        Err(err) => {
+            debug!(
+                "scan cache verification failed for {}, rescanning: {err:#}",
+                input.path
+            );
+
+            false
+        }
+    }
+}
+
+/// Hashes the file behind `input`, or returns `None` when the opened file no
+/// longer matches the inventory identity and stamp.
+fn current_bytes_hash(input: &ScanInput) -> Result<Option<BytesHash>> {
+    let mut file = File::open(&input.full_path)?;
+
+    if !handle_matches_input(&file, input)? {
+        return Ok(None);
+    }
+
+    let bytes_hash = BytesHash::from_reader(&mut file)?;
+
+    Ok(handle_matches_input(&file, input)?.then_some(bytes_hash))
+}
+
+/// Runs `work` over `inputs` on scan worker threads, whose stacks are sized
+/// for tree-sitter parsing, and returns the results in input order.
+fn map_parallel<T: Sync, R: Send + Sync>(inputs: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
     if inputs.is_empty() {
         return Vec::new();
     }
@@ -677,22 +752,20 @@ fn scan_inputs_parallel(repo_path_base: &Path, inputs: &[ScanInput]) -> Vec<Scan
         .unwrap_or(1);
 
     if inputs.len() <= 2 || parallelism <= 1 {
-        let attempts = inputs
-            .iter()
-            .map(|input| scan_file(repo_path_base, input))
-            .collect();
+        let attempts = inputs.iter().map(&work).collect();
         crate::tree_sitter_support::clear_thread_parsers();
         return attempts;
     }
 
     let worker_count = parallelism.min(inputs.len().div_ceil(2));
-    let slots: Vec<OnceLock<ScanAttempt>> = (0..inputs.len()).map(|_| OnceLock::new()).collect();
+    let slots: Vec<OnceLock<R>> = (0..inputs.len()).map(|_| OnceLock::new()).collect();
     let next_index = AtomicUsize::new(0);
 
     std::thread::scope(|scope| {
         for _ in 0..worker_count {
             let slots = &slots;
             let next_index = &next_index;
+            let work = &work;
             let _ = std::thread::Builder::new()
                 .name("trueflow-scan".to_string())
                 .stack_size(SCAN_WORKER_STACK_BYTES)
@@ -707,7 +780,7 @@ fn scan_inputs_parallel(repo_path_base: &Path, inputs: &[ScanInput]) -> Vec<Scan
                         let end = (start + SCAN_WORKER_BATCH_SIZE).min(inputs.len());
 
                         for idx in start..end {
-                            let _ = slots[idx].set(scan_file(repo_path_base, &inputs[idx]));
+                            let _ = slots[idx].set(work(&inputs[idx]));
                         }
                     }
 
@@ -724,7 +797,7 @@ fn scan_inputs_parallel(repo_path_base: &Path, inputs: &[ScanInput]) -> Vec<Scan
             Some(attempt) => attempt,
             None => {
                 ran_fallback = true;
-                scan_file(repo_path_base, &inputs[idx])
+                work(&inputs[idx])
             }
         };
         attempts.push(attempt);
@@ -1387,7 +1460,7 @@ fn scan_file(repo_path_base: &Path, input: &ScanInput) -> ScanAttempt {
             }
 
             let err = anyhow::Error::from(err);
-            return cacheable_scan_error(repo_path_base, input, &err);
+            return rejected_scan_error(repo_path_base, input, &err);
         }
     };
 
@@ -1420,7 +1493,7 @@ fn scan_file(repo_path_base: &Path, input: &ScanInput) -> ScanAttempt {
 
     if let Err(err) = file.read_to_end(&mut bytes) {
         let err = anyhow::Error::from(err);
-        return cacheable_scan_error(repo_path_base, input, &err);
+        return rejected_scan_error(repo_path_base, input, &err);
     }
 
     match handle_matches_input(&file, input) {
@@ -1463,6 +1536,7 @@ fn scan_file(repo_path_base: &Path, input: &ScanInput) -> ScanAttempt {
             log_process_file_error(&diagnostic, &err);
 
             CachedFileOutcome::Skipped {
+                bytes_hash: BytesHash::from_bytes(&bytes),
                 diagnostics: vec![diagnostic],
             }
         }
@@ -1588,23 +1662,6 @@ fn handle_matches_input(file: &File, input: &ScanInput) -> Result<bool> {
         && file_stamp(&metadata)? == input.stamp)
 }
 
-fn cacheable_scan_error(
-    repo_path_base: &Path,
-    input: &ScanInput,
-    err: &anyhow::Error,
-) -> ScanAttempt {
-    let diagnostic = diagnostic_for_process_file_error(repo_path_base, &input.full_path, err);
-    log_process_file_error(&diagnostic, err);
-
-    ScanAttempt::Cache(CachedFileEntry {
-        path: input.path.clone(),
-        stamp: input.stamp,
-        outcome: CachedFileOutcome::Skipped {
-            diagnostics: vec![diagnostic],
-        },
-    })
-}
-
 fn rejected_scan_error(
     repo_path_base: &Path,
     input: &ScanInput,
@@ -1639,6 +1696,7 @@ fn append_cached_outcome(
         }
         CachedFileOutcome::Skipped {
             diagnostics: file_diagnostics,
+            ..
         } => diagnostics.extend(file_diagnostics.iter().cloned()),
     }
 }
@@ -1927,6 +1985,77 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["src/keep.rs"]
         );
+    }
+
+    /// Overwrites `path` with same-length `contents` and restores the old
+    /// mtime, as `cp -p`, `rsync -t` or a same-tick write would.
+    fn rewrite_preserving_stamp(path: &Path, contents: &str) {
+        let modified = fs::metadata(path)
+            .and_then(|metadata| metadata.modified())
+            .unwrap_or_else(|error| panic!("read mtime: {error}"));
+        fs::write(path, contents).unwrap_or_else(|error| panic!("rewrite file: {error}"));
+        File::options()
+            .write(true)
+            .open(path)
+            .and_then(|file| file.set_modified(modified))
+            .unwrap_or_else(|error| panic!("restore mtime: {error}"));
+    }
+
+    fn block_contents(result: &ScanResult) -> Vec<&str> {
+        result
+            .files
+            .iter()
+            .flat_map(|file| file.blocks.iter().map(|block| block.content.as_str()))
+            .collect()
+    }
+
+    #[test]
+    fn scan_directory_rescans_same_stamp_rewrite() {
+        let repo = temp_test_dir("scanner_dir_same_stamp_rewrite");
+        let cache_dir = temp_test_dir("scanner_dir_same_stamp_rewrite_store");
+        fs::create_dir_all(&repo).unwrap_or_else(|error| panic!("create repo: {error}"));
+        let path = repo.join("a.rs");
+        fs::write(&path, "fn a() { 1 }\n").unwrap_or_else(|error| panic!("write: {error}"));
+        let options = ScanOptions {
+            cache_dir: Some(cache_dir),
+            ..ScanOptions::default()
+        };
+        let initial = scan_directory(&repo, &options)
+            .unwrap_or_else(|error| panic!("initial scan failed: {error}"));
+        assert_eq!(block_contents(&initial), vec!["fn a() { 1 }"]);
+
+        rewrite_preserving_stamp(&path, "fn a() { 2 }\n");
+        let rescanned = scan_directory(&repo, &options)
+            .unwrap_or_else(|error| panic!("rescan failed: {error}"));
+
+        assert_eq!(block_contents(&rescanned), vec!["fn a() { 2 }"]);
+        assert_eq!(rescanned.cache.reused_files, 0);
+        assert_eq!(rescanned.cache.rescanned_files, 1);
+    }
+
+    #[test]
+    fn scan_paths_rescans_same_stamp_rewrite() {
+        let repo = temp_test_dir("scanner_paths_same_stamp_rewrite");
+        let cache_dir = temp_test_dir("scanner_paths_same_stamp_rewrite_store");
+        fs::create_dir_all(&repo).unwrap_or_else(|error| panic!("create repo: {error}"));
+        let path = repo.join("a.rs");
+        fs::write(&path, "fn a() { 1 }\n").unwrap_or_else(|error| panic!("write: {error}"));
+        let options = ScanOptions {
+            cache_dir: Some(cache_dir),
+            ..ScanOptions::default()
+        };
+        let paths = HashSet::from([RepoPath::new("a.rs").unwrap()]);
+        let initial = scan_paths(&repo, &paths, &options)
+            .unwrap_or_else(|error| panic!("initial scan failed: {error}"));
+        assert_eq!(block_contents(&initial), vec!["fn a() { 1 }"]);
+
+        rewrite_preserving_stamp(&path, "fn a() { 2 }\n");
+        let rescanned = scan_paths(&repo, &paths, &options)
+            .unwrap_or_else(|error| panic!("rescan failed: {error}"));
+
+        assert_eq!(block_contents(&rescanned), vec!["fn a() { 2 }"]);
+        assert_eq!(rescanned.cache.reused_files, 0);
+        assert_eq!(rescanned.cache.rescanned_files, 1);
     }
 
     #[test]

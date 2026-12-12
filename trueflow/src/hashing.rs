@@ -3,6 +3,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fmt;
+use std::io::{self, Read};
 
 pub(crate) fn hex_digest<D: AsRef<[u8]>>(digest: D) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
@@ -79,6 +80,22 @@ define_hash_type!(TreeHash);
 impl BytesHash {
     pub fn from_bytes(input: &[u8]) -> Self {
         Self::new(hash_bytes(input))
+    }
+
+    /// Same digest as [`Self::from_bytes`] over everything `reader` yields,
+    /// streamed through a stack buffer instead of a heap copy.
+    pub fn from_reader(mut reader: impl Read) -> io::Result<Self> {
+        let mut hasher = Sha256::new();
+        let mut buffer = [0_u8; 16 * 1024];
+
+        loop {
+            match reader.read(&mut buffer) {
+                Ok(0) => return Ok(Self::new(hex_digest(hasher.finalize()))),
+                Ok(read) => hasher.update(&buffer[..read]),
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
+                Err(err) => return Err(err),
+            }
+        }
     }
 }
 
@@ -359,6 +376,18 @@ mod tests {
         assert_ne!(
             BytesHash::from_bytes(b"line"),
             BytesHash::from_bytes(b"line\n")
+        );
+    }
+
+    #[test]
+    fn test_bytes_hash_from_reader_matches_from_bytes_across_buffers() {
+        let input = (0..200_000_u32)
+            .map(|index| index.to_le_bytes()[0])
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            BytesHash::from_reader(input.as_slice()).unwrap(),
+            BytesHash::from_bytes(&input)
         );
     }
 
