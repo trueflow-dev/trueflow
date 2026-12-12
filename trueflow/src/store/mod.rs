@@ -3093,6 +3093,115 @@ mod tests {
     }
 
     #[test]
+    fn turso_log_path_filter_is_byte_exact_and_matches_jsonl() {
+        use crate::commands::log::{LogLimit, LogQuery, select_log_records};
+
+        let root =
+            std::env::temp_dir().join(format!("trueflow_log_path_parity_{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap_or_else(|error| panic!("create root: {error}"));
+        let open = |backend| {
+            FileStore::for_root_with_settings(
+                root.clone(),
+                &ResolvedStoreSettings {
+                    backend,
+                    path: None,
+                },
+            )
+            .unwrap_or_else(|error| panic!("open store: {error}"))
+        };
+        let turso = open(StoreBackendKind::Turso);
+        let jsonl = open(StoreBackendKind::Jsonl);
+
+        let records: Vec<Record> = [
+            ("exact", "src"),
+            ("lower", "src/a.rs"),
+            ("upper", "SRC/b.rs"),
+            ("sibling", "src_a/x.rs"),
+            ("accent", "dé/ü.rs"),
+            ("accent_upper", "DÉ/ü.rs"),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, (id, path))| {
+            let mut r = record(
+                id,
+                ReviewTargetRef::Block {
+                    hash: TreeHash::new(format!("h{index}")),
+                },
+                "review",
+                Verdict::Approved,
+                i64::try_from(index).unwrap_or_else(|error| panic!("index: {error}")),
+            );
+            r.path_hint = Some(RepoPath::new(path).unwrap_or_else(|error| panic!("path: {error}")));
+            r
+        })
+        .collect();
+        turso
+            .append_batch(&records)
+            .unwrap_or_else(|error| panic!("turso append_batch: {error}"));
+        jsonl
+            .append_batch(&records)
+            .unwrap_or_else(|error| panic!("jsonl append_batch: {error}"));
+        let jsonl_history = jsonl
+            .read_history()
+            .unwrap_or_else(|error| panic!("jsonl read_history: {error}"));
+
+        let turso_ids = |filter: &RepoPath| -> Vec<String> {
+            let (rows, total) = turso
+                .query_log_filtered(&[], &[], Some(filter), None)
+                .unwrap_or_else(|error| panic!("query_log_filtered: {error}"))
+                .unwrap_or_else(|| panic!("expected turso query result"));
+            assert_eq!(total, rows.len());
+            rows.into_iter().map(|r| r.id).collect()
+        };
+
+        let src = RepoPath::new("src").unwrap_or_else(|error| panic!("path: {error}"));
+        assert_eq!(
+            turso_ids(&src),
+            vec!["lower", "exact"],
+            "`src` must not match `SRC/` or `src_a/`"
+        );
+
+        for filter in [
+            "src",
+            "SRC",
+            "src_a",
+            "sr",
+            "src/a.rs",
+            "dé",
+            "DÉ",
+            "dé/ü.rs",
+        ] {
+            let filter = RepoPath::new(filter).unwrap_or_else(|error| panic!("path: {error}"));
+            assert!(
+                jsonl
+                    .query_log_filtered(&[], &[], Some(&filter), None)
+                    .unwrap_or_else(|error| panic!("jsonl query_log_filtered: {error}"))
+                    .is_none(),
+                "jsonl backend has no SQL log path"
+            );
+            let selection = select_log_records(
+                &jsonl_history,
+                &LogQuery {
+                    verdicts: Vec::new(),
+                    checks: Vec::new(),
+                    path: Some(filter.clone()),
+                    limit: Some(LogLimit::All),
+                },
+            );
+            let jsonl_ids: Vec<String> = selection.records.iter().map(|r| r.id.clone()).collect();
+            assert_eq!(
+                turso_ids(&filter),
+                jsonl_ids,
+                "backends disagree for filter `{}`",
+                filter.as_str()
+            );
+        }
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn file_store_respects_jsonl_backend_selection() {
         let root =
             std::env::temp_dir().join(format!("trueflow_jsonl_adapter_{}", uuid::Uuid::new_v4()));

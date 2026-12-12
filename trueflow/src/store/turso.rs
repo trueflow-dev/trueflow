@@ -430,7 +430,7 @@ impl TursoStoreBackend {
         path_filter: Option<&RepoPath>,
         limit: Option<usize>,
     ) -> Result<(Vec<Record>, usize)> {
-        let (where_clause, filter_params) = build_log_where_clause(verdicts, checks, path_filter);
+        let (where_clause, filter_params) = build_log_where_clause(verdicts, checks, path_filter)?;
 
         let Some(result) = self.with_existing_read(|conn| async move {
             let count_sql = format!("SELECT COUNT(*) FROM review_records{where_clause}");
@@ -1393,7 +1393,7 @@ fn build_log_where_clause(
     verdicts: &[Verdict],
     checks: &[ReviewCheck],
     path_filter: Option<&RepoPath>,
-) -> (String, Vec<Value>) {
+) -> Result<(String, Vec<Value>)> {
     let mut clauses = Vec::new();
     let mut params = Vec::new();
 
@@ -1426,39 +1426,28 @@ fn build_log_where_clause(
     if let Some(filter_path) = path_filter
         && !filter_path.is_root()
     {
+        let path_with_separator = format!("{}/", filter_path.as_str());
+        // SQL text `substr` counts characters, not bytes; `=` uses BINARY
+        // collation, so this is a byte-exact prefix test. LIKE would fold ASCII
+        // case and diverge from the JSONL backend.
+        let prefix_chars = i64::try_from(path_with_separator.chars().count())
+            .context("log path filter exceeds SQLite integer range")?;
         let exact_idx = params.len() + 1;
         params.push(Value::Text(filter_path.as_str().to_string()));
+        let prefix_len_idx = params.len() + 1;
+        params.push(Value::Integer(prefix_chars));
         let prefix_idx = params.len() + 1;
-        params.push(Value::Text(format!(
-            "{}/%",
-            escape_like_pattern(filter_path.as_str())
-        )));
+        params.push(Value::Text(path_with_separator));
         clauses.push(format!(
-            "(COALESCE(path_hint, declaration_path) = ?{exact_idx} OR COALESCE(path_hint, declaration_path) LIKE ?{prefix_idx} ESCAPE '\\')"
+            "(COALESCE(path_hint, declaration_path) = ?{exact_idx} OR substr(COALESCE(path_hint, declaration_path), 1, ?{prefix_len_idx}) = ?{prefix_idx})"
         ));
     }
 
     if clauses.is_empty() {
-        (String::new(), params)
+        Ok((String::new(), params))
     } else {
-        (format!(" WHERE {}", clauses.join(" AND ")), params)
+        Ok((format!(" WHERE {}", clauses.join(" AND ")), params))
     }
-}
-
-fn escape_like_pattern(raw: &str) -> String {
-    let mut escaped = String::with_capacity(raw.len());
-
-    for ch in raw.chars() {
-        match ch {
-            '\\' | '%' | '_' => {
-                escaped.push('\\');
-                escaped.push(ch);
-            }
-            _ => escaped.push(ch),
-        }
-    }
-
-    escaped
 }
 
 pub(crate) fn record_to_params(record: &Record) -> Result<Vec<Value>> {
