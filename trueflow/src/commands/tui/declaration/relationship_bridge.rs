@@ -20,7 +20,7 @@ use crate::declaration::relationships::{
     reconcile_relationship_execution,
 };
 use crate::declaration::snapshot::SnapshotId;
-use crate::declaration::{DeclarationId, TypeUseRole, project_source};
+use crate::declaration::{DeclarationId, DeclarationNode, TypeUseRole, project_source};
 
 use super::{
     DeclarationAppRuntime, PreparedDeclarationLaunch, PreparedDeclarationTarget, Relationship,
@@ -203,24 +203,20 @@ impl<P: DeclarationRelationshipProvider> RelationshipBridge<P> {
                 snapshot_id: target.snapshot.id.clone(),
                 document_hash: document_hash.clone(),
             };
-            let synchronization = exact_synchronization(&absolute, &uri, &exact_source, &documents);
-            let name_start = declaration_name_start(&exact_source, &target.declaration)?;
-            let mut selection_ranges = Vec::with_capacity(2);
-
-            for encoding in [PositionEncoding::Utf8, PositionEncoding::Utf16] {
-                let range = Range::new(
-                    lsp_position_for_byte_offset(&exact_source, name_start, encoding)?,
-                    lsp_position_for_byte_offset(
-                        &exact_source,
-                        name_start + target.declaration.name.len(),
-                        encoding,
-                    )?,
-                );
-
-                if !selection_ranges.contains(&range) {
-                    selection_ranges.push(range);
-                }
-            }
+            let (synchronization, selection_ranges) =
+                match selection_ranges(&exact_source, &target.declaration) {
+                    Ok(ranges) => (
+                        exact_synchronization(&absolute, &uri, &exact_source, &documents),
+                        ranges,
+                    ),
+                    // Without a name anchor no request can be issued and no
+                    // provider item can match this entry, so it stays
+                    // Unavailable instead of failing the whole launch.
+                    Err(error) => (
+                        ExactSynchronization::Unavailable(error.to_string()),
+                        Vec::new(),
+                    ),
+                };
 
             catalog.insert(
                 target.declaration.id.clone(),
@@ -571,6 +567,25 @@ fn exact_synchronization(
             absolute.display()
         ))
     }
+}
+
+fn selection_ranges(exact_source: &str, declaration: &DeclarationNode) -> Result<Vec<Range>> {
+    let name_start = declaration_name_start(exact_source, declaration)?;
+    let name_end = name_start + declaration.name.len();
+    let mut ranges = Vec::with_capacity(2);
+
+    for encoding in [PositionEncoding::Utf8, PositionEncoding::Utf16] {
+        let range = Range::new(
+            lsp_position_for_byte_offset(exact_source, name_start, encoding)?,
+            lsp_position_for_byte_offset(exact_source, name_end, encoding)?,
+        );
+
+        if !ranges.contains(&range) {
+            ranges.push(range);
+        }
+    }
+
+    Ok(ranges)
 }
 
 /// Which language-server session may serve a request. A session holds one

@@ -1391,3 +1391,62 @@ fn repeated_requests_surface_the_latest_accepted_generation_without_stale_poll_b
     assert_eq!(completed.state(), &GraphRelationshipState::NoRelationships);
     Ok(())
 }
+
+struct AcceptingProvider;
+
+impl DeclarationRelationshipProvider for AcceptingProvider {
+    fn request(
+        &mut self,
+        _request: DeclarationRelationshipRequest,
+    ) -> std::result::Result<(), ProviderError> {
+        Ok(())
+    }
+
+    fn poll(&mut self) -> Option<DeclarationRelationshipResults> {
+        None
+    }
+
+    fn shutdown(&mut self) -> std::result::Result<(), ProviderError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn declaration_whose_name_is_absent_from_its_source_is_unavailable_without_blocking_launch()
+-> Result<()> {
+    const GO_BASE: &str =
+        "package main\n\nvar a, _, b = 1, 2, 3\n\nfunc alpha() int {\n\treturn 1\n}\n";
+    const GO_HEAD: &str =
+        "package main\n\nvar a, _, b = 4, 5, 6\n\nfunc alpha() int64 {\n\treturn 2\n}\n";
+    let repo = TestRepo::new("relationship_bridge_absent_name")?;
+    repo.write("main.go", GO_BASE)?;
+    repo.commit_all("base go declarations")?;
+    repo.write("main.go", GO_HEAD)?;
+    let prepared = prepare_declaration_launch(&repo.path, &dirty_query(&["main.go"])?, Vec::new())?;
+    let declaration_id = |name: &str| {
+        prepared
+            .targets()
+            .iter()
+            .find(|target| target.declaration.name == name)
+            .map(|target| target.declaration.id.clone())
+            .with_context(|| format!("missing prepared {name} declaration"))
+    };
+    let values = declaration_id("a, b")?;
+    let alpha = declaration_id("alpha")?;
+
+    let mut bridge = RelationshipBridge::new(
+        &prepared,
+        &repo.path,
+        WorkspaceTrust::TrustedForInvocation,
+        Some(LspServerProfile::Gopls),
+        AcceptingProvider,
+    )?;
+
+    let unavailable = bridge.request(&values)?;
+    assert_eq!(unavailable.declaration_id(), &values);
+    assert_unavailable(&unavailable, "identifier is absent");
+
+    let checking = bridge.request(&alpha)?;
+    assert_eq!(checking.state(), &GraphRelationshipState::Checking);
+    Ok(())
+}
