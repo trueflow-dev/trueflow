@@ -322,7 +322,7 @@ Use a declaration-specific index over raw records and current declaration units.
 - Reject ambiguous bindings.
 - Only after binding, choose the latest record per bound unit by `(timestamp, append_position)`.
 - `Approved` hides the unit; `Comment` and `Rejected` remain reviewable with their state visible.
-- Ordinary `ReviewIndex`, `ApprovedTargets`, and `coverage::CoverageLookups` explicitly skip declaration records without emitting unresolved block diagnostics.
+- Ordinary coverage (`coverage::CoverageIndex`) explicitly skips declaration records without emitting unresolved block diagnostics.
 
 Two identical declarations must not collapse merely because their target hashes match.
 

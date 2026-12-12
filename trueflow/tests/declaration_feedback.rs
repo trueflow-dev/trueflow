@@ -33,14 +33,16 @@ use trueflow::repo_path::RepoPath;
 use trueflow::scanner::ScanOptions;
 use trueflow::store::{
     BlockState, CommentAnchor, CommitId, DeclarationAnchorRange, DeclarationCommentAnchor,
-    DeclarationRecordLocator, Identity, Record, RepoRef, ReviewCheck, ReviewIndex, ReviewTargetRef,
-    ReviewedDeclarationSnapshot, VcsSystem, Verdict,
+    DeclarationRecordLocator, Identity, Record, RepoRef, ReviewCheck, ReviewTargetRef,
+    ReviewedDeclarationSnapshot, TreeHash, VcsSystem, Verdict,
 };
 use trueflow::targets::{
     ReviewContentSource, ReviewDiffSelection, ReviewDiffTarget, ReviewPathSelection,
 };
 use trueflow::vcs::ChangedPath;
-use trueflow_test_support::{FeedbackScenario, TestRepo, run_git_output};
+use trueflow_test_support::{
+    FeedbackScenario, TestRepo, ordinary_block_coverage_record_ids, run_git_output,
+};
 
 const PATH: &str = "src/lib.rs";
 const BODY_SENTINEL: &str = "EXECUTABLE BODY SENTINEL MUST NEVER EXPORT";
@@ -460,7 +462,7 @@ impl FeedbackContextResolver for CountingOrdinaryResolver {
 }
 
 #[test]
-fn ordinary_feedback_export_retains_unresolved_declaration_while_review_index_skips_it()
+fn ordinary_feedback_export_retains_unresolved_declaration_while_ordinary_coverage_skips_it()
 -> TestResult {
     let (snapshot, declaration) =
         projected_snapshot("source:ordinary-skip", PATH, DECLARATION_SOURCE)?;
@@ -527,14 +529,22 @@ fn ordinary_feedback_export_retains_unresolved_declaration_while_review_index_sk
     );
     assert_eq!(resolver.calls.get(), 0);
 
-    let colliding_block = ReviewTargetRef::Block {
-        hash: trueflow::store::TreeHash::parse(declaration.projection_hash.as_str())?,
+    let colliding_hash = TreeHash::parse(declaration.projection_hash.as_str())?;
+    // Control: an ordinary approval of the same hash must link, so an empty
+    // result cannot come from the hashes failing to collide.
+    let mut block_approval = record.clone();
+    block_approval.id = "block-approval".to_string();
+    block_approval.target = ReviewTargetRef::Block {
+        hash: colliding_hash.clone(),
     };
-    let approved = ReviewIndex::from_records(&[record], None).approved_targets();
-    assert!(!approved.contains_target(&colliding_block));
-    assert!(!approved.contains_target(&ReviewTargetRef::Declaration {
-        hash: declaration.projection_hash,
-    }));
+    block_approval.check = ReviewCheck::review();
+    block_approval.verdict = Verdict::Approved;
+    block_approval.declaration_locator = None;
+    block_approval.comment_anchor = None;
+    assert_eq!(
+        ordinary_block_coverage_record_ids(colliding_hash, vec![record, block_approval])?,
+        ["block-approval"]
+    );
 
     Ok(())
 }

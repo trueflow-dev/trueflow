@@ -21,8 +21,9 @@ use trueflow::repo_path::RepoPath;
 use trueflow::store::{
     BlockState, CommentAnchor, CommitId, DeclarationAnchorRange, DeclarationCommentAnchor,
     DeclarationDeletion, DeclarationRecordLocator, Identity, Record, RepoRef, ReviewCheck,
-    ReviewIndex, ReviewTargetRef, ReviewedDeclarationSnapshot, VcsSystem, Verdict,
+    ReviewTargetRef, ReviewedDeclarationSnapshot, TreeHash, VcsSystem, Verdict,
 };
+use trueflow_test_support::ordinary_block_coverage_record_ids;
 
 const REVISION: &str = "0123456789abcdef";
 
@@ -866,7 +867,7 @@ fn collection_hides_approved_but_keeps_comment_and_rejected_verdicts_visible() -
 }
 
 #[test]
-fn ordinary_review_index_ignores_declaration_records() -> Result<()> {
+fn ordinary_coverage_ignores_declaration_records() -> Result<()> {
     let source = "pub fn isolated() {}\n";
     let (_, head, declaration) = added_target(
         "isolated-pair",
@@ -875,22 +876,31 @@ fn ordinary_review_index_ignores_declaration_records() -> Result<()> {
         source,
         "isolated",
     )?;
-    let approval = record(
+    let declaration_approval = record(
         "declaration-approval",
         &head,
         &declaration,
         Verdict::Approved,
         10,
     )?;
-    let ordinary = ReviewIndex::from_records(&[approval], None).approved_targets();
-    let colliding_block = ReviewTargetRef::Block {
-        hash: trueflow::store::TreeHash::parse(declaration.projection_hash.as_str())?,
+    let colliding_hash = TreeHash::parse(declaration.projection_hash.as_str())?;
+    // Control: an ordinary approval of the same hash must link, so an empty
+    // result cannot come from the hashes failing to collide.
+    let mut block_approval = declaration_approval.clone();
+    block_approval.id = "block-approval".to_string();
+    block_approval.target = ReviewTargetRef::Block {
+        hash: colliding_hash.clone(),
     };
+    block_approval.check = ReviewCheck::review();
+    block_approval.declaration_locator = None;
 
-    assert!(!ordinary.contains_target(&colliding_block));
-    assert!(!ordinary.contains_target(&ReviewTargetRef::Declaration {
-        hash: declaration.projection_hash,
-    }));
+    assert_eq!(
+        ordinary_block_coverage_record_ids(
+            colliding_hash,
+            vec![declaration_approval, block_approval],
+        )?,
+        ["block-approval"]
+    );
 
     Ok(())
 }

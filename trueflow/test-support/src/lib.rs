@@ -14,10 +14,14 @@ use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{LazyLock, Mutex};
-use trueflow::block::BlockKind;
+use trueflow::analysis::Language;
+use trueflow::block::{Block, BlockKind, ByteSpan, FileState, LineSpan};
 use trueflow::commands::review::{ReviewRequest, ReviewSummary, ReviewTarget};
+use trueflow::coverage::CoverageIndex;
+use trueflow::repo_path::RepoPath;
 use trueflow::scanner::{ScanCacheMode, ScanOptions, ScanResult};
-use trueflow::store::{Record, ReviewTargetRef};
+use trueflow::store::{Record, ReviewDatabase, ReviewTargetRef, TreeHash};
+use trueflow::tree::build_tree_from_files;
 use uuid::Uuid;
 
 static CWD_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
@@ -542,6 +546,41 @@ pub fn record_target_key(record: &Record) -> &str {
         | ReviewTargetRef::Tree { hash } => hash.as_str(),
         ReviewTargetRef::Declaration { hash } => hash.as_str(),
     }
+}
+
+/// Ids of the records that ordinary block coverage, the `CoverageIndex` that
+/// `check`, `review`, and the TUI use, links to a single block in `src/lib.rs`
+/// whose content hash is forced to `block_hash`. Forcing the hash lets a test
+/// collide a non-block target hash with a block hash.
+pub fn ordinary_block_coverage_record_ids(
+    block_hash: TreeHash,
+    records: Vec<Record>,
+) -> Result<Vec<String>> {
+    let content = "pub fn colliding() {}\n";
+    let mut block = Block::new(
+        content.to_string(),
+        BlockKind::Function,
+        LineSpan::new(0, 1),
+        ByteSpan::new(0, content.len()),
+    );
+    block.hash = block_hash;
+    let path = RepoPath::new("src/lib.rs")?;
+    let file = FileState::from_text(
+        path.clone(),
+        Language::Rust,
+        content.as_bytes(),
+        vec![block.clone()],
+    );
+    let tree = build_tree_from_files(&[file]);
+    let database = ReviewDatabase::from_records(records);
+    let coverage = CoverageIndex::build(&tree, &database)?;
+
+    Ok(coverage
+        .block(&path, &block)
+        .linked_records()
+        .into_iter()
+        .map(|record| record.id.clone())
+        .collect())
 }
 
 pub fn build_review_record(target_key: &str, overrides: ReviewRecordOverrides<'_>) -> Value {

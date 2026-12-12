@@ -2,7 +2,7 @@ use crate::analysis::Language;
 use crate::block::{Block, ByteSpan, FileState};
 use crate::hashing::{TreeHash, hash_str};
 use crate::repo_path::RepoPath;
-use crate::store::{ApprovedTargets, ReviewedBlockChange};
+use crate::store::ReviewedBlockChange;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -320,51 +320,6 @@ impl Tree {
         );
 
         id
-    }
-
-    pub fn is_node_covered(
-        &self,
-        id: TreeNodeId,
-        approved_targets: &ApprovedTargets,
-        workdir_prefix: Option<&str>,
-    ) -> bool {
-        let mut current = Some(id);
-
-        while let Some(node_id) = current {
-            let node = self.node(node_id);
-
-            match node.kind {
-                TreeNodeKind::Root | TreeNodeKind::Directory => {
-                    if approved_targets.contains_tree(&node.hash, &node.path, workdir_prefix) {
-                        return true;
-                    }
-                }
-                TreeNodeKind::File => {
-                    if approved_targets.contains_file(&node.hash, &node.path, workdir_prefix) {
-                        return true;
-                    }
-                }
-                TreeNodeKind::Block => {
-                    let Some(block) = node.block.as_ref() else {
-                        current = node.parent;
-                        continue;
-                    };
-
-                    if approved_targets.contains_block(
-                        &node.hash,
-                        &node.path,
-                        block.start_line,
-                        workdir_prefix,
-                    ) {
-                        return true;
-                    }
-                }
-            }
-
-            current = node.parent;
-        }
-
-        false
     }
 }
 
