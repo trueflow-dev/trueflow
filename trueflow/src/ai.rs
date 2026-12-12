@@ -855,7 +855,11 @@ impl AiSuggestion {
 }
 
 pub trait AiSuggestionProvider: Send + Sync {
-    fn suggest(&self, request: &AiSuggestionRequest) -> Result<AiSuggestion>;
+    fn suggest(
+        &self,
+        request: &AiSuggestionRequest,
+        options: &AiExecutionOptions,
+    ) -> Result<AiSuggestion>;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -901,7 +905,6 @@ pub struct CommandAiSuggestionProvider {
     provider: AiProvider,
     model: String,
     conversations: Arc<Mutex<HashMap<AiConversationKey, AiConversationState>>>,
-    cancellation: AiCancellationToken,
 }
 
 impl CommandAiSuggestionProvider {
@@ -917,13 +920,7 @@ impl CommandAiSuggestionProvider {
             provider,
             model,
             conversations: Arc::new(Mutex::new(HashMap::new())),
-            cancellation: AiCancellationToken::default(),
         })
-    }
-
-    pub fn with_cancellation(mut self, cancellation: AiCancellationToken) -> Self {
-        self.cancellation = cancellation;
-        self
     }
 
     fn cached_session_id(&self, key: &AiConversationKey) -> Option<String> {
@@ -951,12 +948,13 @@ impl CommandAiSuggestionProvider {
 }
 
 impl AiSuggestionProvider for CommandAiSuggestionProvider {
-    fn suggest(&self, request: &AiSuggestionRequest) -> Result<AiSuggestion> {
+    fn suggest(
+        &self,
+        request: &AiSuggestionRequest,
+        options: &AiExecutionOptions,
+    ) -> Result<AiSuggestion> {
         let started = Instant::now();
-        let mut options = AiExecutionOptions {
-            cancellation: self.cancellation.clone(),
-            ..Default::default()
-        };
+        let mut options = options.clone();
         let conversation_key = AiConversationKey::from_request(self.provider, &self.model, request);
         let cached_session_id = self.cached_session_id(&conversation_key);
         let invocation = cli_invocation_for_request_with_session(

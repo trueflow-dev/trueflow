@@ -1424,6 +1424,8 @@ struct TuiAiState {
 struct PendingAiSuggestion {
     key: AiSuggestionKey,
     receiver: mpsc::Receiver<AiSuggestionWorkerResult>,
+    /// Replacing or dropping the pending entry kills its provider process.
+    _cancel_on_drop: crate::ai::AiCancellationGuard,
     next_frame_at: Instant,
 }
 
@@ -1431,11 +1433,13 @@ impl PendingAiSuggestion {
     fn new(
         key: AiSuggestionKey,
         receiver: mpsc::Receiver<AiSuggestionWorkerResult>,
+        cancel_on_drop: crate::ai::AiCancellationGuard,
         now: Instant,
     ) -> Self {
         Self {
             key,
             receiver,
+            _cancel_on_drop: cancel_on_drop,
             next_frame_at: now + AI_LOADING_FRAME_INTERVAL,
         }
     }
@@ -4336,7 +4340,11 @@ fn refresh_ai_suggestion_state(state: &mut AppState) -> bool {
 
     let mut changed = poll_ai_suggestion_result(state);
 
-    if ensure_ai_suggestion_for_current_focus(state) {
+    // The note editor keeps the request it opened with; a resize while
+    // editing must not supersede it with a new provider call.
+    if !matches!(state.input_mode, InputMode::Editing { .. })
+        && ensure_ai_suggestion_for_current_focus(state)
+    {
         changed = true;
     }
 
@@ -4417,12 +4425,12 @@ fn ensure_ai_suggestion_for_current_focus(state: &mut AppState) -> bool {
         return reset_ai_status_to_availability(state);
     };
 
-    let receiver = match start_ai_suggestion_worker(provider, request, key.clone(), |worker| {
+    let pending = match start_ai_suggestion_worker(provider, request, key.clone(), |worker| {
         thread::Builder::new()
             .name("trueflow-ai-suggestion".to_string())
             .spawn(worker)
     }) {
-        Ok(receiver) => receiver,
+        Ok(pending) => pending,
         Err(error) => {
             state.ai.pending = None;
             state.ai.status = TuiAiStatus::Error {
@@ -4433,11 +4441,7 @@ fn ensure_ai_suggestion_for_current_focus(state: &mut AppState) -> bool {
         }
     };
 
-    state.ai.pending = Some(PendingAiSuggestion::new(
-        key.clone(),
-        receiver,
-        Instant::now(),
-    ));
+    state.ai.pending = Some(pending);
     state.ai.status = TuiAiStatus::Loading { key, frame: 0 };
     true
 }
@@ -4447,15 +4451,17 @@ fn start_ai_suggestion_worker<SpawnFn, WorkerHandle>(
     request: AiSuggestionRequest,
     key: AiSuggestionKey,
     spawn: SpawnFn,
-) -> std::result::Result<mpsc::Receiver<AiSuggestionWorkerResult>, String>
+) -> std::result::Result<PendingAiSuggestion, String>
 where
     SpawnFn: FnOnce(Box<dyn FnOnce() + Send + 'static>) -> std::io::Result<WorkerHandle>,
 {
     let (sender, receiver) = mpsc::channel();
-    let thread_key = key;
+    let options = crate::ai::AiExecutionOptions::default();
+    let cancel_on_drop = options.cancellation.cancel_on_drop();
+    let thread_key = key.clone();
     let worker = Box::new(move || {
         let result = provider
-            .suggest(&request)
+            .suggest(&request, &options)
             .map_err(|error| truncate_ai_error(&error.to_string()));
         let _ = sender.send(AiSuggestionWorkerResult {
             key: thread_key,
@@ -4466,7 +4472,12 @@ where
     spawn(worker)
         .map_err(|error| truncate_ai_error(&format!("failed to start provider worker: {error}")))?;
 
-    Ok(receiver)
+    Ok(PendingAiSuggestion::new(
+        key,
+        receiver,
+        cancel_on_drop,
+        Instant::now(),
+    ))
 }
 
 const AI_LOADING_FRAME_INTERVAL: Duration = Duration::from_millis(480);
@@ -6064,7 +6075,6 @@ fn handle_note_action(state: &mut AppState) -> Result<()> {
     let target_id = action_target_node_id(state);
     let action = PendingAction::from_node(&state.navigator.tree, target_id, Verdict::Comment);
     let draft = current_comment_draft(state);
-    cancel_ai_suggestion(state);
     state.input_mode = InputMode::Editing { action };
     state.input_buffer.clear();
     state.input_draft = draft;
@@ -10759,13 +10769,68 @@ mod diff_scope_tests {
     }
 
     impl AiSuggestionProvider for CountingAiSuggestionProvider {
-        fn suggest(&self, _request: &AiSuggestionRequest) -> Result<AiSuggestion> {
+        fn suggest(
+            &self,
+            _request: &AiSuggestionRequest,
+            _options: &crate::ai::AiExecutionOptions,
+        ) -> Result<AiSuggestion> {
             self.calls.fetch_add(1, Ordering::Relaxed);
 
             Ok(AiSuggestion {
                 explanation: None,
                 proposed_change: Some("unexpected suggestion call".to_string()),
             })
+        }
+    }
+
+    /// Blocks each request until its cancellation token fires, recording
+    /// every token so tests can observe which requests were stopped.
+    #[derive(Default)]
+    struct BlockingAiSuggestionProvider {
+        tokens: std::sync::Mutex<Vec<crate::ai::AiCancellationToken>>,
+    }
+
+    impl BlockingAiSuggestionProvider {
+        fn wait_for_requests(
+            &self,
+            count: usize,
+            timeout: Duration,
+        ) -> Vec<crate::ai::AiCancellationToken> {
+            let deadline = Instant::now() + timeout;
+
+            loop {
+                let tokens = self.tokens.lock().unwrap().clone();
+
+                if tokens.len() >= count || Instant::now() >= deadline {
+                    return tokens;
+                }
+
+                thread::sleep(Duration::from_millis(1));
+            }
+        }
+    }
+
+    impl AiSuggestionProvider for BlockingAiSuggestionProvider {
+        fn suggest(
+            &self,
+            _request: &AiSuggestionRequest,
+            options: &crate::ai::AiExecutionOptions,
+        ) -> Result<AiSuggestion> {
+            self.tokens
+                .lock()
+                .map_err(|error| anyhow!("blocking test provider token lock poisoned: {error}"))?
+                .push(options.cancellation.clone());
+            let deadline = Instant::now() + Duration::from_secs(10);
+
+            while !options.cancellation.is_cancelled() {
+                if Instant::now() >= deadline {
+                    return Err(anyhow!("blocking test provider was never cancelled"));
+                }
+
+                thread::sleep(Duration::from_millis(1));
+            }
+
+            Err(anyhow!("blocking test provider cancelled"))
         }
     }
 
@@ -11731,7 +11796,11 @@ mod diff_scope_tests {
     }
 
     impl AiSuggestionProvider for StaticAiSuggestionProvider {
-        fn suggest(&self, _request: &AiSuggestionRequest) -> Result<AiSuggestion> {
+        fn suggest(
+            &self,
+            _request: &AiSuggestionRequest,
+            _options: &crate::ai::AiExecutionOptions,
+        ) -> Result<AiSuggestion> {
             Ok(AiSuggestion {
                 explanation: None,
                 proposed_change: Some("Use the cached suggestion.".to_string()),
@@ -18488,6 +18557,7 @@ mod diff_scope_tests {
         state.ai.pending = Some(PendingAiSuggestion::new(
             request.key.clone(),
             receiver,
+            crate::ai::AiCancellationToken::default().cancel_on_drop(),
             Instant::now() - AI_LOADING_FRAME_INTERVAL,
         ));
         state.ai.status = TuiAiStatus::Loading {
@@ -18525,6 +18595,7 @@ mod diff_scope_tests {
         state.ai.pending = Some(PendingAiSuggestion::new(
             request.key.clone(),
             receiver,
+            crate::ai::AiCancellationToken::default().cancel_on_drop(),
             Instant::now(),
         ));
         state.ai.status = TuiAiStatus::Loading {
@@ -18596,9 +18667,11 @@ mod diff_scope_tests {
             None => panic!("expected AI request for focused block"),
         };
         let (_sender, receiver) = mpsc::channel();
+        let cancellation = crate::ai::AiCancellationToken::default();
         state.ai.pending = Some(PendingAiSuggestion::new(
             request.key.clone(),
             receiver,
+            cancellation.cancel_on_drop(),
             Instant::now(),
         ));
         state.ai.status = TuiAiStatus::Loading {
@@ -18610,12 +18683,57 @@ mod diff_scope_tests {
 
         assert_eq!(state.focus_block, Some(block_ids[1]));
         assert!(state.ai.pending.is_none());
+        assert!(cancellation.is_cancelled());
         assert_eq!(state.ai.status, TuiAiStatus::Availability);
     }
 
     #[test]
-    fn handle_note_action_cancels_pending_ai_without_waiting() {
-        let file_path = temp_test_file_path("tui_ai_note_cancels_pending");
+    fn navigating_across_blocks_cancels_superseded_ai_suggestion_requests() {
+        let (mut state, _file_id, block_ids) = build_state_with_file_block_count(3);
+        state.navigator.set_current(block_ids[0]);
+        state.focus_block = Some(block_ids[0]);
+        state.ai = TuiAiState::from_availability(
+            AiAvailability::Ready {
+                provider: crate::ai::AiProvider::Anthropic,
+                model: "auto".to_string(),
+            },
+            80,
+            true,
+        );
+        let provider = Arc::new(BlockingAiSuggestionProvider::default());
+        state.ai.suggestion_provider = Some(provider.clone());
+
+        assert!(refresh_ai_suggestion_state(&mut state));
+        assert_eq!(
+            provider.wait_for_requests(1, Duration::from_secs(5)).len(),
+            1
+        );
+
+        for (expected_requests, expected_focus) in [(2, block_ids[1]), (3, block_ids[2])] {
+            handle_next(&mut state);
+            assert_eq!(state.focus_block, Some(expected_focus));
+            assert!(refresh_ai_suggestion_state(&mut state));
+            assert_eq!(
+                provider
+                    .wait_for_requests(expected_requests, Duration::from_secs(5))
+                    .len(),
+                expected_requests
+            );
+        }
+
+        let tokens = provider.wait_for_requests(3, Duration::from_secs(5));
+        assert!(tokens[0].is_cancelled(), "first request still live");
+        assert!(tokens[1].is_cancelled(), "second request still live");
+        assert!(!tokens[2].is_cancelled(), "focused request was cancelled");
+
+        drop(state);
+
+        assert!(tokens[2].is_cancelled(), "AppState drop left request live");
+    }
+
+    #[test]
+    fn handle_note_action_keeps_in_flight_ai_suggestion_without_respawning() {
+        let file_path = temp_test_file_path("tui_ai_note_keeps_pending");
         let file_content = "fn checked() {}\n";
         let (mut state, _file_id, _block_id) =
             build_state_with_block_file(&file_path, file_content, file_content, 0, 1);
@@ -18627,27 +18745,36 @@ mod diff_scope_tests {
             80,
             true,
         );
-        let request = match ai_suggestion_request_for_current_focus(&state) {
-            Some(request) => request,
-            None => panic!("expected AI request for focused block"),
-        };
-        let (_sender, receiver) = mpsc::channel();
-        state.ai.pending = Some(PendingAiSuggestion::new(
-            request.key.clone(),
-            receiver,
-            Instant::now(),
-        ));
-        state.ai.status = TuiAiStatus::Loading {
-            key: request.key,
-            frame: 0,
-        };
+        let provider = Arc::new(BlockingAiSuggestionProvider::default());
+        state.ai.suggestion_provider = Some(provider.clone());
+
+        assert!(refresh_ai_suggestion_state(&mut state));
+        assert_eq!(
+            provider.wait_for_requests(1, Duration::from_secs(5)).len(),
+            1
+        );
+        let loading_key = state.ai.status.key().cloned();
 
         handle_note_action(&mut state).unwrap_or_else(|error| panic!("open note: {error}"));
+        refresh_ai_suggestion_state(&mut state);
 
         assert!(matches!(state.input_mode, InputMode::Editing { .. }));
         assert!(state.input_draft.is_none());
-        assert!(state.ai.pending.is_none());
-        assert_eq!(state.ai.status, TuiAiStatus::Availability);
+        assert_eq!(state.ai.status.key().cloned(), loading_key);
+        let tokens = provider.wait_for_requests(2, Duration::from_millis(200));
+        assert_eq!(tokens.len(), 1, "note editor respawned the same request");
+        assert!(
+            !tokens[0].is_cancelled(),
+            "note editor cancelled the request"
+        );
+
+        // Resizing changes the request key; editing must not spawn for it.
+        state.code_rect.width = 61;
+        refresh_ai_suggestion_state(&mut state);
+
+        let tokens = provider.wait_for_requests(2, Duration::from_millis(200));
+        assert_eq!(tokens.len(), 1, "editing spawned a new request");
+        assert!(!tokens[0].is_cancelled(), "editing cancelled the request");
     }
 
     #[test]
