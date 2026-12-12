@@ -704,6 +704,7 @@ impl CommandAiReviewPlanProvider {
         Ok(Self { provider, model })
     }
 
+    /// Runs a tool-free generation; review plans and focus evidence use this.
     pub fn generate_with_options(
         &self,
         prompt: &str,
@@ -715,8 +716,19 @@ impl CommandAiReviewPlanProvider {
         Ok(run_cli_invocation_with_options(&invocation, options)?.text)
     }
 
+    pub fn generate_onboarding_with_options(
+        &self,
+        prompt: &str,
+        options: &AiExecutionOptions,
+    ) -> Result<String> {
+        let invocation =
+            cli_invocation_for_onboarding(self.provider, &self.model, prompt.to_string())?;
+
+        Ok(run_cli_invocation_with_options(&invocation, options)?.text)
+    }
+
     pub fn generate_from_evidence(&self, prompt: &str, timeout: Duration) -> Result<String> {
-        self.generate_from_evidence_with_options(
+        self.generate_with_options(
             prompt,
             &AiExecutionOptions {
                 timeout,
@@ -724,88 +736,66 @@ impl CommandAiReviewPlanProvider {
             },
         )
     }
-
-    pub fn generate_from_evidence_with_options(
-        &self,
-        prompt: &str,
-        options: &AiExecutionOptions,
-    ) -> Result<String> {
-        let mut invocation =
-            cli_invocation_for_generation(self.provider, &self.model, prompt.to_string())?;
-        restrict_evidence_generation_tools(self.provider, &mut invocation)?;
-        Ok(run_cli_invocation_with_options(&invocation, options)?.text)
-    }
 }
 
-fn restrict_evidence_generation_tools(
-    provider: AiProvider,
-    invocation: &mut AiCliInvocation,
-) -> Result<()> {
-    match provider {
-        AiProvider::ClaudeCli => {
-            // Official print-mode controls: no built-ins, configured MCP
-            // servers, customizations, slash commands, or browser integration.
-            invocation.args.extend(
-                [
-                    "--tools",
-                    "",
-                    "--strict-mcp-config",
-                    "--safe-mode",
-                    "--disable-slash-commands",
-                    "--no-chrome",
-                ]
-                .map(str::to_string),
-            );
+/// Tools a provider CLI may use. Both CLIs start in the reviewed checkout and
+/// read untrusted code, so every invocation is tool-free unless it names a
+/// narrower need.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AiToolPolicy {
+    ToolFree,
+    /// The onboarding prompt has the model page through `trueflow onboard
+    /// --candidates`, so it keeps the provider's default tools; Codex stays in
+    /// its read-only sandbox.
+    OnboardingCandidates,
+}
 
-            Ok(())
-        }
-        AiProvider::CodexCli => {
-            // Codex has no tools-off switch, so this is weaker than the Claude
-            // setup: keep Codex's read-only sandbox and disable each shell,
-            // web, browser, plugin and agent feature by name. Ignore user
-            // configuration so MCP servers, hooks and rules cannot turn them
-            // back on.
-            invocation.args.extend(
-                [
-                    "--ignore-user-config",
-                    "--ignore-rules",
-                    "--ephemeral",
-                    "--strict-config",
-                    "-c",
-                    "web_search=\"disabled\"",
-                ]
-                .map(str::to_string),
-            );
+// Official print-mode controls: no built-ins, configured MCP servers,
+// customizations, slash commands, or browser integration.
+const CLAUDE_TOOL_FREE_ARGS: [&str; 6] = [
+    "--tools",
+    "",
+    "--strict-mcp-config",
+    "--safe-mode",
+    "--disable-slash-commands",
+    "--no-chrome",
+];
 
-            for feature in [
-                "shell_tool",
-                "unified_exec",
-                "apps",
-                "plugins",
-                "hooks",
-                "multi_agent",
-                "multi_agent_v2",
-                "browser_use",
-                "browser_use_external",
-                "computer_use",
-                "code_mode",
-                "code_mode_host",
-                "image_generation",
-                "skill_mcp_dependency_install",
-                "skill_search",
-                "workspace_dependencies",
-            ] {
-                invocation
-                    .args
-                    .extend(["--disable".to_string(), feature.to_string()]);
-            }
+// Codex has no tools-off switch, so this is weaker than the Claude setup: keep
+// Codex's read-only sandbox and disable each shell, web, browser, plugin and
+// agent feature by name. Ignore user configuration so MCP servers, hooks and
+// rules cannot turn them back on. `codex exec resume` accepts all of these.
+const CODEX_TOOL_FREE_ARGS: [&str; 5] = [
+    "--ignore-user-config",
+    "--ignore-rules",
+    "--strict-config",
+    "-c",
+    "web_search=\"disabled\"",
+];
+const CODEX_DISABLED_FEATURES: [&str; 16] = [
+    "shell_tool",
+    "unified_exec",
+    "apps",
+    "plugins",
+    "hooks",
+    "multi_agent",
+    "multi_agent_v2",
+    "browser_use",
+    "browser_use_external",
+    "computer_use",
+    "code_mode",
+    "code_mode_host",
+    "image_generation",
+    "skill_mcp_dependency_install",
+    "skill_search",
+    "workspace_dependencies",
+];
 
-            Ok(())
-        }
-        AiProvider::Anthropic | AiProvider::OpenAi => Err(anyhow!(
-            "{} has no tool-free CLI provider",
-            provider.label()
-        )),
+fn push_codex_tool_free_args(args: &mut Vec<String>) {
+    args.extend(CODEX_TOOL_FREE_ARGS.map(str::to_string));
+
+    for feature in CODEX_DISABLED_FEATURES {
+        args.extend(["--disable".to_string(), feature.to_string()]);
     }
 }
 
@@ -1025,9 +1015,31 @@ fn cli_invocation_for_generation(
     model: &str,
     prompt: String,
 ) -> Result<AiCliInvocation> {
+    cli_invocation_for_generation_with_tool_policy(provider, model, prompt, AiToolPolicy::ToolFree)
+}
+
+fn cli_invocation_for_onboarding(
+    provider: AiProvider,
+    model: &str,
+    prompt: String,
+) -> Result<AiCliInvocation> {
+    cli_invocation_for_generation_with_tool_policy(
+        provider,
+        model,
+        prompt,
+        AiToolPolicy::OnboardingCandidates,
+    )
+}
+
+fn cli_invocation_for_generation_with_tool_policy(
+    provider: AiProvider,
+    model: &str,
+    prompt: String,
+    tool_policy: AiToolPolicy,
+) -> Result<AiCliInvocation> {
     match provider {
-        AiProvider::CodexCli => Ok(codex_review_plan_invocation(model, prompt)),
-        AiProvider::ClaudeCli => Ok(claude_invocation(model, prompt, None)),
+        AiProvider::CodexCli => Ok(codex_review_plan_invocation(model, prompt, tool_policy)),
+        AiProvider::ClaudeCli => Ok(claude_invocation(model, prompt, None, tool_policy)),
         AiProvider::Anthropic | AiProvider::OpenAi => Err(anyhow!(
             "{} direct API review plans are not implemented yet",
             provider.label()
@@ -1045,7 +1057,12 @@ fn cli_invocation_for_request_with_session(
 
     match provider {
         AiProvider::CodexCli => Ok(codex_invocation(model, prompt, session_id)),
-        AiProvider::ClaudeCli => Ok(claude_invocation(model, prompt, session_id)),
+        AiProvider::ClaudeCli => Ok(claude_invocation(
+            model,
+            prompt,
+            session_id,
+            AiToolPolicy::ToolFree,
+        )),
         AiProvider::Anthropic | AiProvider::OpenAi => Err(anyhow!(
             "{} direct API suggestions are not implemented yet",
             provider.label()
@@ -1078,9 +1095,12 @@ fn cli_prompt_for_request(
 fn codex_invocation(model: &str, prompt: String, session_id: Option<&str>) -> AiCliInvocation {
     let final_message_path = temporary_codex_final_message_path();
     let mut args = if session_id.is_some() {
+        // `exec resume` has no `--sandbox` flag; this is its config equivalent.
         vec![
             "exec".to_string(),
             "resume".to_string(),
+            "-c".to_string(),
+            "sandbox_mode=\"read-only\"".to_string(),
             "--skip-git-repo-check".to_string(),
             "--json".to_string(),
             "-c".to_string(),
@@ -1103,6 +1123,9 @@ fn codex_invocation(model: &str, prompt: String, session_id: Option<&str>) -> Ai
             final_message_path.to_string_lossy().to_string(),
         ]
     };
+    // Hint sessions are resumed, so unlike one-shot generations they are not
+    // `--ephemeral`.
+    push_codex_tool_free_args(&mut args);
     args.push("--model".to_string());
     args.push(effective_model_for_provider(AiProvider::CodexCli, model));
 
@@ -1121,7 +1144,11 @@ fn codex_invocation(model: &str, prompt: String, session_id: Option<&str>) -> Ai
     }
 }
 
-fn codex_review_plan_invocation(model: &str, prompt: String) -> AiCliInvocation {
+fn codex_review_plan_invocation(
+    model: &str,
+    prompt: String,
+    tool_policy: AiToolPolicy,
+) -> AiCliInvocation {
     let final_message_path = temporary_codex_final_message_path_with_prefix("review-plan");
     let mut args = vec![
         "exec".to_string(),
@@ -1136,6 +1163,15 @@ fn codex_review_plan_invocation(model: &str, prompt: String) -> AiCliInvocation 
         "--output-last-message".to_string(),
         final_message_path.to_string_lossy().to_string(),
     ];
+
+    match tool_policy {
+        AiToolPolicy::ToolFree => {
+            push_codex_tool_free_args(&mut args);
+            args.push("--ephemeral".to_string());
+        }
+        AiToolPolicy::OnboardingCandidates => {}
+    }
+
     args.push("--model".to_string());
     args.push(effective_model_for_provider(AiProvider::CodexCli, model));
     args.push("-".to_string());
@@ -1165,12 +1201,22 @@ fn temporary_codex_final_message_path_with_prefix(prefix: &str) -> PathBuf {
     ))
 }
 
-fn claude_invocation(model: &str, prompt: String, session_id: Option<&str>) -> AiCliInvocation {
+fn claude_invocation(
+    model: &str,
+    prompt: String,
+    session_id: Option<&str>,
+    tool_policy: AiToolPolicy,
+) -> AiCliInvocation {
     let mut args = vec![
         "--print".to_string(),
         "--output-format".to_string(),
         "json".to_string(),
     ];
+
+    match tool_policy {
+        AiToolPolicy::ToolFree => args.extend(CLAUDE_TOOL_FREE_ARGS.map(str::to_string)),
+        AiToolPolicy::OnboardingCandidates => {}
+    }
 
     if let Some(session_id) = session_id {
         args.push("--resume".to_string());
@@ -2407,6 +2453,193 @@ mod tests {
             error
                 .to_string()
                 .contains("direct API suggestions are not implemented")
+        );
+    }
+
+    const EXPECTED_CLAUDE_TOOL_FREE_FLAGS: [&str; 4] = [
+        "--strict-mcp-config",
+        "--safe-mode",
+        "--disable-slash-commands",
+        "--no-chrome",
+    ];
+    const EXPECTED_CODEX_TOOL_FREE_FLAGS: [&str; 3] =
+        ["--ignore-user-config", "--ignore-rules", "--strict-config"];
+    const EXPECTED_CODEX_DISABLED_FEATURES: [&str; 16] = [
+        "shell_tool",
+        "unified_exec",
+        "apps",
+        "plugins",
+        "hooks",
+        "multi_agent",
+        "multi_agent_v2",
+        "browser_use",
+        "browser_use_external",
+        "computer_use",
+        "code_mode",
+        "code_mode_host",
+        "image_generation",
+        "skill_mcp_dependency_install",
+        "skill_search",
+        "workspace_dependencies",
+    ];
+
+    fn has_option(invocation: &AiCliInvocation, flag: &str, value: &str) -> bool {
+        invocation
+            .args
+            .windows(2)
+            .any(|pair| pair[0] == flag && pair[1] == value)
+    }
+
+    fn assert_claude_tool_free(label: &str, invocation: &AiCliInvocation) {
+        assert_eq!(invocation.program, "claude", "{label}");
+        assert!(
+            has_option(invocation, "--tools", ""),
+            "{label}: {:?}",
+            invocation.args
+        );
+
+        for flag in EXPECTED_CLAUDE_TOOL_FREE_FLAGS {
+            assert!(
+                invocation.args.iter().any(|arg| arg == flag),
+                "{label} lacks {flag}: {:?}",
+                invocation.args
+            );
+        }
+    }
+
+    fn assert_codex_tool_free(label: &str, invocation: &AiCliInvocation, sandbox: [&str; 2]) {
+        assert_eq!(invocation.program, "codex", "{label}");
+        assert!(
+            has_option(invocation, sandbox[0], sandbox[1]),
+            "{label}: {:?}",
+            invocation.args
+        );
+        assert!(
+            has_option(invocation, "-c", "web_search=\"disabled\""),
+            "{label}: {:?}",
+            invocation.args
+        );
+
+        for flag in EXPECTED_CODEX_TOOL_FREE_FLAGS {
+            assert!(
+                invocation.args.iter().any(|arg| arg == flag),
+                "{label} lacks {flag}: {:?}",
+                invocation.args
+            );
+        }
+
+        for feature in EXPECTED_CODEX_DISABLED_FEATURES {
+            assert!(
+                has_option(invocation, "--disable", feature),
+                "{label} leaves {feature} enabled: {:?}",
+                invocation.args
+            );
+        }
+    }
+
+    #[test]
+    fn every_non_onboarding_invocation_is_tool_free() {
+        let hint = |provider| {
+            AiSuggestionRequest::new(
+                provider,
+                "auto".to_string(),
+                review_set(),
+                review_context("fn checked() {}"),
+                80,
+            )
+        };
+        let claude_hint = hint(AiProvider::ClaudeCli);
+        let codex_hint = hint(AiProvider::CodexCli);
+
+        assert_claude_tool_free(
+            "claude plan",
+            &cli_invocation_for_generation(AiProvider::ClaudeCli, "auto", "plan".to_string())
+                .unwrap(),
+        );
+        assert_claude_tool_free(
+            "claude hint",
+            &cli_invocation_for_request_with_session(
+                AiProvider::ClaudeCli,
+                "auto",
+                &claude_hint,
+                None,
+            )
+            .unwrap(),
+        );
+        assert_claude_tool_free(
+            "claude hint resume",
+            &cli_invocation_for_request_with_session(
+                AiProvider::ClaudeCli,
+                "auto",
+                &claude_hint,
+                Some("session-1"),
+            )
+            .unwrap(),
+        );
+        assert_codex_tool_free(
+            "codex plan",
+            &cli_invocation_for_generation(AiProvider::CodexCli, "auto", "plan".to_string())
+                .unwrap(),
+            ["--sandbox", "read-only"],
+        );
+        assert_codex_tool_free(
+            "codex hint",
+            &cli_invocation_for_request_with_session(
+                AiProvider::CodexCli,
+                "auto",
+                &codex_hint,
+                None,
+            )
+            .unwrap(),
+            ["--sandbox", "read-only"],
+        );
+        // codex-cli 0.172 `exec resume` rejects `--sandbox` but validates this
+        // key.
+        assert_codex_tool_free(
+            "codex hint resume",
+            &cli_invocation_for_request_with_session(
+                AiProvider::CodexCli,
+                "auto",
+                &codex_hint,
+                Some("session-1"),
+            )
+            .unwrap(),
+            ["-c", "sandbox_mode=\"read-only\""],
+        );
+    }
+
+    #[test]
+    fn onboarding_invocation_keeps_tools_for_candidate_paging() {
+        let claude =
+            cli_invocation_for_onboarding(AiProvider::ClaudeCli, "auto", "onboard".to_string())
+                .unwrap();
+        assert_eq!(
+            claude,
+            claude_invocation(
+                "auto",
+                "onboard".to_string(),
+                None,
+                AiToolPolicy::OnboardingCandidates,
+            )
+        );
+        assert!(
+            !claude.args.iter().any(|arg| arg == "--tools"),
+            "{:?}",
+            claude.args
+        );
+
+        let codex =
+            cli_invocation_for_onboarding(AiProvider::CodexCli, "auto", "onboard".to_string())
+                .unwrap();
+        assert!(
+            has_option(&codex, "--sandbox", "read-only"),
+            "{:?}",
+            codex.args
+        );
+        assert!(
+            !has_option(&codex, "--disable", "shell_tool"),
+            "onboarding must run `trueflow onboard --candidates`: {:?}",
+            codex.args
         );
     }
 

@@ -593,7 +593,12 @@ An AI review plan sees source excerpts from up to 120 blocks, spread across
 files and between source and tests; all excerpts share the `max_context_lines`
 budget, and excerpts cut short are marked partial. Priorities only reorder the
 ordinary queue. CLI provider execution has a 120-second default timeout and
-bounded output. Leaving the AI-plan loading screen cancels its provider process
+bounded output. Review plans, block hints (including resumed hint
+conversations), and focus generation all run the CLI locked down: Claude
+without tools, MCP, or customizations; Codex in its read-only sandbox with
+supported tool features, user configuration/rules, and web search disabled.
+Only onboarding lets the CLI inspect the repository. Leaving the AI-plan
+loading screen cancels its provider process
 group. Ctrl-C, SIGTERM, or SIGHUP while a provider runs (for example during
 `focus` or `onboard` generation) first stops the provider's process group and
 removes its temporary files, then exits as the signal would; a second signal

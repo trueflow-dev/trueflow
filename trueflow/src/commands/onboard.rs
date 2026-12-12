@@ -129,7 +129,7 @@ pub fn run(context: &TrueflowContext, args: &OnboardArgs) -> Result<()> {
                 "Generating a focused onboarding review with {} ({model}); targeting under 15 minutes, at most 64 cards...",
                 provider.label()
             );
-            let answer = generator.generate_with_options(
+            let answer = generator.generate_onboarding_with_options(
                 &prompt,
                 &AiExecutionOptions {
                     timeout: Duration::from_secs(args.timeout),
