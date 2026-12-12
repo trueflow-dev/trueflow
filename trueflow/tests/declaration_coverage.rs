@@ -218,50 +218,6 @@ fn exact_locators_bind_duplicate_equal_hashes_before_verdict_selection() -> Resu
 }
 
 #[test]
-fn ambiguous_key_or_hash_fallbacks_leave_every_duplicate_uncovered() -> Result<()> {
-    let source = "pub fn duplicate() {}\n";
-    let first = snapshot("first-head", "src/first.rs", source);
-    let second = snapshot("second-head", "src/second.rs", source);
-    let pairs = vec![
-        pair("first-pair", None, Some(first), PathPairEvidence::Unmatched),
-        pair(
-            "second-pair",
-            None,
-            Some(second),
-            PathPairEvidence::Unmatched,
-        ),
-    ];
-    let (batch, diff) = batch(pairs)?;
-    let first_declaration = diff.units[0].head.as_ref().context("first declaration")?;
-    let second_declaration = diff.units[1].head.as_ref().context("second declaration")?;
-
-    let obsolete = snapshot("obsolete", "old/location.rs", source);
-    let ambiguous_key = record(
-        "ambiguous-key",
-        &obsolete,
-        first_declaration,
-        Verdict::Approved,
-        10,
-    )?;
-    let mut ambiguous_hash = ambiguous_key.clone();
-    ambiguous_hash.id = "ambiguous-hash".to_string();
-    ambiguous_hash.timestamp = 11;
-    ambiguous_hash
-        .declaration_locator
-        .as_mut()
-        .context("declaration locator")?
-        .declaration_key = DeclarationKey::new("non-matching-key");
-
-    for candidate in [ambiguous_key, ambiguous_hash] {
-        let index = DeclarationCoverageIndex::build(std::slice::from_ref(&batch), &[candidate])?;
-        assert!(binding(&index, "first-pair", &first_declaration.id).is_none());
-        assert!(binding(&index, "second-pair", &second_declaration.id).is_none());
-    }
-
-    Ok(())
-}
-
-#[test]
 fn same_path_unique_key_hash_fallback_survives_locator_drift() -> Result<()> {
     let (batch, head, declaration) = added_target(
         "current-pair",
@@ -602,7 +558,7 @@ fn unproven_move_and_declaration_rename_do_not_transfer_coverage() -> Result<()>
 }
 
 #[test]
-fn path_independent_key_hash_and_hash_only_fallbacks_require_global_uniqueness() -> Result<()> {
+fn key_or_hash_matches_at_other_paths_do_not_bind() -> Result<()> {
     let source = "pub fn portable(value: u8) -> u8 { value }\n";
     let (unique_batch, unique_head, unique_declaration) = added_target(
         "unique-pair",
@@ -611,6 +567,8 @@ fn path_independent_key_hash_and_hash_only_fallbacks_require_global_uniqueness()
         source,
         "portable",
     )?;
+    // Nothing in the launch proves the old occurrence is gone; it may still
+    // exist, so its review says nothing about this one.
     let obsolete = snapshot("obsolete", "src/old.rs", source);
     let key_hash_record = record(
         "key-hash",
@@ -621,14 +579,7 @@ fn path_independent_key_hash_and_hash_only_fallbacks_require_global_uniqueness()
     )?;
     let key_hash_index =
         DeclarationCoverageIndex::build(std::slice::from_ref(&unique_batch), &[key_hash_record])?;
-    assert_binding(
-        &key_hash_index,
-        "unique-pair",
-        &unique_declaration.id,
-        0,
-        CoverageBindingKind::UniqueKeyHash,
-        &Verdict::Approved,
-    );
+    assert!(binding(&key_hash_index, "unique-pair", &unique_declaration.id).is_none());
 
     let mut hash_only_record = record(
         "hash-only",
@@ -646,44 +597,148 @@ fn path_independent_key_hash_and_hash_only_fallbacks_require_global_uniqueness()
     hash_only_locator.reviewed_snapshot.snapshot_id = "unrelated-snapshot".to_string();
     let hash_only_index =
         DeclarationCoverageIndex::build(&[unique_batch], std::slice::from_ref(&hash_only_record))?;
-    assert_binding(
-        &hash_only_index,
-        "unique-pair",
-        &unique_declaration.id,
-        0,
-        CoverageBindingKind::UniqueHash,
-        &Verdict::Comment,
+    assert!(binding(&hash_only_index, "unique-pair", &unique_declaration.id).is_none());
+
+    Ok(())
+}
+
+const DISPLAY_A: &str = "use std::fmt;\npub struct A;\nimpl fmt::Display for A {\n    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {\n        write!(f, \"a\")\n    }\n}\n";
+const DISPLAY_B: &str = "use std::fmt;\npub struct B;\nimpl fmt::Display for B {\n    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {\n        write!(f, \"b\")\n    }\n}\n";
+
+#[test]
+fn approving_one_method_does_not_cover_an_equal_method_elsewhere() -> Result<()> {
+    let (_, a_head, a_fmt) = added_target("a-pair", "a-head", "src/a.rs", DISPLAY_A, "fmt")?;
+    let (b_batch, _, b_fmt) = added_target("b-pair", "b-head", "src/b.rs", DISPLAY_B, "fmt")?;
+    assert_eq!(
+        a_fmt.projection_hash, b_fmt.projection_hash,
+        "fixture must give both methods one projection"
+    );
+    let a_approval = record("a-approval", &a_head, &a_fmt, Verdict::Approved, 10)?;
+
+    let index = DeclarationCoverageIndex::build(
+        std::slice::from_ref(&b_batch),
+        std::slice::from_ref(&a_approval),
+    )?;
+    assert!(binding(&index, "b-pair", &b_fmt.id).is_none());
+
+    let collected = collect_declaration_review(
+        &DeclarationReviewQuery::new(vec![b_batch]).with_records(vec![a_approval]),
+    )?;
+    assert!(
+        collected
+            .items
+            .iter()
+            .any(|item| item.declaration.id == b_fmt.id),
+        "B::fmt must stay pending"
     );
 
-    let duplicate = snapshot("duplicate-head", "src/duplicate.rs", source);
-    let (ambiguous_batch, ambiguous_diff) = batch(vec![
-        pair(
-            "unique-pair",
-            None,
-            Some(unique_head),
-            PathPairEvidence::Unmatched,
-        ),
-        pair(
-            "duplicate-pair",
-            None,
-            Some(duplicate),
-            PathPairEvidence::Unmatched,
-        ),
-    ])?;
-    let ambiguous_index = DeclarationCoverageIndex::build(&[ambiguous_batch], &[hash_only_record])?;
+    Ok(())
+}
 
-    for unit in &ambiguous_diff.units {
-        let declaration = unit.head.as_ref().context("added declaration")?;
-        assert!(
-            binding(
-                &ambiguous_index,
-                unit.snapshot_pair_id.as_str(),
-                &declaration.id
-            )
-            .is_none(),
-            "hash-only coverage must not choose between equal candidates"
-        );
-    }
+#[test]
+fn exact_rejection_survives_newer_approval_of_an_equal_declaration() -> Result<()> {
+    let (_, a_head, a_fmt) = added_target("a-pair", "a-head", "src/a.rs", DISPLAY_A, "fmt")?;
+    let (b_batch, b_head, b_fmt) = added_target("b-pair", "b-head", "src/b.rs", DISPLAY_B, "fmt")?;
+    let records = vec![
+        record("b-rejection", &b_head, &b_fmt, Verdict::Rejected, 10)?,
+        record("a-approval", &a_head, &a_fmt, Verdict::Approved, 20)?,
+    ];
+
+    let index = DeclarationCoverageIndex::build(&[b_batch], &records)?;
+    assert_binding(
+        &index,
+        "b-pair",
+        &b_fmt.id,
+        0,
+        CoverageBindingKind::ExactLocator,
+        &Verdict::Rejected,
+    );
+
+    Ok(())
+}
+
+#[test]
+fn review_of_the_renamed_surface_outranks_newer_review_carried_by_rename() -> Result<()> {
+    let source = "pub fn stable(value: u8) -> u8 { value }\n";
+    let base = snapshot("base", "src/old.rs", source);
+    let head = snapshot("head", "src/new.rs", source);
+    let (batch, diff) = batch(vec![pair(
+        "rename-pair",
+        Some(base.clone()),
+        Some(head.clone()),
+        PathPairEvidence::ExplicitRename,
+    )])?;
+    let declaration_match = diff.matches.first().context("proven declaration match")?;
+    let records = vec![
+        record(
+            "head-rejection",
+            &head,
+            &declaration_match.head,
+            Verdict::Rejected,
+            10,
+        )?,
+        record(
+            "base-approval",
+            &base,
+            &declaration_match.base,
+            Verdict::Approved,
+            20,
+        )?,
+    ];
+
+    let index = DeclarationCoverageIndex::build(&[batch], &records)?;
+    assert_binding(
+        &index,
+        "rename-pair",
+        &declaration_match.head.id,
+        0,
+        CoverageBindingKind::ExactLocator,
+        &Verdict::Rejected,
+    );
+
+    Ok(())
+}
+
+#[test]
+fn exact_and_same_path_reviews_of_one_surface_compete_by_time() -> Result<()> {
+    let source = "pub fn stable(value: u8) -> u8 { value }\n";
+    let (batch, head, declaration) = added_target(
+        "current-pair",
+        "current-head",
+        "src/lib.rs",
+        source,
+        "stable",
+    )?;
+    let rejection = record(
+        "exact-rejection",
+        &head,
+        &declaration,
+        Verdict::Rejected,
+        10,
+    )?;
+    let mut approval = record(
+        "drifted-approval",
+        &head,
+        &declaration,
+        Verdict::Approved,
+        20,
+    )?;
+    approval
+        .declaration_locator
+        .as_mut()
+        .context("declaration locator")?
+        .reviewed_snapshot
+        .snapshot_id = "later-snapshot".to_string();
+
+    let index = DeclarationCoverageIndex::build(&[batch], &[rejection, approval])?;
+    assert_binding(
+        &index,
+        "current-pair",
+        &declaration.id,
+        1,
+        CoverageBindingKind::SamePathKeyHash,
+        &Verdict::Approved,
+    );
 
     Ok(())
 }

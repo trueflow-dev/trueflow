@@ -13,13 +13,33 @@ use super::review::DeclarationReviewDiffBatch;
 use super::snapshot::{PathPairEvidence, SnapshotId, SnapshotPair, SnapshotPairId, SourceSnapshot};
 use super::{DeclarationId, DeclarationKey, DeclarationNode, DeclarationProjectionHash};
 
+/// No tier binds across paths without proof (an explicit file rename): equal
+/// key or projection elsewhere says nothing about whether the reviewed
+/// occurrence is gone, and common surfaces (`fn fmt`, `fn main`) repeat.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CoverageBindingKind {
     ExactLocator,
     SamePathKeyHash,
     ProvenRenameMatch,
-    UniqueKeyHash,
-    UniqueHash,
+}
+
+/// Which surface a bound record reviewed, weakest first. Records of the
+/// occurrence's own surface (`DeclarationSurfaceIdentity`) compete only by
+/// time, as in feedback export; a review carried over a rename never overrides
+/// one of the renamed surface itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum ReviewedSurface {
+    RenameSource,
+    Own,
+}
+
+impl CoverageBindingKind {
+    fn reviewed_surface(self) -> ReviewedSurface {
+        match self {
+            Self::ExactLocator | Self::SamePathKeyHash => ReviewedSurface::Own,
+            Self::ProvenRenameMatch => ReviewedSurface::RenameSource,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -135,8 +155,6 @@ struct CandidateLookup<'a> {
     exact: HashMap<&'a DeclarationRecordLocator, CandidateMatch>,
     same_path: HashMap<SurfaceKey<'a>, CandidateMatch>,
     rename: HashMap<SurfaceKey<'a>, CandidateMatch>,
-    key_hash: HashMap<(&'a DeclarationKey, &'a DeclarationProjectionHash), CandidateMatch>,
-    hash: HashMap<&'a DeclarationProjectionHash, CandidateMatch>,
 }
 
 impl<'a> CandidateLookup<'a> {
@@ -145,8 +163,6 @@ impl<'a> CandidateLookup<'a> {
             exact: HashMap::with_capacity(candidates.len()),
             same_path: HashMap::with_capacity(candidates.len()),
             rename: HashMap::new(),
-            key_hash: HashMap::with_capacity(candidates.len()),
-            hash: HashMap::with_capacity(candidates.len()),
         };
 
         for (index, candidate) in candidates.iter().enumerate() {
@@ -161,13 +177,6 @@ impl<'a> CandidateLookup<'a> {
             for source in &candidate.rename_sources {
                 insert_match(&mut lookup.rename, SurfaceKey::of_locator(source), index);
             }
-
-            insert_match(
-                &mut lookup.key_hash,
-                (&locator.declaration_key, &locator.projection_hash),
-                index,
-            );
-            insert_match(&mut lookup.hash, &locator.projection_hash, index);
         }
 
         lookup
@@ -180,7 +189,6 @@ impl<'a> CandidateLookup<'a> {
         locator: &DeclarationRecordLocator,
     ) -> Option<(CoverageBindingKind, CandidateMatch)> {
         let surface = SurfaceKey::of_locator(locator);
-        let hash = &locator.projection_hash;
 
         // An ambiguous stronger tier is still a match: never fall through it.
         self.exact
@@ -195,16 +203,6 @@ impl<'a> CandidateLookup<'a> {
                 self.rename
                     .get(&surface)
                     .map(|matched| (CoverageBindingKind::ProvenRenameMatch, *matched))
-            })
-            .or_else(|| {
-                self.key_hash
-                    .get(&(&locator.declaration_key, hash))
-                    .map(|matched| (CoverageBindingKind::UniqueKeyHash, *matched))
-            })
-            .or_else(|| {
-                self.hash
-                    .get(hash)
-                    .map(|matched| (CoverageBindingKind::UniqueHash, *matched))
             })
     }
 }
@@ -282,9 +280,12 @@ impl DeclarationCoverageIndex {
             let should_replace = bindings.get(&candidate.key).is_none_or(|current| {
                 let current_record = &records[current.record_index];
 
-                record.timestamp > current_record.timestamp
-                    || (record.timestamp == current_record.timestamp
-                        && record_index > current.record_index)
+                (kind.reviewed_surface(), record.timestamp, record_index)
+                    > (
+                        current.kind.reviewed_surface(),
+                        current_record.timestamp,
+                        current.record_index,
+                    )
             });
 
             if should_replace {
