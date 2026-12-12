@@ -16,6 +16,7 @@ pub mod feedback_since;
 pub mod finder;
 pub mod focus;
 pub mod focus_evidence;
+pub(crate) mod fs_atomic;
 pub mod github;
 pub mod github_delivery;
 pub(crate) mod gpg;

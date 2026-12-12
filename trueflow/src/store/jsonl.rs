@@ -1,6 +1,7 @@
-use anyhow::{Result, anyhow};
+use anyhow::{Context, Result, anyhow};
 use fs2::FileExt;
-use std::fs::{self, OpenOptions};
+use std::ffi::OsStr;
+use std::fs::{self, File, OpenOptions};
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
@@ -59,17 +60,45 @@ impl JsonlStoreBackend {
     }
 
     pub(super) fn read_history(&self) -> Result<Vec<Record>> {
-        let mut file = match fs::File::open(&self.db_path) {
-            Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(error) => return Err(error.into()),
-        };
-        file.lock_shared()?;
+        // A store that was never written needs no lock, and reading it must
+        // not create lock files.
+        if !self.db_path.try_exists()? {
+            return Ok(Vec::new());
+        }
 
-        let mut content = String::new();
-        file.read_to_string(&mut content)?;
+        let _lock = self.lock(LockMode::Shared)?;
+        self.read_records_locked()
+    }
 
-        parse_records_jsonl(&content)
+    fn read_records_locked(&self) -> Result<Vec<Record>> {
+        match fs::read_to_string(&self.db_path) {
+            Ok(content) => parse_records_jsonl(&content),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// `rewrite_with` replaces the data file by rename, so the data file's
+    /// inode is no stable lock target: a waiter holding the old inode would
+    /// append into an unlinked file. Every access locks this sidecar instead.
+    /// The lock is released when the returned handle is dropped.
+    fn lock(&self, mode: LockMode) -> Result<File> {
+        let lock_path = jsonl_lock_path(&self.db_path);
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&lock_path)
+            .with_context(|| format!("failed to open JSONL lock file {}", lock_path.display()))?;
+
+        match mode {
+            LockMode::Shared => file.lock_shared(),
+            LockMode::Exclusive => file.lock_exclusive(),
+        }
+        .with_context(|| format!("failed to lock JSONL lock file {}", lock_path.display()))?;
+
+        Ok(file)
     }
 
     pub(super) fn append(&self, record: &Record) -> Result<()> {
@@ -89,12 +118,12 @@ impl JsonlStoreBackend {
             fs::create_dir_all(parent)?;
         }
 
+        let _lock = self.lock(LockMode::Exclusive)?;
         let mut file = OpenOptions::new()
             .create(true)
             .read(true)
             .append(true)
             .open(&self.db_path)?;
-        file.lock_exclusive()?;
 
         let file_len = file.metadata()?.len();
 
@@ -116,6 +145,7 @@ impl JsonlStoreBackend {
         }
 
         writer.flush()?;
+        writer.get_ref().sync_data()?;
         Ok(())
     }
 
@@ -123,35 +153,23 @@ impl JsonlStoreBackend {
     where
         F: FnOnce(Vec<Record>) -> Result<(Option<Vec<Record>>, T)>,
     {
-        let mut file = match OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(&self.db_path)
-        {
-            Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                let (replacement, out) = transform(Vec::new())?;
+        self.rewrite_with_hook(transform, |_| Ok(()))
+    }
 
-                if let Some(records) = replacement
-                    && !records.is_empty()
-                {
-                    if let Some(parent) = self.db_path.parent() {
-                        fs::create_dir_all(parent)?;
-                    }
+    pub(super) fn rewrite_with_hook<F, T>(
+        &self,
+        transform: F,
+        before_rename: impl FnOnce(&Path) -> Result<()>,
+    ) -> Result<T>
+    where
+        F: FnOnce(Vec<Record>) -> Result<(Option<Vec<Record>>, T)>,
+    {
+        if let Some(parent) = self.db_path.parent() {
+            fs::create_dir_all(parent)?;
+        }
 
-                    self.append_batch(&records)?;
-                }
-
-                return Ok(out);
-            }
-            Err(error) => return Err(error.into()),
-        };
-        file.lock_exclusive()?;
-
-        let mut content = String::new();
-        file.read_to_string(&mut content)?;
-        let current_records = parse_records_jsonl(&content)?;
-        let (replacement, out) = transform(current_records)?;
+        let _lock = self.lock(LockMode::Exclusive)?;
+        let (replacement, out) = transform(self.read_records_locked()?)?;
 
         if let Some(records) = replacement {
             let mut serialized = Vec::new();
@@ -162,12 +180,24 @@ impl JsonlStoreBackend {
                 serialized.push(b'\n');
             }
 
-            file.seek(SeekFrom::Start(0))?;
-            file.set_len(0)?;
-            file.write_all(&serialized)?;
-            file.flush()?;
+            crate::fs_atomic::replace(&self.db_path, &serialized, before_rename)?;
         }
 
         Ok(out)
     }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum LockMode {
+    Shared,
+    Exclusive,
+}
+
+fn jsonl_lock_path(db_path: &Path) -> PathBuf {
+    let mut lock_name = db_path
+        .file_name()
+        .unwrap_or_else(|| OsStr::new(super::JSONL_DB_FILE))
+        .to_os_string();
+    lock_name.push(".lock");
+    db_path.with_file_name(lock_name)
 }

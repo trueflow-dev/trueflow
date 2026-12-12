@@ -1674,11 +1674,12 @@ impl FileStore {
                 outcome
             }
             StoreBackend::Jsonl(_) => {
-                let cursor_path = crate::feedback_export::feedback_cursor_path(self);
+                // Held even when no cursor exists yet: a first-ever
+                // `feedback --since last` holds this lock while it commits a
+                // cursor over its history snapshot, which this rewrite must
+                // not shrink underneath it.
                 let cursor_guard =
-                    crate::feedback_export::FeedbackCursorUpdateGuard::acquire_if_present(
-                        &cursor_path,
-                    )?;
+                    crate::feedback_export::FeedbackCursorUpdateGuard::acquire_for_store(self)?;
                 let (outcome, prepared_cursor) = self.rewrite_history_with(|records| {
                     let removed_ids: Vec<String> = records
                         .iter()
@@ -1702,12 +1703,8 @@ impl FileStore {
 
                     let removed_set: HashSet<&str> =
                         removed_ids.iter().map(String::as_str).collect();
-                    let prepared = match cursor_guard.as_ref() {
-                        Some(guard) => {
-                            guard.prepare_reconciled_cursor_after_removal(&records, &removed_set)?
-                        }
-                        None => None,
-                    };
+                    let prepared = cursor_guard
+                        .prepare_reconciled_cursor_after_removal(&records, &removed_set)?;
                     let surviving: Vec<Record> = records
                         .into_iter()
                         .filter(|record| !removed_set.contains(record.id.as_str()))
@@ -1726,8 +1723,8 @@ impl FileStore {
                     ))
                 })?;
 
-                if let (Some(guard), Some(next_cursor)) = (cursor_guard, prepared_cursor.as_ref()) {
-                    guard.write_prepared(next_cursor)?;
+                if let Some(next_cursor) = prepared_cursor.as_ref() {
+                    cursor_guard.write_prepared(next_cursor)?;
                 }
 
                 Ok(outcome)
@@ -2678,6 +2675,148 @@ mod tests {
                 .len(),
             1
         );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    fn jsonl_store_with_records(name: &str, ids: &[&str]) -> (PathBuf, FileStore) {
+        let root = std::env::temp_dir().join(format!("trueflow_{name}_{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap_or_else(|error| panic!("create root: {error}"));
+        let store = FileStore::for_root_with_settings(
+            root.clone(),
+            &ResolvedStoreSettings {
+                backend: StoreBackendKind::Jsonl,
+                path: None,
+            },
+        )
+        .unwrap_or_else(|error| panic!("open jsonl store: {error}"));
+        let records: Vec<Record> = ids
+            .iter()
+            .zip(1..)
+            .map(|(id, timestamp)| {
+                record(
+                    id,
+                    ReviewTargetRef::Block {
+                        hash: TreeHash::new(format!("hash-{id}")),
+                    },
+                    "review",
+                    Verdict::Approved,
+                    timestamp,
+                )
+            })
+            .collect();
+        store
+            .append_batch(&records)
+            .unwrap_or_else(|error| panic!("seed jsonl store: {error}"));
+
+        (root, store)
+    }
+
+    fn jsonl_backend(store: &FileStore) -> &JsonlStoreBackend {
+        match &store.backend {
+            StoreBackend::Jsonl(backend) => backend,
+            StoreBackend::Turso(_) => panic!("expected jsonl backend"),
+        }
+    }
+
+    fn keep_only(
+        id: &'static str,
+    ) -> impl FnOnce(Vec<Record>) -> Result<(Option<Vec<Record>>, ())> {
+        move |records| {
+            let kept = records.into_iter().filter(|rec| rec.id == id).collect();
+            Ok((Some(kept), ()))
+        }
+    }
+
+    #[test]
+    fn jsonl_rewrite_failure_before_rename_preserves_original_history() {
+        let (root, store) = jsonl_store_with_records("jsonl_rewrite_pre_rename", &["j1", "j2"]);
+        let original = fs::read(store.db_path())
+            .unwrap_or_else(|error| panic!("read original history: {error}"));
+
+        let result = jsonl_backend(&store).rewrite_with_hook(keep_only("j1"), |_| {
+            Err(anyhow!("injected pre-rename failure"))
+        });
+
+        match result {
+            Err(error) => assert!(error.to_string().contains("injected pre-rename failure")),
+            Ok(()) => panic!("injected failure must stop the rewrite before rename"),
+        }
+
+        assert_eq!(
+            fs::read(store.db_path()).unwrap_or_else(|error| panic!("re-read history: {error}")),
+            original,
+            "a rewrite that fails before rename must leave reviews.jsonl byte-identical"
+        );
+        let leftovers: Vec<String> = fs::read_dir(store.trueflow_dir())
+            .unwrap_or_else(|error| panic!("list trueflow dir: {error}"))
+            .map(|entry| {
+                entry
+                    .unwrap_or_else(|error| panic!("read dir entry: {error}"))
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .filter(|name| name.ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "temporary files left: {leftovers:?}");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn jsonl_append_waiting_on_a_rewrite_lands_in_the_replacement_history() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let (root, store) = jsonl_store_with_records("jsonl_rewrite_append", &["j1", "j2"]);
+        let appender_store = store.clone();
+
+        std::thread::scope(|scope| {
+            let (started_tx, started_rx) = mpsc::channel();
+            let (done_tx, done_rx) = mpsc::channel();
+            jsonl_backend(&store)
+                .rewrite_with_hook(keep_only("j1"), |_| {
+                    scope.spawn(move || {
+                        started_tx
+                            .send(())
+                            .unwrap_or_else(|error| panic!("signal append start: {error}"));
+                        let appended = appender_store.append(&record(
+                            "late",
+                            ReviewTargetRef::Block {
+                                hash: TreeHash::new("hash-late"),
+                            },
+                            "review",
+                            Verdict::Approved,
+                            99,
+                        ));
+                        done_tx
+                            .send(appended)
+                            .unwrap_or_else(|error| panic!("signal append done: {error}"));
+                    });
+                    started_rx
+                        .recv_timeout(Duration::from_secs(10))
+                        .unwrap_or_else(|error| panic!("appender never started: {error}"));
+
+                    match done_rx.recv_timeout(Duration::from_millis(200)) {
+                        Err(mpsc::RecvTimeoutError::Timeout) => Ok(()),
+                        other => panic!("append bypassed the rewrite lock: {other:?}"),
+                    }
+                })
+                .unwrap_or_else(|error| panic!("rewrite: {error}"));
+            done_rx
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap_or_else(|error| panic!("append never finished: {error}"))
+                .unwrap_or_else(|error| panic!("append failed: {error}"));
+        });
+
+        let ids: Vec<String> = store
+            .read_history()
+            .unwrap_or_else(|error| panic!("read history: {error}"))
+            .into_iter()
+            .map(|rec| rec.id)
+            .collect();
+        assert_eq!(ids, vec!["j1".to_string(), "late".to_string()]);
 
         let _ = fs::remove_dir_all(&root);
     }

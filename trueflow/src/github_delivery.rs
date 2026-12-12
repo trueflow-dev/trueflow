@@ -7,7 +7,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
@@ -1234,14 +1233,14 @@ fn load_ledger(path: &Path) -> Result<GitHubDeliveryLedger> {
 }
 
 fn write_ledger_atomically(path: &Path, ledger: &GitHubDeliveryLedger) -> Result<()> {
-    write_ledger_atomically_inner(path, ledger, || Ok(()))
+    write_ledger_atomically_inner(path, ledger, |_| Ok(()))
 }
 
 #[cfg(test)]
 fn write_ledger_atomically_before_rename(
     path: &Path,
     ledger: &GitHubDeliveryLedger,
-    before_rename: impl FnOnce() -> Result<()>,
+    before_rename: impl FnOnce(&Path) -> Result<()>,
 ) -> Result<()> {
     write_ledger_atomically_inner(path, ledger, before_rename)
 }
@@ -1249,86 +1248,11 @@ fn write_ledger_atomically_before_rename(
 fn write_ledger_atomically_inner(
     path: &Path,
     ledger: &GitHubDeliveryLedger,
-    before_rename: impl FnOnce() -> Result<()>,
+    before_rename: impl FnOnce(&Path) -> Result<()>,
 ) -> Result<()> {
     ledger.validate()?;
-    let parent = path.parent().ok_or_else(|| {
-        anyhow!(
-            "GitHub delivery ledger path has no parent: {}",
-            path.display()
-        )
-    })?;
-    fs::create_dir_all(parent).with_context(|| {
-        format!(
-            "failed to create GitHub delivery directory {}",
-            parent.display()
-        )
-    })?;
-
     let serialized = format!("{}\n", serde_json::to_string_pretty(ledger)?);
-    let temporary_path = parent.join(format!(".github_delivery.{}.tmp", Uuid::new_v4()));
-    let mut temporary = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temporary_path)
-        .with_context(|| {
-            format!(
-                "failed to create temporary GitHub delivery ledger {}",
-                temporary_path.display()
-            )
-        })?;
-    temporary
-        .write_all(serialized.as_bytes())
-        .with_context(|| format!("failed to write {}", temporary_path.display()))?;
-    temporary
-        .flush()
-        .with_context(|| format!("failed to flush {}", temporary_path.display()))?;
-    temporary
-        .sync_all()
-        .with_context(|| format!("failed to sync {}", temporary_path.display()))?;
-
-    // `before_rename` is a test hook. If it fails, the old ledger is untouched
-    // and the synced temporary file stays behind under a unique name that
-    // loading ignores.
-    before_rename()?;
-    fs::rename(&temporary_path, path).with_context(|| {
-        format!(
-            "failed to atomically replace GitHub delivery ledger {}",
-            path.display()
-        )
-    })?;
-
-    sync_parent_directory(parent)
-}
-
-#[cfg(unix)]
-fn sync_parent_directory(parent: &Path) -> Result<()> {
-    let directory = File::open(parent).with_context(|| {
-        format!(
-            "failed to open GitHub delivery directory {}",
-            parent.display()
-        )
-    })?;
-
-    match directory.sync_all() {
-        Ok(()) => Ok(()),
-        // Some Unix filesystems do not support syncing directory descriptors.
-        // The file itself is already synced; permit this documented platform
-        // limitation.
-        Err(error) if error.kind() == std::io::ErrorKind::InvalidInput => Ok(()),
-        Err(error) => Err(error).with_context(|| {
-            format!(
-                "failed to sync GitHub delivery directory {}",
-                parent.display()
-            )
-        }),
-    }
-}
-
-#[cfg(not(unix))]
-fn sync_parent_directory(_parent: &Path) -> Result<()> {
-    // Windows does not expose a portable directory fsync through std::fs.
-    Ok(())
+    crate::fs_atomic::replace(path, serialized.as_bytes(), before_rename)
 }
 
 #[cfg(test)]
@@ -1645,7 +1569,7 @@ mod tests {
         let mut replacement_ledger = original_ledger.clone();
         replacement_ledger.prepare(create_operation("record-2"))?;
         let error =
-            match write_ledger_atomically_before_rename(&ledger_path, &replacement_ledger, || {
+            match write_ledger_atomically_before_rename(&ledger_path, &replacement_ledger, |_| {
                 Err(anyhow::anyhow!("injected pre-rename failure"))
             }) {
                 Err(error) => error,

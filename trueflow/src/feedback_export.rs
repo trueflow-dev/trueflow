@@ -26,9 +26,7 @@ use sha2::{Digest as _, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use uuid::Uuid;
 
 const FEEDBACK_CURSOR_FILE: &str = "feedback.cursor";
 const FEEDBACK_CURSOR_SCHEMA_VERSION: u32 = 1;
@@ -1078,6 +1076,7 @@ impl FeedbackCursorUpdateGuard {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn acquire(path: &Path) -> Result<Self> {
         let lock_file = open_feedback_cursor_lock(path)?;
         lock_file.lock_exclusive()?;
@@ -1089,20 +1088,6 @@ impl FeedbackCursorUpdateGuard {
             lock_file,
             cursor,
         })
-    }
-
-    pub(crate) fn acquire_if_present(path: &Path) -> Result<Option<Self>> {
-        if !path.exists() {
-            return Ok(None);
-        }
-
-        let guard = Self::acquire(path)?;
-
-        if guard.cursor.is_none() {
-            return Ok(None);
-        }
-
-        Ok(Some(guard))
     }
 
     pub(crate) fn cursor(&self) -> Option<&FeedbackCursor> {
@@ -1487,53 +1472,7 @@ where
 {
     let mut serialized = serde_json::to_vec(cursor)?;
     serialized.push(b'\n');
-    let parent = feedback_cursor_parent(path);
-    fs::create_dir_all(parent)?;
-    let (temporary_path, mut temporary) = create_feedback_cursor_temporary_file(path)?;
-    let mut renamed = false;
-    let result = (|| -> Result<()> {
-        temporary.write_all(&serialized)?;
-        temporary.sync_all()?;
-        drop(temporary);
-        before_rename(&temporary_path)?;
-        fs::rename(&temporary_path, path)?;
-        renamed = true;
-        File::open(parent)?.sync_all()?;
-        Ok(())
-    })();
-
-    if result.is_err() && !renamed {
-        let _ = fs::remove_file(&temporary_path);
-    }
-
-    result
-}
-
-fn create_feedback_cursor_temporary_file(path: &Path) -> Result<(PathBuf, File)> {
-    let parent = feedback_cursor_parent(path);
-    let cursor_name = path
-        .file_name()
-        .unwrap_or_else(|| OsStr::new(FEEDBACK_CURSOR_FILE))
-        .to_string_lossy();
-
-    for _ in 0..16 {
-        let temporary_path = parent.join(format!(".{cursor_name}.{}.tmp", Uuid::new_v4()));
-
-        match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary_path)
-        {
-            Ok(file) => return Ok((temporary_path, file)),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(error.into()),
-        }
-    }
-
-    Err(anyhow!(
-        "Could not create a unique temporary feedback cursor beside {}",
-        path.display()
-    ))
+    crate::fs_atomic::replace(path, &serialized, before_rename)
 }
 
 pub fn resolve_allowed_revisions(
@@ -2169,6 +2108,7 @@ mod tests {
         atomic::{AtomicBool, AtomicUsize, Ordering},
     };
     use std::thread;
+    use uuid::Uuid;
 
     struct FakeResolver {
         contexts: HashMap<String, ResolvedFeedbackContext>,
@@ -3460,6 +3400,93 @@ mod tests {
             panic!("reconciled cursor must validate against surviving records: {error}")
         });
         assert_eq!(surviving[1].id, r2.id);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn jsonl_reset_waits_for_feedback_cursor_guard_when_no_cursor_file_exists() {
+        use crate::store::{ResolvedStoreSettings, ReviewStore, StoreBackendKind};
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let root =
+            std::env::temp_dir().join(format!("trueflow_jsonl_reset_cursor_{}", Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap_or_else(|error| panic!("create root: {error}"));
+        let store = FileStore::for_root_with_settings(
+            root.clone(),
+            &ResolvedStoreSettings {
+                backend: StoreBackendKind::Jsonl,
+                path: None,
+            },
+        )
+        .unwrap_or_else(|error| panic!("open store: {error}"));
+        let records = vec![
+            build_record("r1", "1111111", "src/a.rs", 10, Verdict::Comment),
+            build_record("r2", "2222222", "src/b.rs", 20, Verdict::Comment),
+            build_record("r3", "2222222", "src/c.rs", 30, Verdict::Comment),
+        ];
+        store
+            .append_batch(&records)
+            .unwrap_or_else(|error| panic!("append records: {error}"));
+        assert!(!feedback_cursor_path(&store).exists());
+
+        // Simulates a first-ever `feedback --since last`: it holds the cursor
+        // guard while exporting a snapshot and then commits over it.
+        let guard = FeedbackCursorUpdateGuard::acquire_for_store(&store)
+            .unwrap_or_else(|error| panic!("acquire guard: {error}"));
+        let snapshot = store
+            .read_history()
+            .unwrap_or_else(|error| panic!("read snapshot: {error}"));
+        let exported: HashSet<String> = snapshot.iter().map(|rec| rec.id.clone()).collect();
+        let committed = AtomicBool::new(false);
+        let (evaluated_tx, evaluated_rx) = mpsc::channel();
+
+        thread::scope(|scope| {
+            let reset = scope.spawn(|| {
+                store.reset_records_with_cursor_reconcile(|rec| {
+                    evaluated_tx
+                        .send(committed.load(Ordering::SeqCst))
+                        .unwrap_or_else(|error| panic!("signal evaluation: {error}"));
+
+                    rec.id == "r3"
+                })
+            });
+
+            match evaluated_rx.recv_timeout(Duration::from_millis(500)) {
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                other => panic!(
+                    "JSONL reset rewrote history while the feedback cursor guard was held: {other:?}"
+                ),
+            }
+
+            committed.store(true, Ordering::SeqCst);
+            guard
+                .commit(&snapshot, &exported)
+                .unwrap_or_else(|error| panic!("commit cursor: {error}"));
+
+            let outcome = reset
+                .join()
+                .unwrap_or_else(|panic| panic!("reset panicked: {panic:?}"))
+                .unwrap_or_else(|error| panic!("reset failed: {error}"));
+            assert_eq!(outcome.removed_ids, vec!["r3".to_string()]);
+            assert_eq!(outcome.remaining_count, 2);
+        });
+        assert!(
+            evaluated_rx.try_iter().all(|after_commit| after_commit),
+            "reset evaluated records before the cursor guard was released"
+        );
+
+        let surviving = store
+            .read_history()
+            .unwrap_or_else(|error| panic!("read surviving: {error}"));
+        let cursor = read_feedback_cursor_for_store(&store)
+            .unwrap_or_else(|error| panic!("read cursor: {error}"))
+            .unwrap_or_else(|| panic!("expected committed cursor"));
+        assert_eq!(cursor.checkpoint.record_count, 2);
+        feedback_since_filter_for_cursor(Some(&cursor), &surviving).unwrap_or_else(|error| {
+            panic!("cursor must validate against the reset history: {error}")
+        });
 
         let _ = fs::remove_dir_all(&root);
     }
