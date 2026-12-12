@@ -1,7 +1,7 @@
 mod jsonl;
 pub(crate) mod turso;
 
-use anyhow::{Result, anyhow};
+use anyhow::{Context, Result, anyhow};
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -114,11 +114,6 @@ impl ResolvedStoreSettings {
         config: &crate::config::StoreConfig,
     ) -> Result<Self> {
         resolve_store_settings_from(overrides, &StoreEnvValues::read(), config)
-    }
-
-    pub fn resolve_from_config(overrides: &StoreOverrides) -> Result<Self> {
-        let config = crate::config::load().unwrap_or_default();
-        Self::resolve(overrides, &config.store)
     }
 }
 
@@ -1954,28 +1949,28 @@ impl FileStore {
 
     pub fn open_with_overrides(overrides: &StoreOverrides) -> Result<Self> {
         let location = StoreLocation::discover()?;
-        let config = crate::config::load().unwrap_or_default();
+        let config = crate::config::load().context("loading store settings")?;
         let settings = ResolvedStoreSettings::resolve(overrides, &config.store)?;
         Self::from_location_and_settings(location, &settings)
     }
 
     pub fn open_readonly_with_overrides(overrides: &StoreOverrides) -> Result<Self> {
         let location = StoreLocation::discover_readonly()?;
-        let config = crate::config::load().unwrap_or_default();
+        let config = crate::config::load().context("loading store settings")?;
         let settings = ResolvedStoreSettings::resolve(overrides, &config.store)?;
         Self::from_location_and_settings(location, &settings)
     }
 
     pub fn for_root(root_path: impl Into<PathBuf>) -> Result<Self> {
         let root_path = root_path.into();
-        let config = crate::config::load_from_root(&root_path).unwrap_or_default();
+        let config = crate::config::load_from_root(&root_path).context("loading store settings")?;
         let settings = ResolvedStoreSettings::resolve(&StoreOverrides::default(), &config.store)?;
         Self::for_root_with_settings(root_path, &settings)
     }
 
     pub fn open_readonly_for_root(root_path: impl Into<PathBuf>) -> Result<Self> {
         let root_path = root_path.into();
-        let config = crate::config::load_from_root(&root_path).unwrap_or_default();
+        let config = crate::config::load_from_root(&root_path).context("loading store settings")?;
         let settings = ResolvedStoreSettings::resolve(&StoreOverrides::default(), &config.store)?;
         Self::open_readonly_for_root_with_settings(root_path, &settings)
     }
@@ -1985,7 +1980,7 @@ impl FileStore {
         overrides: &StoreOverrides,
     ) -> Result<Self> {
         let root_path = root_path.into();
-        let config = crate::config::load_from_root(&root_path).unwrap_or_default();
+        let config = crate::config::load_from_root(&root_path).context("loading store settings")?;
         let settings = ResolvedStoreSettings::resolve(overrides, &config.store)?;
         Self::for_root_with_settings(root_path, &settings)
     }

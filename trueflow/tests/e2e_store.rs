@@ -457,6 +457,46 @@ fn store_backend_and_path_precedence_cli_over_env_over_config() -> Result<()> {
 }
 
 #[test]
+fn invalid_config_fails_store_commands_before_opening_default_store() -> Result<()> {
+    let repo = TestRepo::new("store_invalid_config")?;
+    repo.write(
+        "trueflow.toml",
+        "[store]\nbackend = \"jsonl\"\n[tui]\nnot_a_real_key = true\n",
+    )?;
+    repo.write("src/lib.rs", "pub fn alpha() {}\n")?;
+    repo.commit_all("Initial")?;
+
+    let hash = "4444444444444444444444444444444444444444444444444444444444444444";
+    let commands: [&[&str]; 3] = [
+        &["log"],
+        &["reset", "--dry-run"],
+        &[
+            "mark",
+            "--fingerprint",
+            hash,
+            "--deleted-in",
+            "HEAD",
+            "--path",
+            "src/lib.rs",
+            "--line",
+            "0",
+        ],
+    ];
+
+    for args in commands {
+        let stderr = repo.run_err(args)?;
+        assert!(
+            stderr.contains("Failed to parse merged config") && stderr.contains("not_a_real_key"),
+            "{args:?} stderr: {stderr}"
+        );
+    }
+
+    assert!(!repo.path.join(".trueflow/cache/trueflow.db").exists());
+    assert!(!repo.path.join(".trueflow/reviews.jsonl").exists());
+    Ok(())
+}
+
+#[test]
 fn turso_store_concurrent_multiprocess_marks_preserve_every_record() -> Result<()> {
     let repo = TestRepo::new("turso_concurrent_multiprocess_marks")?;
     repo.write("src/lib.rs", "pub fn alpha() {}\n")?;
