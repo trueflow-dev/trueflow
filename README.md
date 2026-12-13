@@ -875,4 +875,16 @@ Website/deployment/infrastructure docs live in `infra/README.md`.
 
 ## Contributing
 
+Run the fast lint and formatting checks from the repository root:
+
+```sh
+nix develop .#fast -c just check-fast
+```
+
+To apply automatic fixes to the working tree, run:
+
+```sh
+nix develop .#fast -c just fix
+```
+
 Contributor/developer workflow docs live in `CONTRIBUTING.md`.

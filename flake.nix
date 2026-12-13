@@ -96,6 +96,15 @@
         packages."release-with-tests" = trueflowMuslWithTests;
         apps.default = flake-utils.lib.mkApp { drv = defaultPackage; };
 
+        devShells.fast = let
+          toolchain = (builtins.fromTOML (builtins.readFile ./rust-toolchain.toml)).toolchain;
+          rust = pkgs.rust-bin.stable.${toolchain.channel}.minimal.override {
+            extensions = [ "clippy" "rustfmt" ];
+          };
+        in pkgs.mkShell {
+          packages = [ rust pkgs.just pkgs.gitMinimal ] ++ commonNativeBuildInputs;
+        };
+
         devShells.default = pkgs.mkShell {
           packages = with pkgs;
             [
