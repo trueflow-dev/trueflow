@@ -1,0 +1,77 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+concurrency:
+  group: release-${{ github.ref }}
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check tag against crate version
+        run: |
+          python3 - <<'PY'
+          import os
+          import tomllib
+
+          with open("trueflow/Cargo.toml", "rb") as manifest:
+              expected = "v" + tomllib.load(manifest)["package"]["version"]
+          tag = os.environ["GITHUB_REF_NAME"]
+          if tag != expected:
+              raise SystemExit(f"Expected tag {expected}, got {tag}")
+          PY
+
+  build:
+    needs: validate
+    strategy:
+      matrix:
+        include:
+          - runner: macos-14
+            platform: macos
+            target: aarch64-apple-darwin
+          - runner: ubuntu-24.04
+            platform: linux
+            target: x86_64-unknown-linux-musl
+    runs-on: ${{ matrix.runner }}
+    env:
+      ARCHIVE: .trueflow/release-artifacts/${{ github.ref_name }}/trueflow-${{ github.ref_name }}-${{ matrix.target }}.tar.gz
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+        if: matrix.platform == 'linux'
+      - name: Package binary
+        run: scripts/package-${{ matrix.platform }}-release.sh --version "$GITHUB_REF_NAME"
+      - name: Smoke test archive
+        run: scripts/smoke-test-release.sh "$ARCHIVE"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: ${{ env.ARCHIVE }}
+          include-hidden-files: true
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: scripts/publish-github-release.sh "$GITHUB_REF_NAME" artifacts

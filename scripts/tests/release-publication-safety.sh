@@ -1,7 +1,5 @@
 #!/bin/sh
-# Network-free release publication contracts. The release scripts are expected to
-# use only the public AWS/OpenTofu CLIs exercised by the fail-closed shims below.
-# It never contacts AWS, CloudFront, or OpenTofu.
+# Network-free release publication contracts using local command shims.
 set -u
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -1261,6 +1259,49 @@ test_concurrent_and_replayed_receipts_cannot_publish() {
   run_downloads --abort-publication "$second_receipt"
 }
 
+test_github_release() (
+  version=v1.2.3
+  artifacts=$WORK/github
+  arm=$(archive_name "$version" aarch64-apple-darwin)
+  linux=$(archive_name "$version" x86_64-unknown-linux-musl)
+  sums=$(manifest_name "$version")
+  export PATH="$SHIM_DIR:$BASE_PATH" GH_LOG="$WORK/gh.log"
+  cat >"$SHIM_DIR/gh" <<'SHIM'
+#!/bin/sh
+printf '%s\n' "$*" >>"$GH_LOG"
+if [ "$2" = create ]; then
+  cmp "$EXPECTED_SUMS" "$6" || exit 1
+  exit "${CREATE_STATUS:-0}"
+fi
+SHIM
+  chmod +x "$SHIM_DIR/gh" || return 1
+  publish() {
+    "$REPO_ROOT/scripts/publish-github-release.sh" "$version" "$artifacts"
+  }
+  make_release "$artifacts" "$version" apple linux || return 1
+  export EXPECTED_SUMS="$WORK/expected-sums"
+  mv "$artifacts/$sums" "$EXPECTED_SUMS" || return 1
+  : >"$GH_LOG"
+  mv "$artifacts/$linux" "$WORK/$linux" || return 1
+  if publish; then return 1; fi
+  mv "$WORK/$linux" "$artifacts/wrong.tar.gz" || return 1
+  if publish; then return 1; fi
+  cp "$artifacts/wrong.tar.gz" "$artifacts/$linux" || return 1
+  if publish; then return 1; fi
+  assert_empty_file "$GH_LOG" 'GitHub calls for invalid archives' || return 1
+  mv "$artifacts/wrong.tar.gz" "$WORK/wrong.tar.gz" || return 1
+
+  create="release create $version $arm $linux $sums --draft --verify-tag"
+  if CREATE_STATUS=1 publish; then return 1; fi
+  [ "$(cat "$GH_LOG")" = "$create" ] || return 1
+  : >"$GH_LOG"
+  printf 'stale\n' >"$artifacts/$sums"
+  publish || return 1
+  assert_strict_manifest "$artifacts" "$version" || return 1
+  [ "$(cat "$GH_LOG")" = "$create
+release edit $version --draft=false" ]
+)
+
 run_test() {
   label=$1
   function_name=$2
@@ -1275,6 +1316,7 @@ run_test() {
 }
 
 printf 'release publication safety contracts (network-free)\n'
+run_test 'GitHub publishes only a complete draft with both verified archives' test_github_release
 run_test 'fake S3 distinguishes version deletion from a current delete marker' test_fake_s3_delete_marker_model
 run_test 'root website sync preserves download and release-control ownership' test_root_sync_preserves_release_owned_prefixes
 run_test 'download validation accepts only an exact two-row digest manifest before remote work' test_strict_manifest_validation
